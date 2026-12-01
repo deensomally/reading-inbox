@@ -25,8 +25,19 @@ export async function verifySummaryUpgrade(
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: "Back to list" }).click();
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const source = new URL("/canal", site.testSource).href;
+  const legacyRevision = site.pageEvidence(source)?.revision;
+  expect(legacyRevision).toBeTruthy();
   await site.publishCurrent();
   site.advanceRecoveryClock();
+  // The upgrade schedules a publisher refresh. Warm all three depths on its
+  // committed revision so the offline check exercises that same edition.
+  await expect
+    .poll(() => {
+      const revision = site.pageEvidence(source)?.revision;
+      return Boolean(revision && revision !== legacyRevision);
+    })
+    .toBe(true);
   await page.goto(site.url + "/api/open.html");
   const dialog = await manage(page);
   await dialog.getByRole("button", { name: "Check for deliveries" }).click();

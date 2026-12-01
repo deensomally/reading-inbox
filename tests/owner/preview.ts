@@ -151,6 +151,7 @@ export async function ownerPreview(
       if (!row) return undefined;
       const a = db.article("local", String(row.id));
       return {
+        revision: a.revision as string,
         coverage: a.coverage,
         reason: a.reason,
         pageCandidate: a.pageCandidate,
