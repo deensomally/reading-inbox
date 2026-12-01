@@ -18,7 +18,6 @@ import {
   restrictedUses,
   storageBan,
   copyBan,
-  aiBan,
   previewEnding,
   paywallText,
   substackHost,
@@ -609,7 +608,7 @@ export function parseFeed(
       content.permissions.externalAI = false;
       content.permissions.externalReviewable = false;
     }
-    if (aiBan.test(directives) || content.useLimits?.copy)
+    if (content.useLimits?.localAI || content.useLimits?.copy)
       content.permissions.summarise = false;
     const permissionSource = reviewed
       ? "entry"

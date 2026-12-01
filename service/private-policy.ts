@@ -16,14 +16,36 @@ export const thirdParty =
   /all rights reserved|reproduced with permission|used with permission|not (?:covered|included) (?:by|in) (?:the|this) licen[cs]e/i;
 export const copyBan =
   /\b(?:no[- ]copy(?:ing)?|do not (?:copy|reproduce)|(?:copying|reproduction) (?:is )?prohibited)\b/i;
-export const aiBan =
-  /\b(?:no[- ]?(?:ai|machine learning)(?![- ](?:model[- ])?train(?:ing)?\b)|do not (?:use for ai(?![- ](?:model[- ])?training\b)|summari[sz]e)|no (?:automated )?summari[sz]ation)\b/i;
+const rightsFieldBan =
+  /\bno[- ]?(?:ai|machine learning)(?![- ](?:model[- ])?training\b)\b/i;
+const expressInferenceBan =
+  /\b(?:no-?ai(?![- ](?:model[- ])?training\b)|no (?:ai|automated) (?:inference|processing|summari[sz]ation)|no summari[sz]ation|do not (?:summari[sz]e|use (?:this (?:text|article|content) )?for ai(?![- ](?:model[- ])?training\b))|(?:AI inference|AI processing|summari[sz]ation) (?:is )?(?:prohibited|forbidden|not (?:permitted|allowed)))\b/i;
+const externalDenial =
+  /\b(?:external|cloud|third.party) (?:AI(?: inference| processing)?|processing|summari[sz]ation) (?:is )?(?:prohibited|forbidden|not (?:permitted|allowed))\b/gi;
 const externalBan =
-  /\b(?:no[- ](?:external|cloud) (?:ai|processing)|local (?:inference|processing) only|do not (?:transmit|send to (?:external|third.party))|tdm-reserved)\b/i;
+  /\b(?:no[- ](?:external|cloud) (?:ai|processing|summari[sz]ation)|local (?:inference|processing) only|do not (?:transmit|send to (?:external|third.party))|tdm-reserved)\b/i;
+const declaredGrant =
+  /(?:^|[.;]\s*)\s*(?:AI inference|external summari[sz]ation) (?:is )?(?:permitted|allowed)\s*[.!]?$/i;
+const conditionalGrant =
+  /\b(?:AI inference|external summari[sz]ation) (?:is )?(?:permitted|allowed)\s+(?:only|if|when|provided|subject to|with)\b/i;
+function inferenceLimits(directives: string, text = "") {
+  // An editorial reference to writing without AI is not a rights declaration.
+  // Exclude external-only prohibitions when checking the local restriction.
+  const notices = directives + " " + text;
+  const localAI =
+    rightsFieldBan.test(directives) ||
+    expressInferenceBan.test(notices.replace(externalDenial, ""));
+  return {
+    localAI,
+    externalAI:
+      localAI ||
+      externalBan.test(notices) ||
+      notices.search(externalDenial) >= 0,
+  };
+}
 export function restrictedUses(directives: string) {
   const copy = copyBan.test(directives);
-  const localAI = aiBan.test(directives);
-  const externalAI = localAI || externalBan.test(directives);
+  const { localAI, externalAI } = inferenceLimits(directives);
   return copy || externalAI ? { copy, externalAI, localAI } : undefined;
 }
 export const previewEnding =
@@ -38,16 +60,9 @@ export function privateUses(
 ) {
   const notices = directives + " " + articleText;
   const copyAllowed = !copyBan.test(notices);
-  // Bare "no AI" is meaningful in a rights field. In ordinary prose it can
-  // describe how the article was written. Require an explicit use restriction.
-  const sourceBan =
-    /\b(?:no-?ai(?![- ](?:model[- ])?training\b)|no (?:ai|automated) (?:inference|processing|summari[sz]ation)|do not (?:summari[sz]e|use (?:this (?:text|article|content) )?for ai(?![- ](?:model[- ])?training\b)))\b/i;
-  const localAllowed =
-    display &&
-    copyAllowed &&
-    !aiBan.test(directives) &&
-    !sourceBan.test(articleText);
-  const externalAllowed = localAllowed && !externalBan.test(notices);
+  const limits = inferenceLimits(directives, articleText);
+  const localAllowed = display && copyAllowed && !limits.localAI;
+  const externalAllowed = localAllowed && !limits.externalAI;
 
   const reusable =
     (!!openLicense(license) ||
@@ -65,10 +80,8 @@ export function privateUses(
     export: display && reusable && copyAllowed,
     externalAI:
       externalAllowed &&
-      (licensedInference ||
-        /\b(?:AI inference|external summarisation|external summarization) (?:is )?(?:permitted|allowed)\b/i.test(
-          directives,
-        )),
+      !conditionalGrant.test(directives) &&
+      (licensedInference || declaredGrant.test(directives.trim())),
     externalReviewable: externalAllowed,
     summarise: localAllowed,
   };

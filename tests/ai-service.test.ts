@@ -157,6 +157,27 @@ it("keeps inference, training, private reading and external disclosure independe
   expect(
     privateUses(true, null, "", "External summarisation is permitted"),
   ).toMatchObject({ externalAI: false });
+  expect(
+    privateUses(
+      true,
+      null,
+      "External summarisation is permitted only after written consent.",
+    ).externalAI,
+  ).toBe(false);
+  expect(privateUses(true, cc, "AI inference is prohibited.")).toMatchObject({
+    summarise: false,
+    externalAI: false,
+  });
+  expect(
+    privateUses(true, cc, "External AI inference is prohibited."),
+  ).toMatchObject({ summarise: true, externalAI: false });
+  expect(
+    privateUses(
+      true,
+      cc,
+      "External summarisation is permitted only after written consent.",
+    ).externalAI,
+  ).toBe(false);
   const external: SummaryProvider = {
     ...simulatedProvider(),
     id: "test-processor",
