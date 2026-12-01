@@ -95,6 +95,14 @@ export function SummarySettings({
               {(settings.reservedMicros / 1e6).toFixed(4)} reserved. Actual
               charges are $0.
             </p>
+            {settings.capCents > 0 &&
+              settings.estimatedMicros + settings.reservedMicros >=
+                settings.capCents * 8000 && (
+                <p role="status">
+                  At least 80% of this month’s simulation budget is used or
+                  reserved.
+                </p>
+              )}
             <button type="submit" className="secondary" disabled={busy}>
               Save summary settings
             </button>

@@ -135,7 +135,12 @@ export class Summaries {
         "edition_changed",
         "The publisher edition changed. Check for deliveries and reopen this depth.",
       );
-    const origin = a.url && new URL(a.pageUrl ?? a.url).origin;
+    // A feed can link to a third-party article. Scope any additional basis
+    // to the publisher that actually supplied this text.
+    const origin =
+      a.provenance === "publisher-page" && a.pageUrl
+        ? new URL(a.pageUrl).origin
+        : a.inferenceOrigin;
     const documented =
       a.permissions.externalReviewable === true &&
       this.bases.some(
@@ -318,7 +323,11 @@ export class Summaries {
             );
         }
         if (err instanceof FeedError && err.code === "provider_timeout")
-          throw err;
+          throw blocked(
+            "provider_timeout",
+            "The provider timed out. Its maximum estimated usage remains reserved.",
+            504,
+          );
         throw blocked(
           "provider_failure",
           "The provider could not complete this depth. Original is available.",

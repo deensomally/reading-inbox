@@ -55,3 +55,72 @@ test("prepares only Essence on first headline open and labels the public excerpt
     await site.close();
   }
 });
+
+test("measures cold and cached reading-depth opens on the paired local service", async ({
+  page,
+}, info) => {
+  const site = await ownerPreview();
+  try {
+    // Distinct source IDs make the first pass cold. Revisit exactly the same revisions.
+    const ids = Array.from({ length: 5 }, (_, i) => i + 1);
+    site.publisher.routes.set("/journal", {
+      body: rss(
+        ids
+          .map(
+            (i) =>
+              `<item><guid>study-${i}</guid><title>Survey number ${i}</title><content:encoded><![CDATA[<p>The local survey examined ${i} bridge crossings.</p><p>Engineers recorded the number of vehicles that crossed each morning.</p><p>However, the sample may undercount pedestrians.</p>]]></content:encoded></item>`,
+          )
+          .join(""),
+      ),
+    });
+    await pairPage(page, site);
+    await addFeed(page, site.testSource, "Field reports");
+    for (const pass of ["cold", "cached"]) {
+      const times: Record<string, number[]> = {};
+      for (const id of ids) {
+        await page
+          .getByRole("link", {
+            name: "Read original of Survey number " + id,
+            exact: true,
+          })
+          .click();
+        for (const [index, depth] of [
+          "Essence",
+          "Brief",
+          "Understanding",
+        ].entries()) {
+          const button = page.getByRole("button", {
+            name: index + 1 + " " + depth,
+            exact: true,
+          });
+          const start = performance.now();
+          await button.click();
+          await page
+            .getByRole("region", { name: depth, exact: true })
+            .locator(".summary-text > p")
+            .first()
+            .waitFor();
+          (times[depth] ??= []).push(Math.round(performance.now() - start));
+        }
+        await page.getByRole("button", { name: "Back to list" }).click();
+      }
+      const stats = Object.fromEntries(
+        Object.entries(times).map(([depth, ms]) => {
+          ms.sort((a, b) => a - b);
+          return [depth, { p50: ms[2], p95: ms[4] }];
+        }),
+      );
+      console.log(
+        "SUMMARY_TIMING",
+        JSON.stringify({
+          project: info.project.name,
+          pass,
+          samplesPerDepth: ids.length,
+          milliseconds: stats,
+        }),
+      );
+    }
+  } finally {
+    await site.close();
+  }
+});

@@ -688,7 +688,12 @@ export class Catalog {
       alias,
     )?.article_id;
   }
-  private ingest(f: Feed, parsed: ParsedFeed, now: number) {
+  private ingest(
+    f: Feed,
+    parsed: ParsedFeed,
+    now: number,
+    inferenceOrigin: string,
+  ) {
     const counts = new Map<string, Set<string>>();
     for (const e of parsed.entries)
       if (e.url) {
@@ -758,6 +763,7 @@ export class Catalog {
         topics: e.topics,
         permissionSource: e.permissionSource,
         policyVersion: 2,
+        inferenceOrigin,
         ...content,
         withdrawn: false,
       };
@@ -779,6 +785,7 @@ export class Catalog {
           const comparable = (json: string) => {
             const m = JSON.parse(json);
             delete m.revision;
+            delete m.inferenceOrigin;
             delete m.permissions.summarise;
             delete m.permissions.externalAI;
             delete m.permissions.externalReviewable;
@@ -925,6 +932,7 @@ export class Catalog {
       article.permissions.summarise = privateUses(
         true,
         article.license,
+        "",
         article.paragraphs.join(" "),
       ).summarise;
     }
@@ -1184,7 +1192,7 @@ export class Catalog {
         edition.parsed.license,
       );
       for (const row of affected) this.restrictContent(row, f.id, "license");
-      this.ingest(f, edition.parsed, now);
+      this.ingest(f, edition.parsed, now, new URL(edition.url).origin);
     }
   }
   prepareRecovery(

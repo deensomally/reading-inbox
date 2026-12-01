@@ -67,6 +67,10 @@ it("shares concurrent requests and caches each independently evidenced depth acr
     s.request("owner", id, revision, "essence"),
   ]);
   expect(requests[0]).toEqual(requests[1]);
+  expect(requests[0].paragraphs).toEqual([
+    "The valley council plans to reopen the canal for spring shipping, but the council cautions that heavy rain may postpone the opening.",
+  ]);
+  expect(requests[0].evidence).toEqual([[1, 3]]);
   expect(spy).toHaveBeenCalledTimes(1);
   const brief = await s.request("owner", id, revision, "brief"),
     deep = await s.request("owner", id, revision, "understanding");
@@ -137,8 +141,22 @@ it("keeps inference, training, private reading and external disclosure independe
     externalAI: false,
   });
   expect(
-    privateUses(true, null, "", "External summarisation is permitted"),
+    privateUses(true, null, "External summarisation is permitted"),
   ).toMatchObject({ externalAI: true });
+  expect(privateUses(true, null, "", "The contest used no AI.")).toMatchObject({
+    summarise: true,
+    externalAI: false,
+  });
+  expect(privateUses(true, cc, "No AI")).toMatchObject({
+    summarise: false,
+    externalAI: false,
+  });
+  expect(
+    privateUses(true, cc, "", "Do not use this article for AI inference."),
+  ).toMatchObject({ summarise: false, externalAI: false });
+  expect(
+    privateUses(true, null, "", "External summarisation is permitted"),
+  ).toMatchObject({ externalAI: false });
   const external: SummaryProvider = {
     ...simulatedProvider(),
     id: "test-processor",
@@ -170,6 +188,21 @@ it("keeps inference, training, private reading and external disclosure independe
       provider: external,
       bases: [{ ...bases[0], validThrough: "2020-01-01" }],
     }).request("owner", id, revision, "brief"),
+  ).toThrow();
+  remote.routes.set("/feed", {
+    body: xml().replace(
+      "https://publisher.example.org/canal",
+      "https://another.example.org/canal",
+    ),
+  });
+  now += INTERVAL + 1;
+  await poller.refresh("owner", feed);
+  const syndicated = db.article("owner", id);
+  expect(() =>
+    worker({
+      provider: external,
+      bases: [{ ...bases[0], origin: "https://another.example.org" }],
+    }).request("owner", id, syndicated.revision, "brief"),
   ).toThrow();
   const changed = await edit(
     source,

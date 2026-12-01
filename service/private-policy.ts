@@ -34,35 +34,43 @@ export function privateUses(
   display: boolean,
   license: string | null,
   directives = "",
-  rightsDeclaration = "",
+  articleText = "",
 ) {
+  const notices = directives + " " + articleText;
+  const copyAllowed = !copyBan.test(notices);
+  // Bare "no AI" is meaningful in a rights field. In ordinary prose it can
+  // describe how the article was written. Require an explicit use restriction.
+  const sourceBan =
+    /\b(?:no-?ai(?![- ](?:model[- ])?training\b)|no (?:ai|automated) (?:inference|processing|summari[sz]ation)|do not (?:summari[sz]e|use (?:this (?:text|article|content) )?for ai(?![- ](?:model[- ])?training\b)))\b/i;
+  const localAllowed =
+    display &&
+    copyAllowed &&
+    !aiBan.test(directives) &&
+    !sourceBan.test(articleText);
+  const externalAllowed = localAllowed && !externalBan.test(notices);
+
   const reusable =
     (!!openLicense(license) ||
       license === "https://www.debian.org/legal/licenses/mit") &&
-    !thirdParty.test(directives);
+    !thirdParty.test(notices);
   const licensedInference =
     (reusable && !license?.includes("-nd/")) ||
     (license ===
       "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits" &&
-      !thirdParty.test(directives));
+      !thirdParty.test(notices));
   return {
     display,
     retain: display,
-    copy: display && !copyBan.test(directives),
-    export: display && reusable && !copyBan.test(directives),
+    copy: display && copyAllowed,
+    export: display && reusable && copyAllowed,
     externalAI:
-      display &&
+      externalAllowed &&
       (licensedInference ||
         /\b(?:AI inference|external summarisation|external summarization) (?:is )?(?:permitted|allowed)\b/i.test(
-          rightsDeclaration,
-        )) &&
-      !copyBan.test(directives) &&
-      !restrictedUses(directives)?.externalAI,
-    externalReviewable:
-      display &&
-      !restrictedUses(directives)?.externalAI &&
-      !copyBan.test(directives),
-    summarise: display && !aiBan.test(directives) && !copyBan.test(directives),
+          directives,
+        )),
+    externalReviewable: externalAllowed,
+    summarise: localAllowed,
   };
 }
 export function substackHost(url: string) {

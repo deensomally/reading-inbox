@@ -1,6 +1,6 @@
 # Private reading and content recovery
 
-Reading Box collects for one owner. The SQLite service and the paired browser keep private reading copies on the owner’s devices. Metadata, article bodies and reading history have no public publishing endpoint. External AI calls remain disabled.
+Reading Box collects for one owner. The SQLite service and the paired browser keep private reading copies on the owner’s devices. Metadata, article bodies and reading history have no public publishing endpoint. External AI calls remain disabled. Milestone 8 refines the historical processing decisions below for local study. [Current summary policy](AI_SUMMARIES.md)
 
 ## Run it on Windows
 

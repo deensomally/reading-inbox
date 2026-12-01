@@ -410,12 +410,7 @@ function contentOf(
               : preview
                 ? "Publisher-supplied preview."
                 : "The completeness of the supplied text is uncertain.",
-    permissions: privateUses(
-      display,
-      license,
-      directives + " " + text,
-      directives,
-    ),
+    permissions: privateUses(display, license, directives, text),
   };
 }
 
@@ -556,7 +551,8 @@ export function parseFeed(
       content.permissions = privateUses(
         true,
         content.license,
-        directives + " " + content.paragraphs.join(" "),
+        directives,
+        content.paragraphs.join(" "),
       );
     }
     // Creative Commons syndicates the WordPress entry body without the lead

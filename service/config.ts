@@ -119,7 +119,9 @@ export function readProcessingBases(directory: string): ProcessingBasis[] {
       typeof rule.jurisdiction !== "string" ||
       !rule.jurisdiction.trim() ||
       !/^\d{4}-\d{2}-\d{2}$/.test(rule.validThrough) ||
-      !Number.isFinite(Date.parse(rule.validThrough))
+      !Number.isFinite(Date.parse(rule.validThrough)) ||
+      new Date(rule.validThrough).toISOString().slice(0, 10) !==
+        rule.validThrough
     )
       throw Error(
         "Invalid processing basis. Include scope, processor, jurisdiction, evidence and expiry.",

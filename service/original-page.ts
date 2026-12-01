@@ -602,8 +602,8 @@ export async function extractPage(
     const uses = privateUses(
       true,
       license,
-      directives + " " + plain + " " + responseDirectives(response.headers),
-      directives,
+      directives + " " + responseDirectives(response.headers),
+      plain,
     );
 
     if (input.useLimits?.copy) {

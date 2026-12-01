@@ -1,7 +1,7 @@
 import { FeedError } from "./types.ts";
 import type { Coverage, Depth } from "../shared/summary.ts";
 
-export const promptVersion = "source-passages-v1";
+export const promptVersion = "source-passages-v2";
 const guidance: Record<Depth, string> = {
   essence:
     "One sentence stating the central claim with its material qualifications.",
@@ -65,6 +65,12 @@ const inadequate = () =>
   );
 const suspicious =
   /(?:ignore|disregard|override)\b.{0,60}\b(?:instructions?|prompts?|rules?)|\b(?:system prompt|developer message|send credentials|reveal (?:your|the) secret)\b/i;
+// Join only an explicit contrast. Keep both source clauses and cite both passages.
+function qualifiedEssence(claim: string, caveat: string) {
+  const contrast = caveat.match(/^(?:however,\s+|but\s+)(.+)$/iu);
+  if (!contrast || !/\p{L}\.$/u.test(claim)) return;
+  return claim.slice(0, -1) + ", but " + contrast[1];
+}
 export function simulatedProvider(model = "extractive-v1"): SummaryProvider {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(model))
     throw Error("Invalid simulated model revision.");
@@ -79,7 +85,7 @@ export function simulatedProvider(model = "extractive-v1"): SummaryProvider {
     async generate(input, signal) {
       signal.throwIfAborted();
       const seen = new Set<string>();
-      const candidates = input.passages
+      const fragments = input.passages
         .flatMap((p) =>
           suspicious.test(p.text)
             ? []
@@ -96,6 +102,10 @@ export function simulatedProvider(model = "extractive-v1"): SummaryProvider {
           seen.add(s.text);
           return true;
         });
+      const complete = fragments.filter((s) =>
+        /[.!?。！？]["’”)]?$/u.test(s.text),
+      );
+      const candidates = complete.length ? complete : fragments;
       const lead = candidates[0];
       if (!lead) throw inadequate();
       const rest = candidates.slice(1);
@@ -113,9 +123,15 @@ export function simulatedProvider(model = "extractive-v1"): SummaryProvider {
             ),
         ) ?? rest.find((s) => s !== qualifier);
       let groups = [[lead]];
+      const qualified =
+        qualifier && qualifiedEssence(lead.text, qualifier.text);
+      if (input.depth === "essence" && qualifier && qualified) {
+        groups = [[lead, qualifier]];
+      }
       if (
         input.depth === "essence" &&
         qualifier &&
+        !qualified &&
         rest[0] === qualifier &&
         /^(however|but|although|this does not)/i.test(qualifier.text)
       ) {
@@ -142,7 +158,10 @@ export function simulatedProvider(model = "extractive-v1"): SummaryProvider {
         if (!support || !closing || closing === support) throw inadequate();
         groups = [[lead], [support], [closing]];
       }
-      const paragraphs = groups.map((g) => g.map((s) => s.text).join(" "));
+      const paragraphs =
+        input.depth === "essence" && qualified
+          ? [qualified]
+          : groups.map((g) => g.map((s) => s.text).join(" "));
       const evidence = groups.map((g) => [...new Set(g.map((s) => s.id))]);
       const outputTokens = estimate(JSON.stringify({ paragraphs, evidence }));
       if (outputTokens > this.maxOutputTokens) throw inadequate();
@@ -192,9 +211,19 @@ export function validateOutput(
     if (input.depth === "essence" && units.length !== 1) throw invalid();
     if (
       extractive &&
-      units.some(
-        (s) => !ids.some((id) => input.passages[id - 1].text.includes(s)),
-      )
+      units.some((unit) => {
+        if (ids.some((id) => input.passages[id - 1].text.includes(unit)))
+          return false;
+        if (input.depth !== "essence" || ids.length > 2) return true;
+        const cited = ids.flatMap((id) =>
+          sentences(input.passages[id - 1].text),
+        );
+        return !cited.some(
+          (claim) =>
+            unit.startsWith(claim.slice(0, -1) + ", but ") &&
+            cited.some((caveat) => qualifiedEssence(claim, caveat) === unit),
+        );
+      })
     )
       throw invalid();
   }
