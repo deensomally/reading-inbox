@@ -59,7 +59,11 @@ test("reads a formatted public page, copies from Essence and retains its license
       page.getByRole("button", { name: "Saved", exact: true }),
     ).toBeVisible();
     await page.goto(page.url().replace(/\/original$/, "/essence"));
-    await expect(page.getByText("AI summaries are off")).toBeVisible();
+    await expect(
+      page.getByText(
+        "This depth is not cached. Reconnect to the feed service, or read the retained Original.",
+      ),
+    ).toBeVisible();
     await expect(
       page.getByText("Reader discussion", { exact: true }),
     ).toHaveCount(0);

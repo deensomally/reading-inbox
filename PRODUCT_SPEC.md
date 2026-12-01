@@ -2,13 +2,19 @@
 
 ## Private single-user edition
 
-The first Reading Box build is exclusively for the owner’s private reading on paired devices. Prefer the publisher’s ordinary public syndication. Retain supplied text locally when applicable terms allow and automatically try the linked, publicly readable page for incomplete editions. Unknown copyright metadata conveys no licence for redistribution, portable copying or external processing. Respect explicit restrictions, robots, authenticated and paid boundaries, withdrawals and applicable terms. Carry provenance and separate permissions for display, local retention, copying, backup and external processing. Offer retrospective content recovery without resetting the library. [Private content policy and acceptance](docs/PRIVATE_CONTENT.md)
+The first Reading Box build is exclusively for the owner’s private reading on paired devices. Prefer the publisher’s ordinary public syndication. Retain supplied text locally when applicable terms allow and automatically try the linked, publicly readable page for incomplete editions. A missing licence field alone does not bar private inference. External disclosure requires an applicable licence, publisher permission or documented statutory basis. Respect explicit restrictions, robots, authenticated and paid boundaries, withdrawals and applicable terms. Carry provenance and separate permissions for display, local retention, copying, backup and external processing. Offer retrospective content recovery without resetting the library. [Private content policy and acceptance](docs/PRIVATE_CONTENT.md)
 
 
 **Status:** Agreed product direction; technical implementation to be designed with Codex.  
 **Target:** Open-source, cross-device reading application, initially optimised for Android and Windows PC.  
 **Product name:** Reading Box.
 **Source of requirements:** Product discussion with project owner, November 2026.
+
+## Private study summaries
+
+For real subscriptions, first opening a headline requests Essence automatically. Brief and Understanding each use the available original passages when the reader selects that depth. Display the source coverage and supporting passages. Keep direct Original access, offline cached summaries and the fictional demo available independently. The owner can switch off generation or set a monthly cap. Collection, search and inbox previews never generate summaries.
+
+The Milestone 8 processor is a deterministic simulation on the owner’s service. Private inference and sharing with an external processor have separate eligibility rules. Training on library material is excluded. No individual article approvals are required. A paid evaluation, its processor arrangement and its spending authority require a separate owner decision. [Policy and review instructions](docs/AI_SUMMARIES.md)
 
 ## 1. Product vision
 

@@ -58,7 +58,7 @@ it("matches the independent publisher body, every inline link, the licence and f
   expect(a).toMatchObject({
     coverage: "complete",
     license: debianReview.license,
-    permissions: { display: true, copy: true, summarise: false },
+    permissions: { display: true, copy: true, summarise: true },
   });
   expect(a.blocks).toHaveLength(paragraphs.length);
   expect(digest(bodyText(a.blocks))).toBe(debianReview.textHash);

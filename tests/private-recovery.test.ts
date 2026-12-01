@@ -97,7 +97,7 @@ it("reads unknown-licence syndication privately, separates CC0 backup and AI, an
   expect(full(cc0, "Final observation.").permissions).toMatchObject({
     export: true,
     externalAI: true,
-    summarise: false,
+    summarise: true,
   });
   expect(
     full(cc0, "NoAI. Do not copy this content.").permissions,

@@ -1,3 +1,5 @@
+import { Summaries, type AIOptions } from "./summaries.ts";
+import { summaryDepths, type Depth } from "../shared/summary.ts";
 import { previewOpml, validateOutline, exportOpml } from "./opml.ts";
 import { opmlByteLimit, type Outline } from "../shared/opml.ts";
 import Fastify from "fastify";
@@ -25,7 +27,7 @@ type PageQuery = { limit: number; cursor?: string; bodies: boolean };
 type Id = { id: string };
 export function feedApp(
   catalog: Catalog,
-  options: PollOptions & { readerPort?: number } = {},
+  options: PollOptions & { readerPort?: number; ai?: AIOptions } = {},
 ) {
   const app = Fastify({
     logger: false,
@@ -36,6 +38,7 @@ export function feedApp(
   });
   catalog.applyPublisherTerms(options.terms ?? new Map());
   const poller = new Poller(catalog, options);
+  const summaries = new Summaries(catalog, { now: options.now, ...options.ai });
   const access = new BrowserAccess(catalog, options.now);
   const readerPort =
     options.readerPort ?? Number(process.env.READING_BOX_READER_PORT ?? 4173);
@@ -222,6 +225,52 @@ export function feedApp(
   app.get("/api/opml/export", async (req) => ({
     xml: exportOpml(catalog, req.installation),
   }));
+  app.get("/api/ai", async (req) => summaries.settings(req.installation));
+  app.post<{ Body: { enabled: boolean; capCents: number } }>(
+    "/api/ai",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["enabled", "capCents"],
+          properties: {
+            enabled: { type: "boolean" },
+            capCents: { type: "integer", minimum: 0, maximum: 1000000 },
+          },
+        },
+      },
+    },
+    async (req) =>
+      summaries.configure(
+        req.installation,
+        req.body.enabled,
+        req.body.capCents,
+      ),
+  );
+  app.post<{ Params: Id; Body: { revision: string; depth: Depth } }>(
+    "/api/articles/:id/summary",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["revision", "depth"],
+          properties: {
+            revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+            depth: { enum: summaryDepths },
+          },
+        },
+      },
+    },
+    async (req) =>
+      summaries.request(
+        req.installation,
+        req.params.id,
+        req.body.revision,
+        req.body.depth,
+      ),
+  );
   app.get("/api/recovery", async (req) =>
     catalog.recoveryStatus(req.installation),
   );

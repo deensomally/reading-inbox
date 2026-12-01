@@ -37,6 +37,11 @@ import { ManualCopy } from "./Dialogs";
 
 interface Props {
   a: Article;
+  liveSummary?: (
+    article: Article,
+    stage: Exclude<Stage, "original">,
+    offline: boolean,
+  ) => Promise<import("../../shared/summary").StageSummary>;
   offline: boolean;
   checkOriginal?: (id: string) => Promise<OriginalCheck | undefined>;
   state: ReadingState;
@@ -45,7 +50,9 @@ interface Props {
   onBack: () => void;
   notify: (message: string) => void;
 }
-type Result = { paragraphs: string[] } | { error: string };
+type Result =
+  | { revision: string; paragraphs: string[]; evidence?: number[][] }
+  | { revision: string; error: string };
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
     <BookOpen aria-hidden="true" />
@@ -59,6 +66,7 @@ export function DepthMark({ n }: { n: number }) {
 }
 export function Reader({
   a: current,
+  liveSummary,
   offline,
   checkOriginal,
   state,
@@ -71,7 +79,7 @@ export function Reader({
   const [edition, setEdition] = useState(current);
   const hold =
     !!current.library &&
-    !!stage &&
+    stage === "original" &&
     current.id === edition.id &&
     current.bodyHash !== edition.bodyHash &&
     current.coverage === edition.coverage &&
@@ -86,7 +94,8 @@ export function Reader({
   if (!hold && edition.bodyHash !== current.bodyHash) setEdition(current);
   const a = hold ? edition : current,
     live = !!a.library;
-  const [result, setResult] = useState<Result>();
+  const [response, setResult] = useState<Result>();
+  const result = response?.revision === a.bodyHash ? response : undefined;
   const [attempt, retry] = useState(0);
   const [manual, setManual] = useState<{ value: string; revision?: string }>();
   if (
@@ -129,7 +138,7 @@ export function Reader({
     checkOriginal,
     pageAttempt,
   ]);
-  const ready = live || original || !allowed || !!result;
+  const ready = original || !allowed || !!result;
   const coverageLabel = a.subscriberOnly
     ? allowed
       ? "Subscriber-only · public preview"
@@ -152,23 +161,29 @@ export function Reader({
     if (!stage) return;
     let active = true;
     void db.markRead(a.id, "opened");
-    if (live || original || !allowed) {
+    if (original || !allowed) {
       void db.viewed(
         a.id,
         stage,
         original && allowed && a.coverage === "complete",
       );
     } else {
-      void requestSummary(a, stage)
-        .then((paragraphs) => {
+      const work = live
+        ? liveSummary
+          ? liveSummary(a, stage, offline)
+          : Promise.reject(Error("Reconnect to the feed service."))
+        : requestSummary(a, stage).then((paragraphs) => ({ paragraphs }));
+      void work
+        .then((summary) => {
           if (active) {
-            setResult({ paragraphs });
+            setResult({ ...summary, revision: a.bodyHash });
             void db.viewed(a.id, stage, true);
           }
         })
         .catch((e: unknown) => {
           if (active)
             setResult({
+              revision: a.bodyHash,
               error:
                 e instanceof Error
                   ? e.message
@@ -179,7 +194,7 @@ export function Reader({
     return () => {
       active = false;
     };
-  }, [a, stage, original, allowed, attempt, live, db]);
+  }, [a, stage, original, allowed, attempt, live, liveSummary, offline, db]);
   useLayoutEffect(() => {
     if (stage) heading.current?.focus({ preventScroll: true });
   }, [stage]);
@@ -451,22 +466,20 @@ export function Reader({
             )
           ) : (
             <>
-              {!live && (
-                <nav className="depth-nav" aria-label="Reading depth">
-                  {stages.map((s, i) => (
-                    <button
-                      key={s}
-                      aria-current={s === stage ? "step" : undefined}
-                      onClick={() => {
-                        if (s !== stage) onStage(s);
-                      }}
-                    >
-                      <span className="step-dot">{i + 1}</span>
-                      {stageInfo[s][0]}
-                    </button>
-                  ))}
-                </nav>
-              )}
+              <nav className="depth-nav" aria-label="Reading depth">
+                {stages.map((s, i) => (
+                  <button
+                    key={s}
+                    aria-current={s === stage ? "step" : undefined}
+                    onClick={() => {
+                      if (s !== stage) onStage(s);
+                    }}
+                  >
+                    <span className="step-dot">{i + 1}</span>
+                    {stageInfo[s][0]}
+                  </button>
+                ))}
+              </nav>
               <section
                 className={
                   "stage-content" + (original ? " source-content" : "")
@@ -493,7 +506,7 @@ export function Reader({
                     {live
                       ? original
                         ? "Publisher edition"
-                        : "Live subscription"
+                        : "AI summary · Simulated"
                       : original
                         ? "Publisher text"
                         : "AI summary · Demo"}
@@ -532,14 +545,14 @@ export function Reader({
                     <strong>Excerpt only.</strong> {a.reason}
                   </p>
                 )}
-                {live && !original ? (
-                  <div className="notice">
-                    <strong>AI summaries are off</strong>
-                    <p>
-                      {coverageLabel}. {a.reason}
-                    </p>
-                  </div>
-                ) : !allowed ? (
+                {live && !original && allowed && a.coverage !== "complete" && (
+                  <p className="notice">
+                    {a.coverage === "excerpt"
+                      ? "Summary of the available excerpt."
+                      : "Summary of available text. Source completeness is unverified."}
+                  </p>
+                )}
+                {!allowed ? (
                   <>
                     <div className="notice">
                       <strong>Article text unavailable</strong>
@@ -601,6 +614,22 @@ export function Reader({
                     {paragraphs.map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}
+                    {live &&
+                      result &&
+                      "evidence" in result &&
+                      result.evidence && (
+                        <details className="discussion">
+                          <summary>Supporting passages</summary>
+                          <div>
+                            {[...new Set(result.evidence.flat())].map((id) => (
+                              <p key={id}>
+                                <strong>Passage {id}</strong>{" "}
+                                {bodyText(a.blocks.slice(id - 1, id))}
+                              </p>
+                            ))}
+                          </div>
+                        </details>
+                      )}
                   </div>
                 ) : result && "error" in result ? (
                   <div className="notice" role="status">
@@ -626,7 +655,7 @@ export function Reader({
                 )}
               </section>
               <div className="reading-actions">
-                {!original && !live && (
+                {!original && (
                   <button
                     className="primary"
                     onClick={() => onStage(stages[index + 1])}
@@ -642,7 +671,7 @@ export function Reader({
                     <BookOpen /> Read original
                   </button>
                 )}
-                {index > 0 && !live && (
+                {index > 0 && (
                   <button
                     className="plain"
                     onClick={() => onStage(stages[index - 1])}
@@ -650,18 +679,32 @@ export function Reader({
                     <ChevronLeft /> Less detail
                   </button>
                 )}
-                {index > 0 && !live && (
+                {index > 0 && (
                   <button className="plain" onClick={() => onStage("essence")}>
                     <RotateCcw /> Start again
                   </button>
                 )}
               </div>
               <div className="utility-actions">
-                {paragraphs && (
+                {paragraphs && (!live || a.permissions.copy) && (
                   <button
                     className="plain"
                     onClick={() =>
-                      void copy(paragraphs.join("\n\n"), "Summary")
+                      void (async () => {
+                        if (live) {
+                          try {
+                            await confirmCopy();
+                          } catch {
+                            notify("Check the current edition before copying.");
+                            return;
+                          }
+                        }
+                        await copy(
+                          paragraphs.join("\n\n"),
+                          "Summary",
+                          a.bodyHash,
+                        );
+                      })()
                     }
                   >
                     <Copy /> Copy summary
@@ -677,7 +720,7 @@ export function Reader({
                     <Share2 /> Share link
                   </button>
                 )}
-                {(allowed || (live && !original)) && <PublisherLink a={a} />}
+                {allowed && <PublisherLink a={a} />}
               </div>
             </>
           )}

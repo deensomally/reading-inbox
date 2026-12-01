@@ -18,7 +18,6 @@ import {
   restrictedUses,
   storageBan,
   copyBan,
-  aiBan,
   previewEnding,
   paywallText,
   substackHost,
@@ -410,7 +409,7 @@ function contentOf(
               : preview
                 ? "Publisher-supplied preview."
                 : "The completeness of the supplied text is uncertain.",
-    permissions: privateUses(display, license, directives + " " + text),
+    permissions: privateUses(display, license, directives, text),
   };
 }
 
@@ -551,7 +550,8 @@ export function parseFeed(
       content.permissions = privateUses(
         true,
         content.license,
-        directives + " " + content.paragraphs.join(" "),
+        directives,
+        content.paragraphs.join(" "),
       );
     }
     // Creative Commons syndicates the WordPress entry body without the lead
@@ -604,7 +604,12 @@ export function parseFeed(
       content.permissions.copy = false;
       content.permissions.export = false;
     }
-    if (aiBan.test(directives)) content.permissions.externalAI = false;
+    if (content.useLimits?.externalAI || content.useLimits?.copy) {
+      content.permissions.externalAI = false;
+      content.permissions.externalReviewable = false;
+    }
+    if (content.useLimits?.localAI || content.useLimits?.copy)
+      content.permissions.summarise = false;
     const permissionSource = reviewed
       ? "entry"
       : license && license !== "prohibited"

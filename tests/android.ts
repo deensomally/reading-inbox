@@ -1,3 +1,4 @@
+import { verifySummaryUpgrade } from "./upgrade/summaries.ts";
 import { recoverLegacy } from "./upgrade/recovery.ts";
 import { backupJourney } from "./archive/journey.ts";
 import { largeLibrary } from "./search/journey.ts";
@@ -178,6 +179,19 @@ try {
     await historyPage.close();
     forward(history.port, false);
     await history.close();
+  }
+  const aiSite = await subscriptionUpgradePreview("milestone7b");
+  const aiPage = await context.newPage();
+  try {
+    forward(aiSite.port, true);
+    await verifySummaryUpgrade(aiPage, aiSite);
+    console.log(
+      "Android Milestone 7B upgrade, live depths and offline summary cache passed",
+    );
+  } finally {
+    await aiPage.close();
+    forward(aiSite.port, false);
+    await aiSite.close();
   }
   const searchPage = await context.newPage();
   try {

@@ -48,7 +48,7 @@ export interface PageInput {
   title: string;
   author: string | null;
   license: string | null;
-  useLimits?: { copy: boolean; externalAI: boolean };
+  useLimits?: { copy: boolean; externalAI: boolean; localAI?: boolean };
   retained?: {
     pageUrl?: string;
     license?: string;
@@ -196,7 +196,7 @@ function bounds(root: DefaultTreeAdapterMap["document"], input: PageInput) {
     meta("readingbox"),
     meta("rights"),
     meta("copyright"),
-    meta("tdm-reservation") === "1" ? "noai" : "",
+    meta("tdm-reservation") === "1" ? "tdm-reserved" : "",
   ].join(" ");
   if (noArchive.test(directives) || storageBan.test(directives))
     return blocked("The publisher prohibits offline storage.", "restriction");
@@ -602,14 +602,23 @@ export async function extractPage(
     const uses = privateUses(
       true,
       license,
-      directives + " " + plain + " " + responseDirectives(response.headers),
+      directives + " " + responseDirectives(response.headers),
+      plain,
     );
 
     if (input.useLimits?.copy) {
       uses.copy = false;
       uses.export = false;
     }
-    if (input.useLimits?.externalAI) uses.externalAI = false;
+    if (input.useLimits?.copy || input.useLimits?.externalAI) {
+      uses.externalAI = false;
+      uses.externalReviewable = false;
+    }
+    if (
+      input.useLimits?.copy ||
+      (input.useLimits?.localAI ?? input.useLimits?.externalAI)
+    )
+      uses.summarise = false;
     const replies = all.find(
       (e) =>
         e.tagName === "link" &&

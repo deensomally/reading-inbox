@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { privateUses } from "./private-policy.ts";
 import type { Outline } from "../shared/opml.ts";
 import { originalText } from "../shared/original.ts";
 import type { PageEdition } from "./original-page.ts";
@@ -154,7 +156,8 @@ export class Catalog {
           version !== 2 &&
           version !== 3 &&
           version !== 4 &&
-          version !== 5
+          version !== 5 &&
+          version !== 6
         )
           throw new Error("Unsupported Reading Box service database version.");
         if (version < 2)
@@ -189,6 +192,20 @@ export class Catalog {
           CREATE TABLE IF NOT EXISTS feed_use(feed_id TEXT PRIMARY KEY REFERENCES feeds(id),blocked INTEGER NOT NULL,page_policy TEXT);
           UPDATE feeds SET etag=NULL,modified=NULL,next_poll=min(next_poll,not_before);
           PRAGMA user_version=5;`);
+        if (version < 6)
+          this.db.exec(`
+          CREATE TABLE IF NOT EXISTS ai_preferences(owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL, cap_cents INTEGER NOT NULL, generation INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS ai_cache(key TEXT PRIMARY KEY, article_id TEXT NOT NULL REFERENCES articles(id), revision TEXT NOT NULL, result TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS ai_cache_article ON ai_cache(article_id);
+          CREATE TABLE IF NOT EXISTS ai_usage(id INTEGER PRIMARY KEY, key TEXT NOT NULL, owner TEXT NOT NULL, month TEXT NOT NULL, state TEXT NOT NULL, micros INTEGER NOT NULL, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0);
+          CREATE UNIQUE INDEX IF NOT EXISTS ai_pending ON ai_usage(key) WHERE state='reserved';
+          CREATE INDEX IF NOT EXISTS ai_month ON ai_usage(month,owner);
+          CREATE TRIGGER IF NOT EXISTS invalidate_ai AFTER INSERT ON changes BEGIN
+            DELETE FROM ai_cache WHERE article_id=NEW.article_id AND revision != json_extract(NEW.metadata,'$.revision');
+          END;
+          UPDATE feeds SET etag=NULL,modified=NULL,next_poll=min(next_poll,not_before);
+          UPDATE page_editions SET checked=0;
+          PRAGMA user_version=6;`);
       });
       this.key = Buffer.from(
         String(
@@ -223,7 +240,7 @@ export class Catalog {
   private run(sql: string, ...args: SQLInputValue[]) {
     return this.stmt(sql).run(...args);
   }
-  private transaction<T>(work: () => T): T {
+  transaction<T>(work: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = work();
@@ -516,22 +533,31 @@ export class Catalog {
     const rows = this.all<StoredArticle>(
       `SELECT * FROM articles WHERE feed_id=? AND
        ((? AND coalesce(json_extract(metadata,'$.useLimits.copy'),0)=0) OR
-        (? AND coalesce(json_extract(metadata,'$.useLimits.externalAI'),0)=0))`,
+        (? AND coalesce(json_extract(metadata,'$.useLimits.externalAI'),0)=0) OR (? AND coalesce(json_extract(metadata,'$.useLimits.localAI'),0)=0))`,
       feed,
       Number(limits.copy),
       Number(limits.externalAI),
+      Number(limits.localAI ?? limits.externalAI),
     );
     const narrow = (json: string) => {
       const m = JSON.parse(json);
       m.useLimits = {
         copy: !!m.useLimits?.copy || limits.copy,
+        localAI:
+          !!(m.useLimits?.localAI ?? m.useLimits?.externalAI) ||
+          (limits.localAI ?? limits.externalAI),
         externalAI: !!m.useLimits?.externalAI || limits.externalAI,
       };
       if (m.useLimits.copy) {
         m.permissions.copy = false;
         m.permissions.export = false;
       }
-      if (m.useLimits.externalAI) m.permissions.externalAI = false;
+      if (m.useLimits.externalAI || m.useLimits.copy) {
+        m.permissions.externalAI = false;
+        m.permissions.externalReviewable = false;
+      }
+      if (m.useLimits.localAI || m.useLimits.copy)
+        m.permissions.summarise = false;
       m.revision = digest(JSON.stringify([m.revision, m.useLimits]));
       return m;
     };
@@ -662,7 +688,12 @@ export class Catalog {
       alias,
     )?.article_id;
   }
-  private ingest(f: Feed, parsed: ParsedFeed, now: number) {
+  private ingest(
+    f: Feed,
+    parsed: ParsedFeed,
+    now: number,
+    inferenceOrigin: string,
+  ) {
     const counts = new Map<string, Set<string>>();
     for (const e of parsed.entries)
       if (e.url) {
@@ -732,6 +763,7 @@ export class Catalog {
         topics: e.topics,
         permissionSource: e.permissionSource,
         policyVersion: 2,
+        inferenceOrigin,
         ...content,
         withdrawn: false,
       };
@@ -740,6 +772,33 @@ export class Catalog {
       );
       if (prior?.revision !== revision) {
         const json = JSON.stringify({ ...metadata, revision });
+        // Refreshing only the inference policy must not evict a retained
+        // publisher Original. Recheck its own rights separately before inference.
+        let carriedPage: { metadata: string; body: string | null } | undefined;
+        if (
+          prior &&
+          previous.pageCandidate &&
+          previous.permissions.externalReviewable === undefined &&
+          fits &&
+          prior.body === body
+        ) {
+          const comparable = (json: string) => {
+            const m = JSON.parse(json);
+            delete m.revision;
+            delete m.inferenceOrigin;
+            delete m.permissions.summarise;
+            delete m.permissions.externalAI;
+            delete m.permissions.externalReviewable;
+            if (m.useLimits) delete m.useLimits.localAI;
+            return m;
+          };
+          if (isDeepStrictEqual(comparable(prior.metadata), comparable(json))) {
+            carriedPage = this.one(
+              "SELECT metadata,body FROM page_editions WHERE article_id=?",
+              id,
+            );
+          }
+        }
         this.run(
           `INSERT INTO articles VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,metadata=excluded.metadata,body=excluded.body,body_bytes=excluded.body_bytes`,
           id,
@@ -750,13 +809,20 @@ export class Catalog {
           fits ? body : "[]",
           fits ? bytes : 0,
         );
+        if (carriedPage)
+          this.run(
+            "INSERT INTO page_editions VALUES(?,?,?,0)",
+            id,
+            carriedPage.metadata,
+            carriedPage.body,
+          );
         this.run(
           "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
           f.id,
           id,
           published ? Date.parse(published) : received,
           "upsert",
-          json,
+          carriedPage?.metadata ?? json,
         );
         this.trackArticle(
           f.owner,
@@ -842,7 +908,7 @@ export class Catalog {
       "SELECT metadata,body FROM page_editions WHERE article_id=?",
       id,
     );
-    return {
+    const article = {
       ...feed,
       sourceRef,
       portableId,
@@ -850,6 +916,27 @@ export class Catalog {
       ...(page && JSON.parse(page.metadata)),
       ...(page?.body && JSON.parse(page.body)),
     };
+    if (
+      article.policyVersion === 2 &&
+      article.permissions.externalReviewable === undefined &&
+      article.provenance &&
+      !article.pageUrl &&
+      !article.withdrawn &&
+      article.permissions.retain &&
+      article.permissions.copy &&
+      !article.useLimits?.copy &&
+      !article.useLimits?.externalAI
+    ) {
+      // Older syndicated editions retain their private body and recorded use
+      // limits. Only derive local eligibility here. Page headers need a fresh check.
+      article.permissions.summarise = privateUses(
+        true,
+        article.license,
+        "",
+        article.paragraphs.join(" "),
+      ).summarise;
+    }
+    return article;
   }
   pageGone(id: string) {
     // A changed feed edition invalidates this page row in the same transaction.
@@ -1105,7 +1192,7 @@ export class Catalog {
         edition.parsed.license,
       );
       for (const row of affected) this.restrictContent(row, f.id, "license");
-      this.ingest(f, edition.parsed, now);
+      this.ingest(f, edition.parsed, now, new URL(edition.url).origin);
     }
   }
   prepareRecovery(
@@ -1243,6 +1330,7 @@ export class Catalog {
             copy: false,
             export: false,
             externalAI: false,
+            summarise: false,
           },
         }),
         ...(document && {

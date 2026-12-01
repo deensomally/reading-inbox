@@ -49,7 +49,7 @@ describe("public publisher formats", () => {
       content: {
         coverage: "excerpt",
         paragraphs: ["Location", "238 km SW of Yanglong, China"],
-        permissions: { display: true, summarise: false },
+        permissions: { display: true, summarise: true },
       },
     });
     const [post] = parseFeed(fixture("substack.rss"), substack).entries;
@@ -79,7 +79,7 @@ describe("public publisher formats", () => {
     expect(body(xml)).toMatchObject({
       coverage: "complete",
       paragraphs: ["Original final text."],
-      permissions: { retain: true, copy: true, summarise: false },
+      permissions: { retain: true, copy: true, summarise: true },
     });
     expect(parseFeed(xml, example).entries[0]).toMatchObject({
       url,

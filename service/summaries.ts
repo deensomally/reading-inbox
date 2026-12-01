@@ -1,0 +1,392 @@
+import type { ProcessingBasis } from "./config.ts";
+import { Catalog } from "./catalog.ts";
+import { digest, FeedError } from "./types.ts";
+import {
+  NotDispatched,
+  promptVersion,
+  simulatedProvider,
+  summaryInput,
+  validateOutput,
+  type SummaryProvider,
+  type ProviderOutput,
+} from "./summary-provider.ts";
+import type {
+  AISettings,
+  Depth,
+  StageSummary,
+  Coverage,
+} from "../shared/summary.ts";
+
+export interface AIOptions {
+  provider?: SummaryProvider;
+  bases?: ProcessingBasis[];
+  now?: () => number;
+  timeoutMs?: number;
+  globalCapCents?: number;
+}
+const defaultCap = 500;
+const monthly = (now: number) => new Date(now).toISOString().slice(0, 7);
+const blocked = (code: string, message: string, status = 409) =>
+  new FeedError(code, message, status);
+
+export class Summaries {
+  private bases: ProcessingBasis[];
+  private provider: SummaryProvider;
+  private pending = new Map<string, Promise<StageSummary>>();
+  private now: () => number;
+  readonly engine: string;
+  private globalCap: number;
+  private timeoutMs: number;
+  private resumeAt = 0;
+  private catalog: Catalog;
+  constructor(catalog: Catalog, opts: AIOptions = {}) {
+    this.catalog = catalog;
+    this.bases = opts.bases ?? [];
+    this.provider =
+      opts.provider ??
+      simulatedProvider(process.env.READING_BOX_SIMULATED_MODEL);
+    this.now = opts.now ?? Date.now;
+    this.timeoutMs = opts.timeoutMs ?? 8000;
+    this.globalCap =
+      opts.globalCapCents ??
+      Number(process.env.READING_BOX_AI_CAP_CENTS ?? defaultCap);
+    if (
+      !Number.isSafeInteger(this.globalCap) ||
+      this.globalCap < 0 ||
+      this.globalCap > 1000000
+    )
+      throw Error("Invalid installation AI cap in cents.");
+    if (this.provider.trainsOnInput !== false)
+      throw Error("The processor must exclude the library from training.");
+    const { maxOutputTokens, microUsdPerThousand } = this.provider;
+    if (
+      !Number.isSafeInteger(maxOutputTokens) ||
+      maxOutputTokens < 1 ||
+      maxOutputTokens > 32000 ||
+      [microUsdPerThousand.input, microUsdPerThousand.output].some(
+        (rate) => !Number.isSafeInteger(rate) || rate < 0 || rate > 100000000,
+      )
+    )
+      throw Error("Invalid provider token limit or price schedule.");
+    this.engine = [this.provider.id, this.provider.model, promptVersion].join(
+      "/",
+    );
+  }
+  private price(input: number, output: number) {
+    const rates = this.provider.microUsdPerThousand;
+    return Math.ceil((input * rates.input + output * rates.output) / 1000);
+  }
+  private preference(owner: string) {
+    const row = this.catalog.db
+      .prepare(
+        "SELECT enabled,cap_cents,generation FROM ai_preferences WHERE owner=?",
+      )
+      .get(owner);
+    return {
+      enabled: row ? !!row.enabled : true,
+      capCents: Math.min(Number(row?.cap_cents ?? defaultCap), this.globalCap),
+      generation: Number(row?.generation ?? 0),
+    };
+  }
+  settings(owner: string): AISettings {
+    const { enabled, capCents } = this.preference(owner);
+    const month = monthly(this.now());
+    const r = this.catalog.db
+      .prepare(
+        "SELECT sum(input_tokens) input,sum(output_tokens) output,sum(CASE WHEN state='settled' THEN micros ELSE 0 END) estimated,sum(CASE WHEN state='reserved' THEN micros ELSE 0 END) reserved FROM ai_usage WHERE owner=? AND month=?",
+      )
+      .get(owner, month)!;
+    return {
+      enabled,
+      capCents,
+      engine: this.engine,
+      month,
+      inputTokens: Number(r.input),
+      outputTokens: Number(r.output),
+      estimatedMicros: Number(r.estimated),
+      reservedMicros: Number(r.reserved),
+    };
+  }
+  configure(owner: string, enabled: boolean, capCents: number) {
+    if (
+      typeof enabled !== "boolean" ||
+      !Number.isInteger(capCents) ||
+      capCents < 0 ||
+      capCents > this.globalCap
+    )
+      throw blocked(
+        "invalid_cap",
+        "The monthly limit must be within the installation limit of $" +
+          (this.globalCap / 100).toFixed(2) +
+          ".",
+        400,
+      );
+    this.catalog.db
+      .prepare(
+        "INSERT INTO ai_preferences VALUES(?,?,?,1) ON CONFLICT(owner) DO UPDATE SET enabled=excluded.enabled, cap_cents=excluded.cap_cents,generation=generation+1",
+      )
+      .run(owner, Number(enabled), capCents);
+    return this.settings(owner);
+  }
+  private source(owner: string, id: string, revision: string) {
+    const a = this.catalog.article(owner, id);
+    if (a.revision !== revision)
+      throw blocked(
+        "edition_changed",
+        "The publisher edition changed. Check for deliveries and reopen this depth.",
+      );
+    // A feed can link to a third-party article. Scope any additional basis
+    // to the publisher that actually supplied this text.
+    const origin =
+      a.provenance === "publisher-page" && a.pageUrl
+        ? new URL(a.pageUrl).origin
+        : a.inferenceOrigin;
+    const documented =
+      a.permissions.externalReviewable === true &&
+      this.bases.some(
+        (r) =>
+          r.origin === origin &&
+          r.processor === this.provider.id &&
+          r.validThrough >= new Date(this.now()).toISOString().slice(0, 10),
+      );
+    if (
+      a.withdrawn ||
+      !a.permissions.display ||
+      !a.permissions.retain ||
+      !a.paragraphs?.length ||
+      !a.permissions.summarise ||
+      (this.provider.location === "external" &&
+        !a.permissions.externalAI &&
+        !documented)
+    )
+      throw blocked(
+        "ineligible",
+        "This edition has no permitted text for this processor. Read Original for the publisher’s available edition.",
+        422,
+      );
+    return a;
+  }
+  request(owner: string, id: string, revision: string, depth: Depth) {
+    const a = this.source(owner, id, revision);
+    const key = digest(
+      JSON.stringify([
+        owner,
+        id,
+        revision,
+        a.coverage,
+        a.permissions,
+        depth,
+        this.engine,
+      ]),
+    );
+    const hit = this.catalog.db
+      .prepare("SELECT result FROM ai_cache WHERE key=?")
+      .get(key);
+    if (hit)
+      return Promise.resolve(JSON.parse(String(hit.result)) as StageSummary);
+    const active = this.pending.get(key);
+    if (active) return active;
+    const work = this.generate(owner, id, revision, depth, key).finally(() =>
+      this.pending.delete(key),
+    );
+    this.pending.set(key, work);
+    return work;
+  }
+  private reserve(owner: string, key: string, max: number, epoch: number) {
+    const db = this.catalog.db;
+    return this.catalog.transaction(() => {
+      const hit = db
+        .prepare("SELECT result FROM ai_cache WHERE key=?")
+        .get(key);
+      if (hit) return { hit: JSON.parse(String(hit.result)) as StageSummary };
+      if (this.now() < this.resumeAt)
+        throw new FeedError(
+          "cooldown",
+          "The provider asked the service to wait.",
+          429,
+          this.resumeAt,
+        );
+      const pref = this.preference(owner);
+      if (!pref.enabled || pref.generation !== epoch)
+        throw blocked(
+          "disabled",
+          "AI summaries are switched off or their settings changed.",
+        );
+      if (
+        db
+          .prepare("SELECT 1 FROM ai_usage WHERE key=? AND state='reserved'")
+          .get(key)
+      )
+        throw blocked(
+          "unsettled",
+          "An earlier request is still reserved. Read Original while its usage is unresolved.",
+        );
+      const month = monthly(this.now());
+      const r = db
+        .prepare(
+          "SELECT sum(micros) total,sum(CASE WHEN owner=? THEN micros ELSE 0 END) personal FROM ai_usage WHERE month=?",
+        )
+        .get(owner, month)!;
+      if (
+        Number(r.total) + max > this.globalCap * 10000 ||
+        Number(r.personal) + max > pref.capCents * 10000
+      )
+        throw blocked(
+          "budget",
+          "The monthly limit has no room for this summary. Cached depths and Original are available.",
+        );
+      return {
+        id: db
+          .prepare(
+            "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'reserved',?)",
+          )
+          .run(key, owner, month, max).lastInsertRowid,
+      };
+    });
+  }
+  private async generate(
+    owner: string,
+    id: string,
+    revision: string,
+    depth: Depth,
+    key: string,
+  ): Promise<StageSummary> {
+    const pref = this.preference(owner);
+    if (!pref.enabled)
+      throw blocked(
+        "disabled",
+        "AI summaries are switched off. Enable them in Manage subscriptions.",
+      );
+    const a = this.source(owner, id, revision);
+    const coverage = a.coverage as Coverage;
+    const input = summaryInput(a.paragraphs, depth, coverage);
+    const tokens = this.provider.inputTokens(input);
+    if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 32000)
+      throw blocked(
+        "source_limit",
+        "The source exceeds the 32,000 input token limit. Read the full Original.",
+        422,
+      );
+    const max = this.provider.maxOutputTokens;
+    for (let attempt = 0; ; attempt++) {
+      this.source(owner, id, revision);
+      const reservation = this.reserve(
+        owner,
+        key,
+        this.price(tokens, max),
+        pref.generation,
+      );
+      if (reservation.hit) return reservation.hit;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: ProviderOutput;
+      try {
+        result = await Promise.race([
+          this.provider.generate(input, controller.signal),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              controller.abort();
+              reject(
+                blocked(
+                  "provider_timeout",
+                  "The provider timed out. Its maximum estimated usage remains reserved.",
+                  504,
+                ),
+              );
+            }, this.timeoutMs);
+          }),
+        ]);
+      } catch (err) {
+        // Explicit refusals and pre-dispatch failures do not consume provider tokens.
+        if (
+          err instanceof NotDispatched ||
+          (err instanceof FeedError && err.code === "insufficient_evidence")
+        ) {
+          this.catalog.db
+            .prepare("UPDATE ai_usage SET state='released',micros=0 WHERE id=?")
+            .run(reservation.id!);
+          if (err instanceof NotDispatched && err.delayMs > 0) {
+            this.resumeAt = Math.max(this.resumeAt, this.now() + err.delayMs);
+            throw new FeedError(
+              "cooldown",
+              "The provider asked the service to wait.",
+              429,
+              this.resumeAt,
+            );
+          }
+          if (err instanceof NotDispatched && attempt === 0) continue;
+          if (err instanceof FeedError)
+            throw blocked(
+              "insufficient_evidence",
+              "The available text does not support this depth. Try a shorter summary or read Original.",
+              422,
+            );
+        }
+        if (err instanceof FeedError && err.code === "provider_timeout")
+          throw blocked(
+            "provider_timeout",
+            "The provider timed out. Its maximum estimated usage remains reserved.",
+            504,
+          );
+        throw blocked(
+          "provider_failure",
+          "The provider could not complete this depth. Original is available.",
+          503,
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+      if (
+        !Number.isSafeInteger(result?.inputTokens) ||
+        result.inputTokens < 0 ||
+        result.inputTokens > tokens ||
+        !Number.isSafeInteger(result.outputTokens) ||
+        result.outputTokens < 0 ||
+        result.outputTokens > max
+      )
+        throw blocked(
+          "invalid_usage",
+          "Provider usage could not be verified. Its estimate remains reserved.",
+          502,
+        );
+      const checked = this.catalog.transaction(() => {
+        this.catalog.db
+          .prepare(
+            "UPDATE ai_usage SET state='settled', micros=?,input_tokens=?,output_tokens=? WHERE id=?",
+          )
+          .run(
+            this.price(result.inputTokens, result.outputTokens),
+            result.inputTokens,
+            result.outputTokens,
+            reservation.id!,
+          );
+        try {
+          validateOutput(input, result, this.provider.id === "simulation");
+          this.source(owner, id, revision);
+          const current = this.preference(owner);
+          if (!current.enabled || current.generation !== pref.generation)
+            throw blocked(
+              "settings_changed",
+              "Summary settings changed while preparing this depth.",
+            );
+        } catch (error) {
+          return { error };
+        }
+        const summary = {
+          depth,
+          revision,
+          coverage,
+          engine: this.engine,
+          paragraphs: result.paragraphs,
+          evidence: result.evidence,
+        };
+        this.catalog.db
+          .prepare("INSERT INTO ai_cache VALUES(?,?,?,?)")
+          .run(key, id, revision, JSON.stringify(summary));
+        return { summary };
+      });
+      if ("error" in checked) throw checked.error;
+      return checked.summary;
+    }
+  }
+}

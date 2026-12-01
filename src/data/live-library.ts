@@ -22,7 +22,7 @@ export interface ChangeRequest {
   error?: string;
 }
 // Replay older snapshots once to fill in page eligibility, topics and portable identities.
-const articleFormat = 5;
+const articleFormat = 6;
 interface Checkpoint {
   id: "delivery";
   phase: "snapshot" | "changes";
@@ -55,7 +55,7 @@ export interface Delivery {
   subscriberOnly?: boolean;
   paragraphs: string[];
   license: string | null;
-  permissions: Article["permissions"];
+  permissions: Article["permissions"] & { externalReviewable?: boolean };
 }
 export function adaptDelivery(d: Delivery): Article {
   const display =
@@ -107,6 +107,8 @@ export function adaptDelivery(d: Delivery): Article {
     pageUrl: d.pageUrl,
     pageCheckedAt: d.pageCheckedAt,
     provenance: d.provenance,
+    needsInferenceCheck:
+      display && !!d.pageUrl && d.permissions.externalReviewable === undefined,
     checkPage: !!d.pageCandidate && !d.withdrawn,
     commentsDisabled: d.commentsDisabled,
     subscriberOnly: d.subscriberOnly,
@@ -116,16 +118,18 @@ export function adaptDelivery(d: Delivery): Article {
       copy: display && d.permissions.copy,
       externalAI: display && d.permissions.externalAI === true,
       export: display && d.permissions.export === true,
-      summarise: false,
+      summarise: display && d.permissions.summarise === true,
     },
   };
 }
 export class LiveLibrary extends Library {
+  summaryConfig!: Table<{ id: string; engine: string }, string>;
   subscriptions!: Table<Subscription, string>;
   checkpoint!: Table<Checkpoint, string>;
   outbox!: Table<ChangeRequest, number>;
   constructor(id: string) {
     super("reading-box-subscriptions-" + id);
+    this.version(6).stores({ summaryConfig: "id" });
     this.version(3).stores({
       subscriptions: "id",
       checkpoint: "id",
