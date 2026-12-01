@@ -1,5 +1,12 @@
 # Reading Box architecture
 
+## Milestone 8 implementation
+
+The paired reader sends an article ID, revision and requested depth to its own service. The service retrieves the current source, checks permitted uses and invokes a provider adapter with fixed stage instructions and numbered original passages. A deterministic local adapter implements the interface today. Its model identifier and price schedule live on the service. A future local or hosted adapter must declare where processing occurs, training terms, token accounting and a bounded output.
+
+SQLite schema 6 stores scoped preferences, revision-specific validated summaries and a UTC-month usage ledger. A unique pending reservation prevents duplicate dispatch. A browser delivery invalidates stale IndexedDB depths and the service rechecks the source before serving a hit or committing a result. The reader displays evidence as plain text and supports offline reads against its last received revision. Pairing, collection and Original use the existing service paths. [Provider boundary, controls and limitations](docs/AI_SUMMARIES.md)
+
+
 **Phase 0 · 19 November 2026 · Local-first PWA and phased approach agreed. Detailed plan under review.**
 
 ## Current private content architecture (Phase 2, Milestone 7B)

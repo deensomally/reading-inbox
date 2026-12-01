@@ -19,7 +19,7 @@ export interface FeedContent {
   provenance?:
     "verified-feed" | "publisher-feed" | "publisher-page" | "verified-page";
   pagePolicy?: string;
-  useLimits?: { copy: boolean; externalAI: boolean };
+  useLimits?: { copy: boolean; externalAI: boolean; localAI?: boolean };
   document?: import("../shared/original.ts").OriginalDocument;
   pageCandidate?: import("./page-policy.ts").PageCandidate;
   subscriberOnly?: boolean;
@@ -34,7 +34,8 @@ export interface FeedContent {
     copy: boolean;
     export: boolean;
     externalAI?: boolean;
-    summarise: false;
+    externalReviewable?: boolean;
+    summarise: boolean;
   };
 }
 

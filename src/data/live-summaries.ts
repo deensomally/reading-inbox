@@ -1,0 +1,95 @@
+import { ServiceError, type BrowserSession } from "./connection";
+import type { LiveLibrary } from "./live-library";
+import type { Article } from "./model";
+import type { StageSummary, Depth } from "../../shared/summary";
+const keyFor = (a: Article, depth: Depth, engine: string) =>
+  JSON.stringify([
+    "subscription-summary",
+    a.id,
+    a.bodyHash,
+    a.coverage,
+    depth,
+    engine,
+  ]);
+
+export async function liveStageSummary(
+  db: LiveLibrary,
+  session: BrowserSession,
+  a: Article,
+  depth: Depth,
+  offline: boolean,
+): Promise<StageSummary> {
+  async function permitted() {
+    const current = await db.articles.get(a.id);
+    if (
+      !current ||
+      current.withdrawn ||
+      current.bodyHash !== a.bodyHash ||
+      !current.permissions.summarise ||
+      !current.permissions.display ||
+      !current.permissions.retain
+    )
+      throw Error(
+        "This edition has no permitted text for a summary. Check for deliveries or read Original.",
+      );
+  }
+  await permitted();
+  if (!offline) {
+    try {
+      const result = await session.request<StageSummary>(
+        "articles/" + encodeURIComponent(a.sourceKey) + "/summary",
+        "POST",
+        { revision: a.bodyHash, depth },
+      );
+      if (
+        result.revision !== a.bodyHash ||
+        result.depth !== depth ||
+        result.coverage !== a.coverage
+      )
+        throw Error("The article edition changed. Check for deliveries.");
+      await db.transaction(
+        "rw",
+        db.articles,
+        db.summaries,
+        db.summaryConfig,
+        async () => {
+          await permitted();
+          await db.summaryConfig.put({ id: "active", engine: result.engine });
+          await db.summaries.put({
+            key: keyFor(a, depth, result.engine),
+            articleId: a.id,
+            paragraphs: result.paragraphs,
+            summary: result,
+          });
+        },
+      );
+      return result;
+    } catch (e) {
+      if (!(e instanceof ServiceError && e.status === 0)) {
+        if (
+          e instanceof ServiceError &&
+          ["ineligible", "edition_changed", "not_found"].includes(e.code)
+        )
+          await db.summaries.where("articleId").equals(a.id).delete();
+        throw e;
+      }
+    }
+  }
+  return db.transaction(
+    "r",
+    db.articles,
+    db.summaries,
+    db.summaryConfig,
+    async () => {
+      await permitted();
+      const config = await db.summaryConfig.get("active");
+      const hit =
+        config && (await db.summaries.get(keyFor(a, depth, config.engine)));
+      if (!hit?.summary)
+        throw Error(
+          "This depth is not cached. Reconnect to the feed service, or read the retained Original.",
+        );
+      return hit.summary;
+    },
+  );
+}

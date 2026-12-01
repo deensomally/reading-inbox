@@ -1,0 +1,107 @@
+import { useEffect, useState } from "react";
+import type { AISettings } from "../../shared/summary";
+import type { BrowserSession } from "../data/connection";
+import type { LiveLibrary } from "../data/live-library";
+export function SummarySettings({
+  session,
+  library,
+}: {
+  session: BrowserSession;
+  library: LiveLibrary;
+}) {
+  const [settings, setSettings] = useState<AISettings>();
+  const [enabled, setEnabled] = useState(true),
+    [limit, setLimit] = useState("");
+  const [message, setMessage] = useState(""),
+    [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    session
+      .request<AISettings>("ai")
+      .then(async (s) => {
+        if (!active) return;
+        setSettings(s);
+        setEnabled(s.enabled);
+        setLimit((s.capCents / 100).toFixed(2));
+        await library.summaryConfig.put({ id: "active", engine: s.engine });
+      })
+      .catch(() => {
+        if (active)
+          setMessage(
+            "Reconnect to the feed service to manage summary settings.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, library]);
+  async function save() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const s = await session.request<AISettings>("ai", "POST", {
+        enabled,
+        capCents: Math.round(Number(limit) * 100),
+      });
+      setSettings(s);
+      setMessage("Summary settings saved.");
+    } catch (e) {
+      setMessage(
+        e instanceof Error ? e.message : "Settings could not be saved.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="discussion">
+      <summary>AI summary settings</summary>
+      <div>
+        <p>
+          The simulator runs on your feed service. Opening a headline requests
+          Essence. Other depths are prepared as you choose them.
+        </p>
+        {settings && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <label>
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(e) => setEnabled(e.target.checked)}
+              />{" "}
+              Enable new summaries
+            </label>
+            <p>Cached depths remain available when generation is off.</p>
+            <label>
+              Monthly simulation limit (USD){" "}
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+              />
+            </label>
+            <p>
+              {settings.month} UTC · {settings.inputTokens.toLocaleString()}{" "}
+              input and {settings.outputTokens.toLocaleString()} output tokens ·
+              ${(settings.estimatedMicros / 1e6).toFixed(4)} estimated · $
+              {(settings.reservedMicros / 1e6).toFixed(4)} reserved. Actual
+              charges are $0.
+            </p>
+            <button type="submit" className="secondary" disabled={busy}>
+              Save summary settings
+            </button>
+          </form>
+        )}
+        {message && <p role="status">{message}</p>}
+      </div>
+    </details>
+  );
+}

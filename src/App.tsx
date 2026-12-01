@@ -619,6 +619,7 @@ function Workspace({
             {current ? (
               <Reader
                 key={current.a.id + "/" + (id ? stage : "preview")}
+                liveSummary={feeds?.collector.summary}
                 checkOriginal={feeds?.collector.checkOriginal}
                 offline={offline}
                 a={current.a}

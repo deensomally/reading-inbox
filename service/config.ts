@@ -89,3 +89,41 @@ export function readPublisherTerms(
   }
   return terms;
 }
+
+// Documented bases for a specific future processor. No entry is needed for
+// ordinary local inference or recognised publisher licences.
+export interface ProcessingBasis {
+  origin: string;
+  processor: string;
+  kind: "permission" | "statutory-exception";
+  jurisdiction: string;
+  evidence: string;
+  validThrough: string;
+}
+export function readProcessingBases(directory: string): ProcessingBasis[] {
+  const path = join(directory, "inference-bases.json");
+  if (!existsSync(path)) return [];
+  const entries: unknown = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(entries) || entries.length > 500)
+    throw Error("Invalid inference-bases.json");
+  for (const rule of entries) {
+    if (
+      !rule ||
+      typeof rule.origin !== "string" ||
+      publicUrl(rule.origin).origin !== rule.origin ||
+      !["permission", "statutory-exception"].includes(rule.kind) ||
+      typeof rule.processor !== "string" ||
+      !rule.processor.trim() ||
+      typeof rule.evidence !== "string" ||
+      !rule.evidence.trim() ||
+      typeof rule.jurisdiction !== "string" ||
+      !rule.jurisdiction.trim() ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(rule.validThrough) ||
+      !Number.isFinite(Date.parse(rule.validThrough))
+    )
+      throw Error(
+        "Invalid processing basis. Include scope, processor, jurisdiction, evidence and expiry.",
+      );
+  }
+  return entries;
+}

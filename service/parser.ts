@@ -410,7 +410,12 @@ function contentOf(
               : preview
                 ? "Publisher-supplied preview."
                 : "The completeness of the supplied text is uncertain.",
-    permissions: privateUses(display, license, directives + " " + text),
+    permissions: privateUses(
+      display,
+      license,
+      directives + " " + text,
+      directives,
+    ),
   };
 }
 
@@ -604,7 +609,12 @@ export function parseFeed(
       content.permissions.copy = false;
       content.permissions.export = false;
     }
-    if (aiBan.test(directives)) content.permissions.externalAI = false;
+    if (content.useLimits?.externalAI || content.useLimits?.copy) {
+      content.permissions.externalAI = false;
+      content.permissions.externalReviewable = false;
+    }
+    if (aiBan.test(directives) || content.useLimits?.copy)
+      content.permissions.summarise = false;
     const permissionSource = reviewed
       ? "entry"
       : license && license !== "prohibited"

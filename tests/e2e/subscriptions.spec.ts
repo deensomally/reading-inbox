@@ -56,7 +56,7 @@ test("collects with the reader closed, survives a service restart, and acknowled
       .locator(".row-link")
       .filter({ hasText: "First dispatch" })
       .click();
-    await expect(page.getByText("AI summaries are off")).toBeVisible();
+    await expect(page.getByText("Article text unavailable")).toBeVisible();
     await page
       .getByRole("button", { name: "Read original", exact: true })
       .click();

@@ -4,6 +4,8 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
+Milestone 8 prepares a simulated Essence on first headline open and the two deeper summaries on request. It runs on the local feed service with no API key or usage charges. [Windows acceptance, processing policy and usage controls](docs/AI_SUMMARIES.md)
+
 Milestone 7B adds feed-first private originals, public-page fallback, partial word counts and resumable recovery for collected articles. [Windows walkthrough and availability evidence](docs/PRIVATE_CONTENT.md)
 
 Milestone 7 adds bulk and date-based archiving with Undo, and local JSON backup and restore of reading state and explicitly exportable content. [Windows acceptance steps and RSS-only device checklist](docs/ARCHIVE_AND_PORTABLE_DATA.md)

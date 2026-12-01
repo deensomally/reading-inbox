@@ -1,3 +1,6 @@
+import { SummarySettings } from "./SummarySettings";
+import { liveStageSummary } from "../data/live-summaries";
+import type { Article, SummaryStage } from "../data/model";
 import { ContentRecovery } from "./ContentRecovery";
 import { PortableSubscriptions } from "./PortableSubscriptions";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -77,7 +80,27 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     await library.outbox.add({ action, value });
     await syncAfterChanges();
   }
+  const summary = useCallback(
+    async (a: Article, stage: SummaryStage, offline: boolean) => {
+      if (!session)
+        return Promise.reject(
+          Error("Pair this browser to read live summaries."),
+        );
+      if (a.needsInferenceCheck && !offline) await checkOriginal(a.sourceKey);
+      try {
+        return await liveStageSummary(library, session, a, stage, offline);
+      } catch (error) {
+        // A poll can publish a new edition between delivery and opening a depth.
+        // Deliver it first. Reader will request again with the new revision and grants.
+        if (error instanceof ServiceError && error.code === "edition_changed")
+          await syncAfterChanges();
+        throw error;
+      }
+    },
+    [library, session, checkOriginal, syncAfterChanges],
+  );
   return {
+    summary,
     session,
     sync,
     syncAfterChanges,
@@ -374,11 +397,14 @@ export function Subscriptions({
             : collector.feedback)}
       </p>
       {paired && !connect && collector.session && (
-        <ContentRecovery
-          library={library}
-          session={collector.session}
-          sync={collector.sync}
-        />
+        <>
+          <SummarySettings session={collector.session} library={library} />
+          <ContentRecovery
+            library={library}
+            session={collector.session}
+            sync={collector.sync}
+          />
+        </>
       )}
       {paired && (
         <div className="feed-actions">

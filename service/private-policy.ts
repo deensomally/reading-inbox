@@ -17,11 +17,14 @@ export const thirdParty =
 export const copyBan =
   /\b(?:no[- ]copy(?:ing)?|do not (?:copy|reproduce)|(?:copying|reproduction) (?:is )?prohibited)\b/i;
 export const aiBan =
-  /\b(?:noai|no-ai|noimageai|no (?:ai|machine learning)|do not (?:train|use for ai))\b/i;
+  /\b(?:no[- ]?(?:ai|machine learning)(?![- ](?:model[- ])?train(?:ing)?\b)|do not (?:use for ai(?![- ](?:model[- ])?training\b)|summari[sz]e)|no (?:automated )?summari[sz]ation)\b/i;
+const externalBan =
+  /\b(?:no[- ](?:external|cloud) (?:ai|processing)|local (?:inference|processing) only|do not (?:transmit|send to (?:external|third.party))|tdm-reserved)\b/i;
 export function restrictedUses(directives: string) {
   const copy = copyBan.test(directives);
-  const externalAI = aiBan.test(directives);
-  return copy || externalAI ? { copy, externalAI } : undefined;
+  const localAI = aiBan.test(directives);
+  const externalAI = localAI || externalBan.test(directives);
+  return copy || externalAI ? { copy, externalAI, localAI } : undefined;
 }
 export const previewEnding =
   /(?:\b(?:continue reading|read (?:the )?(?:full (?:article|post|story)|rest of (?:the|this) (?:article|post))|read more|this article continues)\s*(?:[.>»→…\s]|<[^>]+>)*$|(?:\[…\]|\[\.\.\.\]|…|\.\.\.)\s*(?:<[^>]+>\s*)*$)/i;
@@ -31,11 +34,17 @@ export function privateUses(
   display: boolean,
   license: string | null,
   directives = "",
+  rightsDeclaration = "",
 ) {
   const reusable =
     (!!openLicense(license) ||
       license === "https://www.debian.org/legal/licenses/mit") &&
     !thirdParty.test(directives);
+  const licensedInference =
+    (reusable && !license?.includes("-nd/")) ||
+    (license ===
+      "https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits" &&
+      !thirdParty.test(directives));
   return {
     display,
     retain: display,
@@ -43,10 +52,17 @@ export function privateUses(
     export: display && reusable && !copyBan.test(directives),
     externalAI:
       display &&
-      reusable &&
-      !!license?.includes("/publicdomain/zero/") &&
-      !aiBan.test(directives),
-    summarise: false as const,
+      (licensedInference ||
+        /\b(?:AI inference|external summarisation|external summarization) (?:is )?(?:permitted|allowed)\b/i.test(
+          rightsDeclaration,
+        )) &&
+      !copyBan.test(directives) &&
+      !restrictedUses(directives)?.externalAI,
+    externalReviewable:
+      display &&
+      !restrictedUses(directives)?.externalAI &&
+      !copyBan.test(directives),
+    summarise: display && !aiBan.test(directives) && !copyBan.test(directives),
   };
 }
 export function substackHost(url: string) {
@@ -56,6 +72,6 @@ export function substackHost(url: string) {
 export function responseDirectives(headers: Headers) {
   return [
     headers.get("x-robots-tag"),
-    headers.get("tdm-reservation")?.trim() === "1" ? "noai" : "",
+    headers.get("tdm-reservation")?.trim() === "1" ? "tdm-reserved" : "",
   ].join(" ");
 }

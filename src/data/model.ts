@@ -52,6 +52,7 @@ export interface Article extends Omit<Fixture, "delivery" | "coverage"> {
   provenance?:
     "verified-feed" | "publisher-feed" | "verified-page" | "publisher-page";
   checkPage?: boolean;
+  needsInferenceCheck?: boolean;
   pageUrl?: string;
   pageCheckedAt?: number;
   subscriberOnly?: boolean;

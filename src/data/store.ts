@@ -17,7 +17,12 @@ export class Library extends Dexie {
   indexProgress!: Table<{ id: string; lastId?: string }, string>;
   states!: Table<ReadingState, string>;
   summaries!: Table<
-    { key: string; articleId: string; paragraphs: string[] },
+    {
+      key: string;
+      articleId: string;
+      paragraphs: string[];
+      summary?: import("../../shared/summary").StageSummary;
+    },
     string
   >;
   // The database belongs to this browser profile, which defines the device and reader scope in Phase 1.
