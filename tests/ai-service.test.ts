@@ -366,3 +366,73 @@ it("declines oversized editions before dispatch and labels a separately supplied
     worker().request("owner", id, next, "understanding"),
   ).rejects.toMatchObject({ code: "insufficient_evidence" });
 });
+
+it("resumes recent-first Essence generation without an open browser, honours leases and shares a reader request", async () => {
+  const { EssenceQueue } = await import("../service/essence-queue.ts");
+  const provider = simulatedProvider();
+  const generate = vi.spyOn(provider, "generate");
+  const s = worker({ provider }),
+    queue = new EssenceQueue(db, s, () => now);
+  s.configure("owner", false, 500);
+  now += INTERVAL + 1;
+  remote.routes.set("/feed", {
+    body: xml().replace(
+      "</channel>",
+      "<item><guid>recent</guid><pubDate>Mon, 30 Nov 2026 12:00:00 GMT</pubDate><title>New report</title><description>The early boats sailed into the harbour.</description></item></channel>",
+    ),
+  });
+  await poller.refresh("owner", feed);
+  const newer = db
+    .articles("owner", 10)
+    .items.find((a) => a.title === "New report");
+  await queue.tick();
+  expect(generate).not.toHaveBeenCalled();
+  s.configure("owner", true, 500);
+  await Promise.all([
+    queue.tick(),
+    s.request("owner", newer.id, newer.revision, "essence"),
+  ]);
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(queue.previews("owner", [id, newer.id]).map((x) => x.id)).toEqual([
+    newer.id,
+  ]);
+  expect(queue.previews("other", [newer.id])).toEqual([]);
+  db.db
+    .prepare("UPDATE essence_jobs SET lease='stopped',due=? WHERE article_id=?")
+    .run(now + 1000, id);
+  db.close();
+  db = new Catalog(join(dir, "feeds.sqlite"));
+  poller = new Poller(db, { download: remote.download, now: () => now });
+  const resumed = new EssenceQueue(db, worker({ provider }), () => now);
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(1);
+  now += 1001;
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(resumed.previews("owner", [id, newer.id])).toHaveLength(2);
+  await edit(source, "<copyright>No AI inference.</copyright>");
+  expect(resumed.previews("owner", [id])).toEqual([]);
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+it("routes private-only material to the local model and licensed editions to the configured comparison winner", async () => {
+  const local = simulatedProvider();
+  const external: SummaryProvider = {
+    ...simulatedProvider(),
+    location: "external",
+    id: "external-test",
+  };
+  const online = vi.spyOn(external, "generate"),
+    offline = vi.spyOn(local, "generate");
+  const s = worker({ provider: local, external });
+  await s.request("owner", id, revision, "brief");
+  expect(online).not.toHaveBeenCalled();
+  expect(offline).toHaveBeenCalledOnce();
+  const licensed = await edit(
+    source,
+    "<copyright>https://creativecommons.org/licenses/by/4.0/</copyright>",
+  );
+  await s.request("owner", id, licensed, "brief");
+  expect(online).toHaveBeenCalledOnce();
+  expect(offline).toHaveBeenCalledOnce();
+});

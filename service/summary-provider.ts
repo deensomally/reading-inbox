@@ -30,6 +30,8 @@ export function summaryInput(
   };
 }
 export interface ProviderOutput {
+  refused?: boolean;
+  reference?: string;
   paragraphs: string[];
   evidence: number[][];
   inputTokens: number;

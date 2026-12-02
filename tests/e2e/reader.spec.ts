@@ -29,6 +29,9 @@ test("chronology, all four depths, attribution, direct original and warm cache",
   );
   await page.reload();
   await count(page, 0);
+  await expect(page.locator("#row-night-train .inbox-essence")).toContainText(
+    "night train",
+  );
   await activate(
     page.getByRole("link", { name: "Read original of " + title }),
     hasTouch,
@@ -80,7 +83,7 @@ test("ordinary first open, independent copy actions, save/archive and persisted 
   await activate(page.locator("#row-night-train"), hasTouch);
   const sentence = page.locator(".summary-text p");
   await expect(sentence).toHaveCount(1);
-  await expect(page).toHaveURL(/essence$/);
+  await expect(page).toHaveURL(/brief$/);
   await page.getByRole("button", { name: "Copy summary", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     await sentence.innerText(),
@@ -231,7 +234,7 @@ test("Back restores list position and focus, reopen restores original scroll", a
   await expect(page.locator("#row-night-train")).toContainText(
     "Original opened",
   );
-  await page.locator("#row-night-train").click();
+  await page.getByRole("link", { name: "Read original of " + title }).click();
   await expect(page).toHaveURL(/original$/);
   await expect.poll(() => pane.evaluate((e) => e.scrollTop)).toBe(510);
   if (!isMobile) {

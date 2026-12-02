@@ -19,10 +19,12 @@ import type {
 
 export interface AIOptions {
   provider?: SummaryProvider;
+  external?: SummaryProvider;
   bases?: ProcessingBasis[];
   now?: () => number;
   timeoutMs?: number;
   globalCapCents?: number;
+  lifetimeBudget?: boolean;
 }
 const defaultCap = 500;
 const monthly = (now: number) => new Date(now).toISOString().slice(0, 7);
@@ -36,17 +38,36 @@ export class Summaries {
   private now: () => number;
   readonly engine: string;
   private globalCap: number;
+  private lifetimeBudget: boolean;
   private timeoutMs: number;
   private resumeAt = 0;
   private catalog: Catalog;
+  private external?: Summaries;
+  get routingVersion() {
+    return [this.engine, this.external?.engine].filter(Boolean).join("+");
+  }
   constructor(catalog: Catalog, opts: AIOptions = {}) {
     this.catalog = catalog;
     this.bases = opts.bases ?? [];
     this.provider =
       opts.provider ??
       simulatedProvider(process.env.READING_BOX_SIMULATED_MODEL);
+    if (opts.external) {
+      if (
+        this.provider.location !== "local" ||
+        opts.external.location !== "external"
+      )
+        throw Error("Invalid hybrid provider arrangement.");
+      this.external = new Summaries(catalog, {
+        ...opts,
+        provider: opts.external,
+        external: undefined,
+      });
+    }
+    this.lifetimeBudget = opts.lifetimeBudget ?? false;
     this.now = opts.now ?? Date.now;
-    this.timeoutMs = opts.timeoutMs ?? 8000;
+    this.timeoutMs =
+      opts.timeoutMs ?? (this.provider.id === "simulation" ? 8000 : 180000);
     this.globalCap =
       opts.globalCapCents ??
       Number(process.env.READING_BOX_AI_CAP_CENTS ?? defaultCap);
@@ -126,6 +147,11 @@ export class Summaries {
         "INSERT INTO ai_preferences VALUES(?,?,?,1) ON CONFLICT(owner) DO UPDATE SET enabled=excluded.enabled, cap_cents=excluded.cap_cents,generation=generation+1",
       )
       .run(owner, Number(enabled), capCents);
+    this.catalog.db
+      .prepare(
+        "UPDATE essence_jobs SET due=0 WHERE owner=? AND reason IN ('budget','disabled','settings_changed')",
+      )
+      .run(owner);
     return this.settings(owner);
   }
   private source(owner: string, id: string, revision: string) {
@@ -166,7 +192,20 @@ export class Summaries {
       );
     return a;
   }
-  request(owner: string, id: string, revision: string, depth: Depth) {
+  request(
+    owner: string,
+    id: string,
+    revision: string,
+    depth: Depth,
+  ): Promise<StageSummary> {
+    if (this.external) {
+      try {
+        return this.external.request(owner, id, revision, depth);
+      } catch (error) {
+        if (!(error instanceof FeedError && error.code === "ineligible"))
+          throw error;
+      }
+    }
     const a = this.source(owner, id, revision);
     const key = digest(
       JSON.stringify([
@@ -195,6 +234,9 @@ export class Summaries {
   private reserve(owner: string, key: string, max: number, epoch: number) {
     const db = this.catalog.db;
     return this.catalog.transaction(() => {
+      db.prepare(
+        "UPDATE ai_usage SET state='released',micros=0 WHERE key=? AND state='reserved' AND id IN (SELECT usage_id FROM ai_receipts WHERE location='local' AND started<?)",
+      ).run(key, this.now() - 300000);
       const hit = db
         .prepare("SELECT result FROM ai_cache WHERE key=?")
         .get(key);
@@ -224,9 +266,9 @@ export class Summaries {
       const month = monthly(this.now());
       const r = db
         .prepare(
-          "SELECT sum(micros) total,sum(CASE WHEN owner=? THEN micros ELSE 0 END) personal FROM ai_usage WHERE month=?",
+          "SELECT sum(micros) total,sum(CASE WHEN owner=? THEN micros ELSE 0 END) personal FROM ai_usage WHERE month=? OR ?=1",
         )
-        .get(owner, month)!;
+        .get(owner, month, Number(this.lifetimeBudget))!;
       if (
         Number(r.total) + max > this.globalCap * 10000 ||
         Number(r.personal) + max > pref.capCents * 10000
@@ -235,13 +277,15 @@ export class Summaries {
           "budget",
           "The monthly limit has no room for this summary. Cached depths and Original are available.",
         );
-      return {
-        id: db
-          .prepare(
-            "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'reserved',?)",
-          )
-          .run(key, owner, month, max).lastInsertRowid,
-      };
+      const id = db
+        .prepare(
+          "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'reserved',?)",
+        )
+        .run(key, owner, month, max).lastInsertRowid;
+      db.prepare(
+        "INSERT INTO ai_receipts(usage_id,engine,location,started) VALUES(?,?,?,?)",
+      ).run(id, this.engine, this.provider.location, this.now());
+      return { id };
     });
   }
   private async generate(
@@ -300,7 +344,8 @@ export class Summaries {
         // Explicit refusals and pre-dispatch failures do not consume provider tokens.
         if (
           err instanceof NotDispatched ||
-          (err instanceof FeedError && err.code === "insufficient_evidence")
+          (err instanceof FeedError &&
+            ["source_limit", "insufficient_evidence"].includes(err.code))
         ) {
           this.catalog.db
             .prepare("UPDATE ai_usage SET state='released',micros=0 WHERE id=?")
@@ -315,6 +360,12 @@ export class Summaries {
             );
           }
           if (err instanceof NotDispatched && attempt === 0) continue;
+          if (err instanceof FeedError && err.code === "source_limit")
+            throw blocked(
+              "source_limit",
+              "The source exceeds this model’s safe input limit.",
+              422,
+            );
           if (err instanceof FeedError)
             throw blocked(
               "insufficient_evidence",
@@ -361,6 +412,16 @@ export class Summaries {
             reservation.id!,
           );
         try {
+          if (result.reference)
+            this.catalog.db
+              .prepare("UPDATE ai_receipts SET reference=? WHERE usage_id=?")
+              .run(result.reference, reservation.id!);
+          if (result.refused)
+            throw blocked(
+              "insufficient_evidence",
+              "The source does not support this depth.",
+              422,
+            );
           validateOutput(input, result, this.provider.id === "simulation");
           this.source(owner, id, revision);
           const current = this.preference(owner);

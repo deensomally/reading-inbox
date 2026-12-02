@@ -1,4 +1,7 @@
-import { verifySummaryUpgrade } from "./upgrade/summaries.ts";
+import {
+  verifySummaryUpgrade,
+  verifyInboxUpgrade,
+} from "./upgrade/summaries.ts";
 import { recoverLegacy } from "./upgrade/recovery.ts";
 import { backupJourney } from "./archive/journey.ts";
 import { largeLibrary } from "./search/journey.ts";
@@ -53,7 +56,14 @@ try {
   await expect(page.getByRole("dialog", { name: "Appearance" })).toBeHidden();
   await page.reload();
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await expect(page.locator("#row-night-train .inbox-essence")).toContainText(
+    "night train",
+  );
   await page.locator("#row-night-train").tap();
+  await expect(
+    page.getByRole("region", { name: "Brief", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "1 Essence", exact: true }).tap();
   for (const [stage, paragraphs] of [
     ["Essence", 1],
     ["Brief", 1],
@@ -199,6 +209,19 @@ try {
     console.log("Android offline inbox search and navigation passed");
   } finally {
     await searchPage.close();
+  }
+  const inboxSite = await subscriptionUpgradePreview("milestone8");
+  const inboxPage = await context.newPage();
+  try {
+    forward(inboxSite.port, true);
+    await verifyInboxUpgrade(inboxPage, inboxSite);
+    console.log(
+      "Android Milestone 8 upgrade, inbox Essences, Brief and offline reopening passed",
+    );
+  } finally {
+    await inboxPage.close();
+    forward(inboxSite.port, false);
+    await inboxSite.close();
   }
   if (process.env.READING_BOX_LIVE_REVIEW === "1")
     await publicReview(context, "android", forward);

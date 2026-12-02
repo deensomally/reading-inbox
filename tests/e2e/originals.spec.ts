@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { pairPage, manage } from "../owner/journey";
 import { ownerPreview } from "../owner/preview";
 import { readNotebook, readThroughOutage } from "../originals/journey";
 import { lastPassage } from "../originals/source";
@@ -21,7 +22,16 @@ test("reads a formatted public page, copies from Essence and retains its license
   test.slow();
   const site = await ownerPreview();
   try {
-    await readNotebook(page, site);
+    await pairPage(page, site);
+    const controls = await manage(page);
+    await controls.getByText("AI summary settings", { exact: true }).click();
+    await controls.getByLabel("Enable new summaries").uncheck();
+    await controls
+      .getByRole("button", { name: "Save summary settings" })
+      .click();
+    await expect(controls.getByText("Summary settings saved.")).toBeVisible();
+    await controls.getByRole("button", { name: "Close dialog" }).click();
+    await readNotebook(page, site, true);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Saved", exact: true }),

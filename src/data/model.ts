@@ -79,6 +79,8 @@ export type ArticleListItem = Pick<
   "id" | "title" | "publication" | "author" | "published" | "received"
 > & {
   library: "demo" | "subscriptions";
+  summarySource?: string;
+  summaryRevision?: string;
   newestFirst: number;
   topics: string[];
   wordCount?: number;
@@ -104,6 +106,10 @@ export function articleListItem({
   published,
   received,
   library,
+  bodyHash,
+  sourceKey,
+  permissions,
+  withdrawn,
   topics,
 }: Article): ArticleListItem {
   // An ascending index keeps equal dates in the v1 order (article ID ascending).
@@ -116,6 +122,13 @@ export function articleListItem({
     published,
     received,
     library: library ?? "demo",
+    ...(library &&
+    !withdrawn &&
+    permissions.summarise &&
+    permissions.display &&
+    permissions.retain
+      ? { summarySource: sourceKey, summaryRevision: bodyHash }
+      : {}),
     topics: [...new Set(topics?.map((topic) => topic.trim()).filter(Boolean))],
     // IndexedDB omits NaN index keys. Keep even an undated legacy row visible.
     newestFirst: Number.isFinite(timestamp)

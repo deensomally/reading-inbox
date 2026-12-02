@@ -51,7 +51,12 @@ interface Props {
   notify: (message: string) => void;
 }
 type Result =
-  | { revision: string; paragraphs: string[]; evidence?: number[][] }
+  | {
+      revision: string;
+      paragraphs: string[];
+      evidence?: number[][];
+      engine?: string;
+    }
   | { revision: string; error: string };
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
@@ -506,7 +511,11 @@ export function Reader({
                     {live
                       ? original
                         ? "Publisher edition"
-                        : "AI summary · Simulated"
+                        : result &&
+                            "engine" in result &&
+                            result.engine?.startsWith("simulation/")
+                          ? "AI summary · Simulated"
+                          : "AI summary"
                       : original
                         ? "Publisher text"
                         : "AI summary · Demo"}

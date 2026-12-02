@@ -90,6 +90,12 @@ test("collects with the reader closed, survives a service restart, and acknowled
       back.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
     await expect(
+      back.getByRole("region", { name: "Brief", exact: true }),
+    ).toBeVisible();
+    await back
+      .getByRole("button", { name: "Read original", exact: true })
+      .click();
+    await expect(
       back.getByRole("heading", { name: "Publisher only" }),
     ).toBeVisible();
     await back.getByRole("button", { name: "Back to list" }).click();

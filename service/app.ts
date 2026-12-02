@@ -1,3 +1,4 @@
+import { EssenceQueue } from "./essence-queue.ts";
 import { Summaries, type AIOptions } from "./summaries.ts";
 import { summaryDepths, type Depth } from "../shared/summary.ts";
 import { previewOpml, validateOutline, exportOpml } from "./opml.ts";
@@ -39,6 +40,8 @@ export function feedApp(
   catalog.applyPublisherTerms(options.terms ?? new Map());
   const poller = new Poller(catalog, options);
   const summaries = new Summaries(catalog, { now: options.now, ...options.ai });
+  const essences = new EssenceQueue(catalog, summaries, options.now);
+  app.addHook("onListen", async () => essences.start());
   const access = new BrowserAccess(catalog, options.now);
   const readerPort =
     options.readerPort ?? Number(process.env.READING_BOX_READER_PORT ?? 4173);
@@ -248,6 +251,26 @@ export function feedApp(
         req.body.capCents,
       ),
   );
+  app.post<{ Body: { ids: string[] } }>(
+    "/api/inbox-essences",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["ids"],
+          properties: {
+            ids: {
+              type: "array",
+              maxItems: 64,
+              items: { type: "string", maxLength: 80 },
+            },
+          },
+        },
+      },
+    },
+    async (req) => essences.previews(req.installation, req.body.ids),
+  );
   app.post<{ Params: Id; Body: { revision: string; depth: Depth } }>(
     "/api/articles/:id/summary",
     {
@@ -364,6 +387,7 @@ export function feedApp(
     },
   );
   app.addHook("onClose", async () => {
+    await essences.stop();
     await poller.stop();
     catalog.close();
   });

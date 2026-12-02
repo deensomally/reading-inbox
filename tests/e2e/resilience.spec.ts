@@ -182,6 +182,8 @@ test("regular browser profile accepts the PWA and relaunches the installed reade
       await expect(app.locator("html")).toHaveCSS("color-scheme", "dark");
       await expect(app).toHaveTitle("Inbox · Reading Box");
       await app.locator("#row-night-train").click();
+      await expect(app.locator(".summary-text")).toContainText("84 loans");
+      await app.getByRole("button", { name: "1 Essence", exact: true }).click();
       await expect(app.locator(".summary-text")).toContainText("night train");
       await expect(app.getByText("Offline", { exact: true })).toBeVisible();
       if (process.platform === "win32") {

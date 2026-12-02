@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { verifySummaryUpgrade } from "../upgrade/summaries";
+import { verifySummaryUpgrade, verifyInboxUpgrade } from "../upgrade/summaries";
 import { subscriptionUpgradePreview } from "../upgrade/preview";
 import { ownerPreview } from "../owner/preview";
 import { addFeed, pairPage } from "../owner/journey";
@@ -15,14 +15,14 @@ test("upgrades the paired Milestone 7B library and prepares each live depth on d
     await site.close();
   }
 });
-test("prepares only Essence on first headline open and labels the public excerpt", async ({
+test("prepares an excerpt Essence in the inbox and opens Brief without preparing Understanding", async ({
   page,
 }) => {
   const site = await ownerPreview();
   try {
     site.publisher.routes.set("/journal", {
       body: rss(
-        "<item><guid>excerpt</guid><title>Tide report</title><description>The evening tide is forecast to arrive late.</description></item>",
+        "<item><guid>excerpt</guid><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
       ),
     });
     const calls: string[] = [];
@@ -32,15 +32,19 @@ test("prepares only Essence on first headline open and labels the public excerpt
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
     await expect(page.locator(".row-link")).toContainText("Tide report");
+    await expect(page.locator(".inbox-essence")).toContainText(
+      "The evening tide is forecast to arrive late.",
+    );
+    await expect(page.locator(".inbox-essence")).toContainText("Excerpt");
     expect(calls).toEqual([]);
     await page.locator(".row-link").click();
     await expect(page.locator(".summary-text > p")).toHaveText([
-      "The evening tide is forecast to arrive late.",
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
     ]);
     await expect(
       page.getByText("Summary of the available excerpt."),
     ).toBeVisible();
-    expect(new Set(calls)).toEqual(new Set(["essence"]));
+    expect(new Set(calls)).toEqual(new Set(["brief"]));
     await page
       .getByRole("button", { name: "3 Understanding", exact: true })
       .click();
@@ -120,6 +124,18 @@ test("measures cold and cached reading-depth opens on the paired local service",
         }),
       );
     }
+  } finally {
+    await site.close();
+  }
+});
+
+test("upgrades a Milestone 8 library to offline inbox Essences and Brief on tap", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const site = await subscriptionUpgradePreview("milestone8");
+  try {
+    await verifyInboxUpgrade(page, site);
   } finally {
     await site.close();
   }
