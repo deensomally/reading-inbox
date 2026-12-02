@@ -479,3 +479,26 @@ it("continues collecting while inference waits, discards the superseded result, 
     paragraphs: ["The harbour survey found three new channels."],
   });
 });
+
+it("keeps zero-cost private inference available when the owner lowers a cap below prior usage", async () => {
+  const s = worker({
+    provider: {
+      ...simulatedProvider(),
+      microUsdPerThousand: { input: 0, output: 0 },
+    },
+  });
+  db.db
+    .prepare(
+      "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'settled',20000)",
+    )
+    .run("earlier", "owner", s.settings("owner").month);
+  s.configure("owner", true, 0);
+  await expect(
+    s.request("owner", id, revision, "essence"),
+  ).resolves.toMatchObject({ depth: "essence" });
+  expect(s.settings("owner").estimatedMicros).toBe(20000);
+  s.configure("owner", false, 0);
+  await expect(s.request("owner", id, revision, "brief")).rejects.toMatchObject(
+    { code: "disabled" },
+  );
+});

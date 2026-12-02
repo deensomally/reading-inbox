@@ -221,12 +221,14 @@ export function networkProvider(
         /* validation rejects malformed output after settlement */
       }
       return {
-        paragraphs: result.paragraphs ?? [],
-        evidence: result.evidence ?? [],
+        paragraphs: result.refused === false ? (result.paragraphs ?? []) : [],
+        evidence: result.refused === false ? (result.evidence ?? []) : [],
         refused:
           result.refused === true &&
-          !result.paragraphs?.length &&
-          !result.evidence?.length,
+          Array.isArray(result.paragraphs) &&
+          !result.paragraphs.length &&
+          Array.isArray(result.evidence) &&
+          !result.evidence.length,
         reference: d.responseId ?? d.id,
         inputTokens: inputTokens ?? NaN,
         outputTokens: outputTokens ?? NaN,

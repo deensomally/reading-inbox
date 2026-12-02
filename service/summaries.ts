@@ -311,8 +311,9 @@ export class Summaries {
         )
         .get(owner, month, Number(this.lifetimeBudget))!;
       if (
-        Number(r.total) + max > this.globalCap * 10000 ||
-        Number(r.personal) + max > pref.capCents * 10000
+        max > 0 &&
+        (Number(r.total) + max > this.globalCap * 10000 ||
+          Number(r.personal) + max > pref.capCents * 10000)
       )
         throw blocked(
           "budget",

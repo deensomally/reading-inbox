@@ -60,12 +60,12 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
   }
 });
 
-test("measures cold and cached reading-depth opens on the paired local service", async ({
+test("measures first and cached reading-depth opens on the paired local service", async ({
   page,
 }, info) => {
   const site = await ownerPreview();
   try {
-    // Distinct source IDs make the first pass cold. Revisit exactly the same revisions.
+    // Brief and Understanding are new on the first pass. The queue may have already prepared Essence.
     const ids = Array.from({ length: 5 }, (_, i) => i + 1);
     site.publisher.routes.set("/journal", {
       body: rss(
@@ -79,7 +79,7 @@ test("measures cold and cached reading-depth opens on the paired local service",
     });
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
-    for (const pass of ["cold", "cached"]) {
+    for (const pass of ["first-open", "cached"]) {
       const times: Record<string, number[]> = {};
       for (const id of ids) {
         await page
