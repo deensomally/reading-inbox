@@ -30,8 +30,10 @@ export async function recoverLegacy(
     site.publisher.routes.set("/journal", {
       body: rss(item("edit", "/edit", "Second dispatch", "2026-11-02")),
     });
-    await site.publishCurrent();
-    site.advanceRecoveryClock();
+    // Stop the old reader before restarting its service at the new test time.
+    // An open Original could independently retrieve the body before manual recovery.
+    await page.goto("about:blank");
+    await site.publishCurrent(true);
     await page.goto(site.url + "/api/open.html");
     const dialog = await manage(page);
     await dialog

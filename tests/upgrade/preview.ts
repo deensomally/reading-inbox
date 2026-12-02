@@ -133,10 +133,10 @@ export async function subscriptionUpgradePreview(
     );
     return {
       ...service,
-      publishCurrent: async () => {
+      publishCurrent: async (advanceClock = false) => {
         await files.publish("current");
         if (["milestone7", "milestone7b", "milestone8"].includes(previous))
-          await service.upgradeService();
+          await service.upgradeService(advanceClock);
       },
       publishPrevious: () => files.publish("previous"),
       async close() {

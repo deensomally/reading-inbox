@@ -20,6 +20,7 @@ import type {
 export interface AIOptions {
   provider?: SummaryProvider;
   external?: SummaryProvider;
+  externalFor?: string[];
   bases?: ProcessingBasis[];
   now?: () => number;
   timeoutMs?: number;
@@ -30,6 +31,27 @@ const defaultCap = 500;
 const monthly = (now: number) => new Date(now).toISOString().slice(0, 7);
 const blocked = (code: string, message: string, status = 409) =>
   new FeedError(code, message, status);
+
+export function summaryCacheKey(
+  owner: string,
+  id: string,
+  revision: string,
+  article: { coverage: string; permissions: unknown },
+  depth: Depth,
+  engine: string,
+) {
+  return digest(
+    JSON.stringify([
+      owner,
+      id,
+      revision,
+      article.coverage,
+      article.permissions,
+      depth,
+      engine,
+    ]),
+  );
+}
 
 export class Summaries {
   private bases: ProcessingBasis[];
@@ -43,8 +65,17 @@ export class Summaries {
   private resumeAt = 0;
   private catalog: Catalog;
   private external?: Summaries;
+  private externalFor?: Set<string>;
   get routingVersion() {
-    return [this.engine, this.external?.engine].filter(Boolean).join("+");
+    return [
+      this.engine,
+      this.external?.engine,
+      this.externalFor
+        ? JSON.stringify([...this.externalFor].sort())
+        : undefined,
+    ]
+      .filter(Boolean)
+      .join("+");
   }
   constructor(catalog: Catalog, opts: AIOptions = {}) {
     this.catalog = catalog;
@@ -58,6 +89,20 @@ export class Summaries {
         opts.external.location !== "external"
       )
         throw Error("Invalid hybrid provider arrangement.");
+      if (opts.externalFor !== undefined) {
+        if (
+          !Array.isArray(opts.externalFor) ||
+          opts.externalFor.some(
+            (entry) =>
+              typeof entry !== "string" ||
+              !/^(complete|excerpt|unverified)\/(essence|brief|understanding)$/.test(
+                entry,
+              ),
+          )
+        )
+          throw Error("Invalid external model preference.");
+        this.externalFor = new Set(opts.externalFor);
+      }
       this.external = new Summaries(catalog, {
         ...opts,
         provider: opts.external,
@@ -198,7 +243,13 @@ export class Summaries {
     revision: string,
     depth: Depth,
   ): Promise<StageSummary> {
-    if (this.external) {
+    if (
+      this.external &&
+      (!this.externalFor ||
+        this.externalFor.has(
+          this.catalog.article(owner, id).coverage + "/" + depth,
+        ))
+    ) {
       try {
         return this.external.request(owner, id, revision, depth);
       } catch (error) {
@@ -207,17 +258,7 @@ export class Summaries {
       }
     }
     const a = this.source(owner, id, revision);
-    const key = digest(
-      JSON.stringify([
-        owner,
-        id,
-        revision,
-        a.coverage,
-        a.permissions,
-        depth,
-        this.engine,
-      ]),
-    );
+    const key = summaryCacheKey(owner, id, revision, a, depth, this.engine);
     const hit = this.catalog.db
       .prepare("SELECT result FROM ai_cache WHERE key=?")
       .get(key);

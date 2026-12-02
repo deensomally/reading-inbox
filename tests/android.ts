@@ -88,7 +88,12 @@ try {
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await context.setOffline(true);
   await page.reload();
-  await page.locator("#row-night-train").tap();
+  await page
+    .getByRole("link", {
+      name: "Read original of The night train that carries a library",
+      exact: true,
+    })
+    .tap();
   await expect(page.locator(".original-body")).toContainText(
     "meet the train after dark.",
   );

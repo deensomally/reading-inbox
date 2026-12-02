@@ -28,8 +28,8 @@ export async function verifySummaryUpgrade(
   const source = new URL("/canal", site.testSource).href;
   const legacyRevision = site.pageEvidence(source)?.revision;
   expect(legacyRevision).toBeTruthy();
-  await site.publishCurrent();
-  site.advanceRecoveryClock();
+  await page.goto("about:blank");
+  await site.publishCurrent(true);
   // The upgrade schedules a publisher refresh. Warm all three depths on its
   // committed revision so the offline check exercises that same edition.
   await expect

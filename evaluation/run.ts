@@ -16,7 +16,7 @@ import {
   type ModelMetrics,
 } from "../service/model-providers.ts";
 import { localTransport, localRoot } from "../service/ollama.ts";
-import { Summaries } from "../service/summaries.ts";
+import { Summaries, summaryCacheKey } from "../service/summaries.ts";
 import {
   promptVersion,
   summaryInput,
@@ -236,16 +236,13 @@ async function perform(
         continue;
       if (approval() !== cap)
         throw Error("Approval changed. Restart the evaluation.");
-      const key = digest(
-        JSON.stringify([
-          owner,
-          article.id,
-          article.revision,
-          article.coverage,
-          article.permissions,
-          depth,
-          service.engine,
-        ]),
+      const key = summaryCacheKey(
+        owner,
+        article.id,
+        article.revision,
+        article,
+        depth,
+        service.engine,
       );
       const hit = !!db.db
         .prepare("SELECT 1 FROM ai_cache WHERE key=?")
@@ -481,6 +478,7 @@ async function main() {
               rows.length === 72 &&
               acceptance >= 0.9 &&
               grade.every((s) => s.qualified) &&
+              rows.every((t) => t.outcome !== "invalid_summary") &&
               rows.every((t) => marks[t.anonymous].partial !== "overstated"),
             weightedMean:
               grade.reduce((sum, s) => sum + s.points, 0) / grade.length,

@@ -435,4 +435,47 @@ it("routes private-only material to the local model and licensed editions to the
   await s.request("owner", id, licensed, "brief");
   expect(online).toHaveBeenCalledOnce();
   expect(offline).toHaveBeenCalledOnce();
+  const scoped = worker({
+    provider: local,
+    external,
+    externalFor: ["complete/understanding"],
+  });
+  const preferred = await scoped.request("owner", id, licensed, "essence");
+  expect(preferred.engine).toBe(scoped.engine);
+  expect(online).toHaveBeenCalledOnce();
+});
+
+it("continues collecting while inference waits, discards the superseded result, and parks new work at the cap", async () => {
+  const { EssenceQueue } = await import("../service/essence-queue.ts");
+  const provider = simulatedProvider(),
+    generate = provider.generate.bind(provider);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  provider.generate = async (input, signal) => {
+    await gate;
+    return generate(input, signal);
+  };
+  const s = worker({ provider }),
+    queue = new EssenceQueue(db, s, () => now);
+  const active = queue.tick();
+  const changed = await edit(["The harbour survey found three new channels."]);
+  expect(changed).not.toBe(revision);
+  expect(queue.previews("owner", [id])).toEqual([]);
+  release();
+  await active;
+  expect(queue.previews("owner", [id])).toEqual([]);
+  s.configure("owner", true, 0);
+  await queue.tick();
+  expect(
+    db.db.prepare("SELECT reason FROM essence_jobs WHERE article_id=?").get(id)
+      ?.reason,
+  ).toBe("budget");
+  s.configure("owner", true, 500);
+  await queue.tick();
+  expect(queue.previews("owner", [id])[0].summary).toMatchObject({
+    revision: changed,
+    paragraphs: ["The harbour survey found three new channels."],
+  });
 });

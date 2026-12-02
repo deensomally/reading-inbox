@@ -12,7 +12,7 @@ async function seed(page: Page) {
     try {
       for (let start = 0; start < 10000; start += 250) {
         const tx = db.transaction(
-          ["articles", "states", "indexProgress"],
+          ["articles", "states", "summaries", "indexProgress"],
           "readwrite",
         );
         for (let i = start; i < start + 250; i++) {
@@ -41,10 +41,30 @@ async function seed(page: Page) {
               display: true,
               retain: true,
               copy: true,
-              summarise: false,
+              summarise: true,
             },
             blocks: [{ kind: "paragraph", text: body }],
           });
+          if (i % 3 === 0) {
+            const paragraphs = [
+              "The local survey describes conditions at crossing " +
+                suffix +
+                ".",
+            ];
+            tx.objectStore("summaries").put({
+              key: JSON.stringify(["last-summary", id, "essence"]),
+              articleId: id,
+              paragraphs,
+              summary: {
+                depth: "essence",
+                revision: suffix,
+                engine: "benchmark",
+                coverage: "excerpt",
+                paragraphs,
+                evidence: [[1]],
+              },
+            });
+          }
           tx.objectStore("states").put({
             id,
             saved: i % 7 === 0,
@@ -142,6 +162,7 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await expect(page.locator(".count")).toHaveText("10000");
     await page.getByRole("button", { name: "Show more articles" }).click();
     await expect(page.locator(".row-link")).toHaveCount(80);
+    await expect(page.locator(".inbox-essence").first()).toBeVisible();
     const scrolling = await page
       .locator(".list-scroll")
       .evaluate(async (pane) => {

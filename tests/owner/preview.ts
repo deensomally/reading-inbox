@@ -107,11 +107,9 @@ export async function ownerPreview(
     publisher: publisherSite,
     start,
     stop,
-    advanceRecoveryClock() {
-      now += INTERVAL + 1;
-    },
-    async upgradeService() {
+    async upgradeService(advanceClock = false) {
       await stop();
+      if (advanceClock) now += INTERVAL + 1;
       releasedService = undefined;
       await start();
     },

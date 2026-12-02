@@ -75,7 +75,7 @@ export function networkProvider(
   } = {},
 ): SummaryProvider {
   const spec = candidates[model];
-  if (!spec) throw Error("Unknown model.");
+  if (!Object.hasOwn(candidates, model)) throw Error("Unknown model.");
   const local = spec.family === "ollama";
   if (!local && !opts.allowExternal)
     throw Error("External processing needs the owner's approval.");
@@ -277,12 +277,13 @@ export async function operatingProviders(directory: string) {
   if (
     cfg.ownerApprovedOngoingPaidInference !== true ||
     cfg.noTrainingArrangementConfirmed !== true ||
-    !candidates[cfg.external as Candidate] ||
+    !Object.hasOwn(candidates, cfg.external) ||
     candidates[cfg.external as Candidate].family === "ollama"
   )
     throw Error("Missing approved paid operating arrangement.");
   return {
     provider,
     external: networkProvider(cfg.external, { allowExternal: true }),
+    externalFor: cfg.externalFor,
   };
 }
