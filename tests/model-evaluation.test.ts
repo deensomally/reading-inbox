@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { networkProvider, type Candidate } from "../service/model-providers.ts";
 import { promptVersion, summaryInput } from "../service/summary-provider.ts";
+import { Summaries } from "../service/summaries.ts";
+import { digest } from "../service/types.ts";
 import { Catalog } from "../service/catalog.ts";
 import { reconcile } from "../service/billing.ts";
 import { approvedBudget } from "../evaluation/run.ts";
@@ -63,7 +65,13 @@ it.each([
       "fictional-test-value",
     );
     try {
-      const p = networkProvider(model, { transport, allowExternal: true });
+      const p = networkProvider(model, {
+        transport,
+        allowExternal: true,
+        publicEvaluationHashes: new Set([
+          digest(JSON.stringify(input.passages.map((p) => p.text))),
+        ]),
+      });
       const result = await p.generate(input, new AbortController().signal);
       expect(result).toMatchObject({
         ...output,
@@ -184,5 +192,56 @@ it("reconciles uncertain billing exactly once with actual cost and tokens", () =
     });
   } finally {
     db.close();
+  }
+});
+
+it("confines standard Gemini terms to the frozen public corpus and rejects private operation before dispatch", async () => {
+  const transport = vi.fn<typeof fetch>();
+  expect(() =>
+    networkProvider("gemini-3.5-flash-lite", {
+      allowExternal: true,
+      transport,
+    }),
+  ).toThrow(/policy-enforcement/);
+  const provider = networkProvider("gemini-3.5-flash-lite", {
+    allowExternal: true,
+    transport,
+    publicEvaluationHashes: new Set([
+      digest(JSON.stringify(["Public benchmark passage."])),
+    ]),
+  });
+  const db = new Catalog(":memory:");
+  try {
+    expect(() => new Summaries(db, { provider })).toThrow(
+      /exclude the library/,
+    );
+    await expect(
+      provider.generate(input, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "ineligible" });
+    expect(transport).not.toHaveBeenCalled();
+  } finally {
+    db.close();
+  }
+});
+it("requires separate acknowledgement of Gemini safety-model terms for the public evaluation", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rb-monitoring-")),
+    file = join(dir, "approval.json");
+  const base = {
+    models: ["gemini-3.5-flash-lite"],
+    paidNoTraining: true,
+    maximumCents: 120,
+    expires: "2026-12-20T00:00:00Z",
+    promptVersion,
+  };
+  try {
+    writeFileSync(file, JSON.stringify(base));
+    expect(() => approvedBudget("gemini-3.5-flash-lite", file, 0)).toThrow();
+    writeFileSync(
+      file,
+      JSON.stringify({ ...base, paidGeminiPublicCorpusOnly: true }),
+    );
+    expect(approvedBudget("gemini-3.5-flash-lite", file, 0)).toBe(120);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

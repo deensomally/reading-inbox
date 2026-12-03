@@ -41,7 +41,7 @@ export interface SummaryProvider {
   readonly id: string;
   readonly model: string;
   readonly location: "local" | "external";
-  readonly trainsOnInput: false;
+  readonly trainsOnInput: false | "policy-enforcement";
   readonly maxOutputTokens: number;
   readonly microUsdPerThousand: { input: number; output: number };
   inputTokens(input: SummaryInput): number;

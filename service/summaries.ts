@@ -26,6 +26,7 @@ export interface AIOptions {
   timeoutMs?: number;
   globalCapCents?: number;
   lifetimeBudget?: boolean;
+  publicEvaluationHashes?: ReadonlySet<string>;
 }
 const defaultCap = 500;
 const monthly = (now: number) => new Date(now).toISOString().slice(0, 7);
@@ -61,6 +62,7 @@ export class Summaries {
   readonly engine: string;
   private globalCap: number;
   private lifetimeBudget: boolean;
+  private publicEvaluationHashes?: ReadonlySet<string>;
   private timeoutMs: number;
   private resumeAt = 0;
   private catalog: Catalog;
@@ -79,6 +81,7 @@ export class Summaries {
   }
   constructor(catalog: Catalog, opts: AIOptions = {}) {
     this.catalog = catalog;
+    this.publicEvaluationHashes = opts.publicEvaluationHashes;
     this.bases = opts.bases ?? [];
     this.provider =
       opts.provider ??
@@ -122,7 +125,13 @@ export class Summaries {
       this.globalCap > 1000000
     )
       throw Error("Invalid installation AI cap in cents.");
-    if (this.provider.trainsOnInput !== false)
+    if (
+      this.provider.trainsOnInput !== false &&
+      !(
+        opts.publicEvaluationHashes?.size &&
+        this.provider.trainsOnInput === "policy-enforcement"
+      )
+    )
       throw Error("The processor must exclude the library from training.");
     const { maxOutputTokens, microUsdPerThousand } = this.provider;
     if (
@@ -201,6 +210,16 @@ export class Summaries {
   }
   private source(owner: string, id: string, revision: string) {
     const a = this.catalog.article(owner, id);
+    if (
+      this.publicEvaluationHashes &&
+      (owner !== "evaluation" ||
+        !this.publicEvaluationHashes.has(digest(JSON.stringify(a.paragraphs))))
+    )
+      throw blocked(
+        "ineligible",
+        "This processor is confined to verified public evaluation editions.",
+        422,
+      );
     if (a.revision !== revision)
       throw blocked(
         "edition_changed",

@@ -6,7 +6,7 @@ import {
   type SummaryProvider,
   type ProviderOutput,
 } from "./summary-provider.ts";
-import { FeedError } from "./types.ts";
+import { FeedError, digest as hash } from "./types.ts";
 
 export const candidates = {
   "gpt-5.4-nano": { family: "openai", input: 200, output: 1250 },
@@ -69,6 +69,8 @@ export function networkProvider(
   model: Candidate,
   opts: {
     allowExternal?: boolean;
+    publicEvaluationHashes?: ReadonlySet<string>;
+    geminiNoTrainingAgreement?: string;
     transport?: typeof fetch;
     onMetrics?: (m: ModelMetrics) => void;
     digest?: string;
@@ -77,20 +79,41 @@ export function networkProvider(
   const spec = candidates[model];
   if (!Object.hasOwn(candidates, model)) throw Error("Unknown model.");
   const local = spec.family === "ollama";
+  const standardGemini =
+    spec.family === "gemini" &&
+    !(
+      typeof opts.geminiNoTrainingAgreement === "string" &&
+      opts.geminiNoTrainingAgreement.trim()
+    );
   if (!local && !opts.allowExternal)
     throw Error("External processing needs the owner's approval.");
   if (local && !/^[a-f0-9]{64}$/i.test(opts.digest ?? ""))
     throw Error("A verified installed Ollama digest is required.");
+  if (standardGemini && !opts.publicEvaluationHashes?.size)
+    throw Error(
+      "Standard Gemini abuse monitoring permits policy-enforcement model training. Use an approved public comparison corpus or document a training exclusion for this account and endpoint.",
+    );
   const http = opts.transport ?? (local ? localTransport : fetch);
   return {
     id: spec.family,
     model: local ? model + "@" + opts.digest : model,
     location: local ? "local" : "external",
-    trainsOnInput: false,
+    trainsOnInput: standardGemini ? "policy-enforcement" : false,
     maxOutputTokens: maxOutput,
     microUsdPerThousand: { input: spec.input, output: spec.output },
     inputTokens: inputBound,
     async generate(i, signal) {
+      if (
+        standardGemini &&
+        !opts.publicEvaluationHashes!.has(
+          hash(JSON.stringify(i.passages.map((p) => p.text))),
+        )
+      )
+        throw new FeedError(
+          "ineligible",
+          "Only frozen public evaluation passages are eligible for this processor.",
+          422,
+        );
       const system = instructions(i),
         user = source(i);
       const headers: Record<string, string> = {
@@ -285,7 +308,10 @@ export async function operatingProviders(directory: string) {
     throw Error("Missing approved paid operating arrangement.");
   return {
     provider,
-    external: networkProvider(cfg.external, { allowExternal: true }),
+    external: networkProvider(cfg.external, {
+      allowExternal: true,
+      geminiNoTrainingAgreement: cfg.geminiNoTrainingAgreement,
+    }),
     externalFor: cfg.externalFor,
   };
 }

@@ -90,7 +90,9 @@ export function approvedBudget(
 ) {
   const decision = JSON.parse(readFileSync(file, "utf8"));
   if (
-    decision.paidNoTraining !== true ||
+    (candidates[model].family === "gemini"
+      ? decision.paidGeminiPublicCorpusOnly !== true
+      : decision.paidNoTraining !== true) ||
     !Array.isArray(decision.models) ||
     !decision.models.includes(model) ||
     !Number.isFinite(Date.parse(decision.expires)) ||
@@ -101,7 +103,7 @@ export function approvedBudget(
     decision.promptVersion !== promptVersion
   )
     throw Error(
-      "An unexpired, model-specific, paid no-training evaluation approval and a spending ceiling are required.",
+      "An unexpired approval for the model, its processing terms and the evaluation ceiling is required.",
     );
   return decision.maximumCents as number;
 }
@@ -192,11 +194,13 @@ async function perform(
     paid ? approvedBudget(model as Candidate, join(dir, "approval.json")) : 500;
   const cap = approval();
   let metrics: ModelMetrics = {};
+  const publicEvaluationHashes = new Set(cases.map((c) => c.expectedHash));
   const provider =
     model === "simulation"
       ? { ...simulatedProvider(), microUsdPerThousand: { input: 0, output: 0 } }
       : networkProvider(model, {
           allowExternal: paid,
+          publicEvaluationHashes,
           digest: local ? await installedModel(model) : undefined,
           onMetrics: (m) => {
             metrics = m;
@@ -215,6 +219,7 @@ async function perform(
     provider,
     globalCapCents: cap,
     lifetimeBudget: true,
+    publicEvaluationHashes,
   });
   const known = db.articles(owner, 100).items;
   let dispatches = 0;
