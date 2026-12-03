@@ -6,12 +6,14 @@ import { readerUrl } from "../navigation";
 
 export const InboxRow = memo(function InboxRow({
   row,
+  essence,
   selected,
   live,
   collection,
   showLength,
 }: {
   row: Row;
+  essence?: { coverage: string; paragraphs: readonly string[] };
   selected: boolean;
   live: boolean;
   collection: Collection;
@@ -23,13 +25,25 @@ export const InboxRow = memo(function InboxRow({
       <a
         className="row-link"
         id={"row-" + a.id}
-        href={readerUrl(collection, a.id, s.lastStage ?? "essence", live)}
+        href={readerUrl(collection, a.id, "brief", live)}
       >
         <div className="row-top">
           <span>{a.publication}</span>
           <time dateTime={a.published ?? a.received}>{dateLabel(a)}</time>
         </div>
         <h2>{a.title}</h2>
+        {essence && (
+          <p className="inbox-essence">
+            <small>Essence · </small>
+            {essence.coverage !== "complete" && (
+              <small>
+                {essence.coverage === "excerpt" ? "Excerpt" : "Partial source"}{" "}
+                ·{" "}
+              </small>
+            )}
+            {essence.paragraphs[0]}
+          </p>
+        )}
         <div className="row-bottom">
           {a.author && (
             <>

@@ -28,8 +28,8 @@ export async function verifySummaryUpgrade(
   const source = new URL("/canal", site.testSource).href;
   const legacyRevision = site.pageEvidence(source)?.revision;
   expect(legacyRevision).toBeTruthy();
-  await site.publishCurrent();
-  site.advanceRecoveryClock();
+  await page.goto("about:blank");
+  await site.publishCurrent(true);
   // The upgrade schedules a publisher refresh. Warm all three depths on its
   // committed revision so the offline check exercises that same edition.
   await expect
@@ -63,7 +63,10 @@ export async function verifySummaryUpgrade(
   await expect(summary).toHaveCount(3);
   await page.getByText("Supporting passages", { exact: true }).click();
   await expect(page.getByText("Passage 3", { exact: true })).toBeVisible();
-  expect(requests).toContain("essence");
+  // Inbox delivery may already have cached Essence without a reader request.
+  expect(
+    requests.filter((depth) => depth === "essence").length,
+  ).toBeLessThanOrEqual(1);
   expect(requests).toContain("brief");
   expect(requests).toContain("understanding");
   await page.context().setOffline(true);
@@ -84,4 +87,56 @@ export async function verifySummaryUpgrade(
   await options.getByRole("button", { name: "Save summary settings" }).click();
   await expect(options.getByText("Summary settings saved.")).toBeVisible();
   await options.getByRole("button", { name: "Close dialog" }).click();
+}
+
+export async function verifyInboxUpgrade(
+  page: Page,
+  site: Awaited<ReturnType<typeof subscriptionUpgradePreview>>,
+) {
+  site.publisher.routes.set("/journal", {
+    body: rss(
+      "<item><guid>bridge</guid><title>Bridge survey</title><description>Engineers surveyed the river bridge this morning. The team documented three repairs.</description></item>",
+    ),
+  });
+  await pairPage(page, site);
+  await addFeed(page, site.testSource, "Field reports");
+  await page.locator(".row-link").click();
+  await expect(
+    page
+      .getByRole("region", { name: "Essence", exact: true })
+      .locator(".summary-text"),
+  ).toContainText("Engineers surveyed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await site.publishCurrent();
+  await page.goto(site.url + "/api/open.html");
+  await expect(page.locator(".inbox-essence")).toContainText(
+    "Engineers surveyed",
+  );
+  await expect(page.locator(".row-link")).toHaveAttribute("href", /\/brief$/);
+  await page.locator(".row-link").click();
+  await expect(
+    page
+      .getByRole("region", { name: "Brief", exact: true })
+      .locator(".summary-text"),
+  ).toContainText("three repairs");
+  await expect(
+    page.getByRole("button", { name: "Saved", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to list" }).click();
+  await page.context().setOffline(true);
+  try {
+    await page.reload();
+    await expect(page.locator(".inbox-essence")).toContainText(
+      "Engineers surveyed",
+    );
+    await page.locator(".row-link").click();
+    await expect(
+      page
+        .getByRole("region", { name: "Brief", exact: true })
+        .locator(".summary-text"),
+    ).toContainText("three repairs");
+  } finally {
+    await page.context().setOffline(false);
+  }
 }

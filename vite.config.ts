@@ -1,9 +1,34 @@
+import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { feedProxyPath } from "./shared/reader-launch";
 export default defineConfig({
+  define: {
+    __DEMO_ESSENCES__: JSON.stringify(
+      Object.fromEntries(
+        readdirSync(new URL("./public/demo/", import.meta.url))
+          .filter((f) => f.endsWith(".json"))
+          .flatMap((f) => {
+            const edition = JSON.parse(
+              readFileSync(
+                new URL("./public/demo/" + f, import.meta.url),
+                "utf8",
+              ),
+            );
+            return edition.essence?.length
+              ? [
+                  [
+                    f.slice(0, -5),
+                    { revision: edition.bodyHash, text: edition.essence[0] },
+                  ],
+                ]
+              : [];
+          }),
+      ),
+    ),
+  },
   server: {
     proxy: {
       [feedProxyPath]: {

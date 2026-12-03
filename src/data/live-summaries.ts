@@ -1,3 +1,4 @@
+import { depthKey } from "./inbox-essences";
 import { ServiceError, type BrowserSession } from "./connection";
 import type { LiveLibrary } from "./live-library";
 import type { Article } from "./model";
@@ -56,7 +57,7 @@ export async function liveStageSummary(
           await permitted();
           await db.summaryConfig.put({ id: "active", engine: result.engine });
           await db.summaries.put({
-            key: keyFor(a, depth, result.engine),
+            key: depthKey(a.id, depth),
             articleId: a.id,
             paragraphs: result.paragraphs,
             summary: result,
@@ -83,8 +84,11 @@ export async function liveStageSummary(
     async () => {
       await permitted();
       const config = await db.summaryConfig.get("active");
+      const recent = await db.summaries.get(depthKey(a.id, depth));
       const hit =
-        config && (await db.summaries.get(keyFor(a, depth, config.engine)));
+        recent?.summary?.revision === a.bodyHash
+          ? recent
+          : config && (await db.summaries.get(keyFor(a, depth, config.engine)));
       if (!hit?.summary)
         throw Error(
           "This depth is not cached. Reconnect to the feed service, or read the retained Original.",

@@ -13,6 +13,7 @@ const milestoneFive = "2583841653c37d3549753d7e567cf0fc3ab061ac";
 const editions = {
   phase1: phaseOne,
   milestone3: milestoneThree,
+  milestone8: "9a62cd7debbb5be00e6e2164273ba2d0e8ee48cd",
   milestone5: milestoneFive,
   milestone7b: "5b5f31a0312d83eeb1a4d77de5b30cec43774cae",
   milestone7: "16d3007d9db59af0a73e78897a640aa56cd3f06a",
@@ -34,12 +35,12 @@ async function readerEditions(previous: keyof typeof editions) {
       "archive",
       editions[previous],
       ...(previous !== "phase1" ? ["shared"] : []),
-      ...(previous === "milestone6" ||
-      previous === "milestone7" ||
-      previous === "milestone7b"
+      ...(["milestone6", "milestone7", "milestone7b", "milestone8"].includes(
+        previous,
+      )
         ? ["api"]
         : []),
-      ...(previous === "milestone7" || previous === "milestone7b"
+      ...(["milestone7", "milestone7b", "milestone8"].includes(previous)
         ? ["service"]
         : []),
       "src",
@@ -51,9 +52,9 @@ async function readerEditions(previous: keyof typeof editions) {
     execFileSync("tar", ["-xf", "-", "-C", legacy], { input: archive });
     // Released multi-page configurations resolve HTML entry points from cwd.
     if (
-      previous === "milestone6" ||
-      previous === "milestone7" ||
-      previous === "milestone7b"
+      ["milestone6", "milestone7", "milestone7b", "milestone8"].includes(
+        previous,
+      )
     )
       execFileSync(
         process.execPath,
@@ -118,23 +119,24 @@ export async function subscriptionUpgradePreview(
     | "milestone5"
     | "milestone6"
     | "milestone7"
-    | "milestone7b" = "milestone3",
+    | "milestone7b"
+    | "milestone8" = "milestone3",
 ) {
   const files = await readerEditions(previous);
   try {
     const service = await ownerPreview(
       false,
       files.site,
-      previous === "milestone7" || previous === "milestone7b"
+      ["milestone7", "milestone7b", "milestone8"].includes(previous)
         ? files.legacy
         : undefined,
     );
     return {
       ...service,
-      publishCurrent: async () => {
+      publishCurrent: async (advanceClock = false) => {
         await files.publish("current");
-        if (previous === "milestone7" || previous === "milestone7b")
-          await service.upgradeService();
+        if (["milestone7", "milestone7b", "milestone8"].includes(previous))
+          await service.upgradeService(advanceClock);
       },
       publishPrevious: () => files.publish("previous"),
       async close() {

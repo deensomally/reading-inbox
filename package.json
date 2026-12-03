@@ -21,7 +21,9 @@
     "lint": "eslint .",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "test:ai-eligibility": "node tests/feeds/ai-eligibility.ts"
+    "test:ai-eligibility": "node tests/feeds/ai-eligibility.ts",
+    "ai:evaluate": "node --experimental-strip-types --experimental-sqlite evaluation/run.ts",
+    "ai:billing": "node --experimental-strip-types --experimental-sqlite service/billing.ts"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

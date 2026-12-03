@@ -8,6 +8,7 @@ import {
   settings,
 } from "./config.ts";
 
+import { operatingProviders } from "./model-providers.ts";
 import { readerLaunchPath } from "../shared/reader-launch.ts";
 
 const config = settings();
@@ -18,7 +19,10 @@ const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const { app, poller } = feedApp(catalog, {
   proofs,
-  ai: { bases: readProcessingBases(config.directory) },
+  ai: {
+    ...(await operatingProviders(config.directory)),
+    bases: readProcessingBases(config.directory),
+  },
   terms: readPublisherTerms(config.directory),
 });
 let reader: import("vite").PreviewServer | undefined;

@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useInboxEssences, useDemoEssences } from "./data/inbox-essences";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   Archive,
@@ -268,6 +269,17 @@ function Workspace({
     if (collection !== "Inbox" || id) navigate(listUrl("Inbox", live));
   }
   const visible = page?.rows ?? [];
+  const demoPreviews = useDemoEssences(library, !live);
+  const previews = useInboxEssences(
+    library,
+    feeds?.collector.session,
+    live
+      ? options.grouped
+        ? (page?.groups.flatMap((g) => g.rows) ?? [])
+        : visible
+      : [],
+    offline,
+  );
   const selected = id
     ? page?.selected?.a.id === id
       ? page.selected
@@ -350,6 +362,7 @@ function Workspace({
       <InboxRow
         key={row.a.id}
         row={row}
+        essence={(live ? previews : demoPreviews)?.get(row.a.id)}
         selected={row.a.id === selected?.a.id}
         live={live}
         collection={collection}

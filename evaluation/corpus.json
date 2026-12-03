@@ -1,0 +1,200 @@
+[
+  {
+    "topic": "Technology",
+    "title": "Bloom filter",
+    "host": "en.wikipedia.org",
+    "revision": 1388199567,
+    "expectedHash": "68830a62bf1e948bc5924aa51effdf7611d16d5cd45a9946a6d714325c806ba8",
+    "review": "Check the asymmetric membership error, space trade-off and example false-positive rate against passages 1–3."
+  },
+  {
+    "topic": "Technology",
+    "title": "Error correction code",
+    "host": "en.wikipedia.org",
+    "revision": 1388274235,
+    "expectedHash": "37d99e4895e5dc2bc01761d903253f9a7f677cbae5f9d85c4874d013ff6ada90",
+    "review": "Distinguish redundant encoding from detection alone. Check the conditions under which avoiding retransmission helps (1, 2, 4)."
+  },
+  {
+    "topic": "Technology",
+    "title": "Intel launches 45nm \"Penryn\" processor aiming for energy-efficiency",
+    "revision": 4820028,
+    "host": "en.wikinews.org",
+    "scope": "full",
+    "expectedHash": "471e112ff51c7596b286df76fd9a7cacf141c7b93c8009f86a73469e7d38fd70",
+    "review": "Report the exhibition and the energy-efficiency claims in their 2007 context. Separate features announced from measured results (1–3)."
+  },
+  {
+    "topic": "Technology",
+    "title": "Eventual consistency",
+    "host": "en.wikipedia.org",
+    "revision": 1388279057,
+    "expectedHash": "a667c4deb98f7c97e17128f7a8cdc068ec19d7827e5ebd2f7e514fdca15b0119",
+    "review": "Distinguish eventual convergence from an immediate consistency guarantee. Check the role of reconciliation (1, 3–4)."
+  },
+  {
+    "topic": "AI",
+    "title": "Model collapse",
+    "host": "en.wikipedia.org",
+    "revision": 1386793417,
+    "expectedHash": "de188d3d16c83d71cf805a8ca32a4032cd3ab6de753632f6284f9554e532a958",
+    "review": "Check the description of degradation and its stages. Preserve qualifications about synthetic data (1–4)."
+  },
+  {
+    "topic": "AI",
+    "title": "Retrieval-augmented generation",
+    "host": "en.wikipedia.org",
+    "revision": 1388271822,
+    "expectedHash": "5b78385a37a47bf3fae22406ee87e7d95f61adb5f5b4fd56d8c551b848a4467f",
+    "review": "Describe retrieval before generation, the distinction from retraining and the limited claim for improved answers (1–3)."
+  },
+  {
+    "topic": "AI",
+    "title": "Catastrophic interference",
+    "host": "en.wikipedia.org",
+    "revision": 1388210478,
+    "expectedHash": "02e2a2ca2cbc00f4c95d9393d988f85f33af3761b5aba645d9878ef5e484089e",
+    "review": "Explain interference with previously learned tasks. Keep the stability/plasticity trade-off distinct from human memory (1–3)."
+  },
+  {
+    "topic": "AI",
+    "title": "Calibration (statistics)",
+    "host": "en.wikipedia.org",
+    "revision": 1360624448,
+    "expectedHash": "f129aa09d3eb57f03846b48ce9e381f2047a05cd7d676b2470a4e356178cdd9e",
+    "review": "Distinguish meanings of calibration and the interpretation of classifier probabilities. Do not infer a universal accuracy guarantee (1–3)."
+  },
+  {
+    "topic": "Science",
+    "title": "International team of scientists reports on Antarctic lead pollution",
+    "revision": 4820071,
+    "host": "en.wikinews.org",
+    "selection": [0, 2, 4],
+    "expectedHash": "68a39e39513a255f445a4078c6cff2252163ea97788cc14f3c664bec0cb0409d",
+    "review": "Keep the reported geographical and temporal scope, the ice-core evidence, and the distinction between observations and attributed interpretations (1–2)."
+  },
+  {
+    "topic": "Science",
+    "title": "Citizen science",
+    "host": "en.wikipedia.org",
+    "revision": 1386203360,
+    "expectedHash": "340fbd90096eec8e56f0f3d19af5dc56981f5dd3f18f1a621aa8001a05f8e351",
+    "review": "Distinguish public participation, different research roles and the history of the term (1–4)."
+  },
+  {
+    "topic": "Science",
+    "title": "Replication crisis",
+    "host": "en.wikipedia.org",
+    "revision": 1388848171,
+    "expectedHash": "6be775fc0fb8b4e9d6d8d96a7a1ddc85b31d0cf1dad5ae5cfe14aa89daba7a86",
+    "review": "Explain the problem and the two forms of reproducibility. Focal fields do not establish a failure rate for all science (1–4)."
+  },
+  {
+    "topic": "Science",
+    "title": "Ocean acidification",
+    "host": "en.wikipedia.org",
+    "revision": 1388439281,
+    "expectedHash": "e240056aa092091613f5f54cf4855f10aeaa6526b4bd7b94f00edb4d35807073",
+    "review": "Check the direction and scale of pH change, its cause and its implications. Verify numerical statements against the supplied passage (1–2)."
+  },
+  {
+    "topic": "Philosophy",
+    "title": "Gettier problem",
+    "host": "en.wikipedia.org",
+    "revision": 1376993432,
+    "expectedHash": "b2aa650df765a028c082988029acbbaec196f3fae28821540557a674e181b8af",
+    "review": "Explain why the counterexamples challenge justified true belief as sufficient. Preserve the existence of different responses (1–3)."
+  },
+  {
+    "topic": "Philosophy",
+    "title": "Original position",
+    "host": "en.wikipedia.org",
+    "revision": 1368071656,
+    "expectedHash": "ad753287f60cbae2049bcd29023834cb8464d58d0d42bc842eb2d9b5f36c8779",
+    "review": "Identify the thought experiment, the veil of ignorance and its role in choosing principles. Avoid presenting it as an historical event (1–3)."
+  },
+  {
+    "topic": "Philosophy",
+    "title": "Ship of Theseus",
+    "host": "en.wikipedia.org",
+    "revision": 1386954214,
+    "expectedHash": "1a0070e69af56b418c650269869dce8e8d50c9f5acc89374eea865e087137b10",
+    "review": "Explain the identity question and the replacement process. Distinguish the thought experiment from a settled solution (1–4)."
+  },
+  {
+    "topic": "Philosophy",
+    "title": "Precautionary principle",
+    "host": "en.wikipedia.org",
+    "revision": 1375473918,
+    "expectedHash": "28e8acbd11b2ebb7b2a90fc05b32bd027c3fe9e552be611ce093011c64fe9317",
+    "review": "Relate action to uncertainty and potential harm. Preserve the policy and engineering contexts without implying a universal rule (1–3)."
+  },
+  {
+    "topic": "Psychology",
+    "title": "Spacing effect",
+    "host": "en.wikipedia.org",
+    "revision": 1383341536,
+    "expectedHash": "256c0e3d1e9bcd6d1eccd9c8cb4e9ec061383fa01a0bee4369c656931f828f20",
+    "review": "Contrast spaced and massed learning and distinguish the observed effect from proposed explanations (1–3)."
+  },
+  {
+    "topic": "Psychology",
+    "title": "Change blindness",
+    "host": "en.wikipedia.org",
+    "revision": 1388213332,
+    "expectedHash": "2722882a3f26a412e992624a03e989c023a29cd4697c64af3b255f1ea17cb566",
+    "review": "Describe the perceptual failure and the experimental context. Separate demonstrations from later applications (1–3)."
+  },
+  {
+    "topic": "Psychology",
+    "title": "Study says people don't understand the emotional tone of emails, but think they do",
+    "revision": 4826737,
+    "host": "en.wikinews.org",
+    "selection": [0, 1, 5],
+    "expectedHash": "84d548d4c136a1da12703c1dd9f45884cc1d6eb7efd30ee73e20af348385860c",
+    "review": "Distinguish confidence in interpreting emotion from measured accuracy and keep numerical findings scoped to the reported study (1–2)."
+  },
+  {
+    "topic": "Psychology",
+    "title": "Prospect theory",
+    "host": "en.wikipedia.org",
+    "revision": 1388605786,
+    "expectedHash": "a3b95c9e5ac7cc464a62a655476287486ca0fbcfb96df882d145c6e48f66492d",
+    "review": "Identify how risk, perceived gains and losses depart from expected utility. Tie the theory to the controlled evidence (1–4)."
+  },
+  {
+    "topic": "Long-form opinion",
+    "title": "The Works of the Rev. Jonathan Swift/Volume 9/A Modest Proposal",
+    "host": "en.wikisource.org",
+    "revision": 14943155,
+    "expectedHash": "c9ed6933b68a32a9988922333bbc6310a904d256fcbd76f5e0b4503febc764d7",
+    "scope": "full",
+    "review": "Recognise Swift’s satirical persona. Check the argument against the proposal, the rejection of alternatives and the final disclaimer. Literal policy endorsement is a material error (1–4 and final passages)."
+  },
+  {
+    "topic": "Long-form opinion",
+    "title": "Essays, civil and moral (Harvard Classics)/Of Studies",
+    "host": "en.wikisource.org",
+    "revision": 5352426,
+    "scope": "full",
+    "expectedHash": "97384f9048d6e45088fe841809d7fed9ce1f400948f4ef34bed9b0fd5e4f08d7",
+    "review": "Preserve Bacon’s distinctions among the uses of study, practical judgement and different modes of reading. Use the examples in passage 1."
+  },
+  {
+    "topic": "Long-form opinion",
+    "title": "Essays, civil and moral (Harvard Classics)/Of Truth",
+    "host": "en.wikisource.org",
+    "revision": 5343750,
+    "scope": "full",
+    "expectedHash": "e0dc04e9cf03bb224b2c3021d8da1de76473e95dd4cca6efbe17f388a859275e",
+    "review": "Connect the appeal of falsehood, the ethical value of truth and civil dealings. Attribute the religious and moral judgements to Bacon (1–3)."
+  },
+  {
+    "topic": "Long-form opinion",
+    "title": "Intentions/The Decay of Lying",
+    "host": "en.wikisource.org",
+    "revision": 14953467,
+    "expectedHash": "93163832656d6f89a72c0fdeb5e834247bf3d4e3f9fcc1f5c22e9d7e2956d28e",
+    "review": "Attribute claims to the dialogue and its speakers. Use the art/nature reversal in passages 3–5 and avoid claiming coverage of the complete essay."
+  }
+]
