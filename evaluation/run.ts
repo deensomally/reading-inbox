@@ -16,7 +16,11 @@ import {
   type ModelMetrics,
 } from "../service/model-providers.ts";
 import { localTransport, localRoot } from "../service/ollama.ts";
-import { Summaries, summaryCacheKey } from "../service/summaries.ts";
+import {
+  Summaries,
+  summaryCacheKey,
+  type AIOptions,
+} from "../service/summaries.ts";
 import {
   promptVersion,
   summaryInput,
@@ -30,9 +34,10 @@ import type { Depth } from "../shared/summary.ts";
 const depths: Depth[] = ["essence", "brief", "understanding"];
 const license = "https://creativecommons.org/licenses/by-sa/4.0/";
 const owner = "evaluation";
+const corpusUrl = "https://evaluation.example.org/approved-corpus";
 export function seed(db: Catalog, cases: CaseEdition[]) {
   // A dedicated catalogue has no connection to subscriptions or browser pairing.
-  const url = "https://evaluation.example.org/approved-corpus";
+  const url = corpusUrl;
   db.subscribe(
     owner,
     {
@@ -181,6 +186,43 @@ async function localInfo(model: Candidate, unload: boolean) {
     ),
   };
 }
+// The synthetic feed is the provenance origin in the isolated evaluation
+// catalogue. Confine this documented CC BY 2.5 grant to its reviewed editions.
+export function licensedNewsService(
+  db: Catalog,
+  options: AIOptions,
+  cases: CaseEdition[],
+  processor: string,
+) {
+  const hashes = new Set(
+    cases
+      .filter(
+        (c) =>
+          c.host === "en.wikinews.org" &&
+          c.license === "CC BY 2.5" &&
+          c.hash === c.expectedHash,
+      )
+      .map((c) => c.hash),
+  );
+  return {
+    hashes,
+    service: new Summaries(db, {
+      ...options,
+      publicEvaluationHashes: hashes,
+      bases: [
+        {
+          origin: new URL(corpusUrl).origin,
+          processor,
+          kind: "permission",
+          jurisdiction: "Worldwide",
+          evidence:
+            "Wikinews edition carries https://creativecommons.org/licenses/by/2.5/ and its selected passages match the reviewed manifest.",
+          validThrough: new Date().toISOString().slice(0, 10),
+        },
+      ],
+    }),
+  };
+}
 async function perform(
   db: Catalog,
   dir: string,
@@ -215,16 +257,22 @@ async function perform(
     ]
   )
     throw Error("Set the selected provider credential on this machine.");
-  const service = new Summaries(db, {
+  const options = {
     provider,
     globalCapCents: cap,
     lifetimeBudget: true,
     publicEvaluationHashes,
-  });
+  };
+  const standard = new Summaries(db, options);
+  const news = paid
+    ? licensedNewsService(db, options, cases, provider.id)
+    : undefined;
   const known = db.articles(owner, 100).items;
   let dispatches = 0;
   const coldDepths = new Set<Depth>();
   for (const c of cases) {
+    const reviewedNews = news?.hashes.has(c.hash);
+    const service = reviewedNews ? news!.service : standard;
     const article = known.find((a) => a.sourceId === c.hash);
     if (
       !article ||
@@ -233,14 +281,14 @@ async function perform(
     )
       throw Error("Private catalogue edition mismatch.");
     for (const depth of depths) {
-      if (
-        db.db
-          .prepare("SELECT 1 FROM trials WHERE hash=? AND engine=? AND depth=?")
-          .get(c.hash, service.engine, depth)
-      )
-        continue;
-      if (approval() !== cap)
-        throw Error("Approval changed. Restart the evaluation.");
+      const prior = db.db
+        .prepare(
+          "SELECT result FROM trials WHERE hash=? AND engine=? AND depth=?",
+        )
+        .get(c.hash, service.engine, depth);
+      const previous: Trial | undefined = prior
+        ? JSON.parse(String(prior.result))
+        : undefined;
       const key = summaryCacheKey(
         owner,
         article.id,
@@ -249,6 +297,17 @@ async function perform(
         depth,
         service.engine,
       );
+      if (
+        previous &&
+        !(
+          reviewedNews &&
+          previous.outcome === "ineligible" &&
+          !db.db.prepare("SELECT 1 FROM ai_usage WHERE key=?").get(key)
+        )
+      )
+        continue;
+      if (approval() !== cap)
+        throw Error("Approval changed. Restart the evaluation.");
       const hit = !!db.db
         .prepare("SELECT 1 FROM ai_cache WHERE key=?")
         .get(key);
@@ -264,7 +323,7 @@ async function perform(
       const start = performance.now();
       metrics = {};
       const t: Trial = {
-        anonymous: randomUUID(),
+        anonymous: previous?.anonymous ?? randomUUID(),
         model,
         engine: service.engine,
         hash: c.hash,
@@ -328,7 +387,9 @@ async function perform(
         t.micros = Number(usage.micros);
       }
       db.db
-        .prepare("INSERT OR IGNORE INTO trials VALUES(?,?,?,?)")
+        .prepare(
+          "INSERT INTO trials VALUES(?,?,?,?) ON CONFLICT(hash,engine,depth) DO UPDATE SET result=excluded.result WHERE json_extract(trials.result,'$.outcome')='ineligible'",
+        )
         .run(c.hash, service.engine, depth, JSON.stringify(t));
       if (local && dispatches === 1)
         writeFileSync(

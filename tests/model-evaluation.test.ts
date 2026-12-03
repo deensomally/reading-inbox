@@ -245,3 +245,62 @@ it("requires separate acknowledgement of Gemini safety-model terms for the publi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("uses a hash-scoped CC BY 2.5 grant only in the public evaluation catalogue", async () => {
+  const { seed, licensedNewsService } = await import("../evaluation/run.ts");
+  const { simulatedProvider } = await import("../service/summary-provider.ts");
+  const db = new Catalog(":memory:");
+  const paragraphs = ["The publication reported a rise in passenger numbers."],
+    hash = digest(JSON.stringify(paragraphs));
+  const news = {
+    ...manifest.find((c) => c.host === "en.wikinews.org")!,
+    paragraphs,
+    expectedHash: hash,
+    hash,
+    url: "https://en.wikinews.org/w/index.php?oldid=4820028",
+    coverage: "complete" as const,
+    license: "CC BY 2.5",
+  };
+  try {
+    seed(db, [news]);
+    const provider = {
+      ...simulatedProvider(),
+      id: "test-external",
+      location: "external" as const,
+    };
+    const article = db.articles("evaluation", 1).items[0];
+    expect(() =>
+      new Summaries(db, { provider }).request(
+        "evaluation",
+        article.id,
+        article.revision,
+        "essence",
+      ),
+    ).toThrow();
+    const reviewed = licensedNewsService(db, { provider }, [news], provider.id);
+    await expect(
+      reviewed.service.request(
+        "evaluation",
+        article.id,
+        article.revision,
+        "essence",
+      ),
+    ).resolves.toMatchObject({ depth: "essence", evidence: [[1]] });
+    const unrelated = licensedNewsService(
+      db,
+      { provider },
+      [{ ...news, hash: "changed" }],
+      provider.id,
+    );
+    expect(() =>
+      unrelated.service.request(
+        "evaluation",
+        article.id,
+        article.revision,
+        "essence",
+      ),
+    ).toThrow();
+  } finally {
+    db.close();
+  }
+});
