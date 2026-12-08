@@ -1,7 +1,7 @@
 import { FeedError } from "./types.ts";
 import type { SummaryInput, ProviderOutput } from "./summary-provider.ts";
 
-export const groundedVersion = "mini-grounded-v3";
+export const groundedVersion = "mini-grounded-v3.1";
 export const miniSnapshot = "gpt-5.4-mini-2026-03-17";
 export type Diagnostic =
   | "incomplete"
@@ -187,6 +187,20 @@ export function groundedProse(text: string, ids: number[]) {
   const suffix = /\s*((?:\[\s*\d+(?:\s*,\s*\d+)*\s*\]\s*)+)([.!?]?)$/u;
   const numeric = (s: string) =>
     [...s.matchAll(/\d+/g)].map((m) => Number(m[0]));
+  // A parenthesized citation may form a separate ICU segment after a full stop.
+  // Detach it only beyond the end of the sentence. A numeric expression within
+  // a sentence can be source data, such as a coordinate or a confidence interval.
+  const detached =
+    /([.!?]["’”]?)\s+((?:\(\s*\d+(?:\s*,\s*\d+)*\s*\)\s*)+)$/u.exec(text);
+  if (detached) {
+    const cited = new Set(numeric(detached[2]));
+    if (
+      ids.some((id) => !cited.has(id)) ||
+      [...cited].some((id) => !ids.includes(id))
+    )
+      throw new InvalidSummary("citation_conflict");
+    text = text.slice(0, detached.index) + detached[1];
+  }
   const refs = text.match(marker) ?? [];
   const all = refs.flatMap(numeric);
   if (all.some((x) => !ids.includes(x)))

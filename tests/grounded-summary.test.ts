@@ -45,6 +45,27 @@ it("counts grammatical prose and separates only aligned trailing references", ()
     "The interval is (1, 2).",
   );
 });
+it("ignores matching parenthesized citation fragments after a full stop without deleting real sentences or parenthetical data", () => {
+  for (const tail of ["(1, 2)", "(1)(2)"]) {
+    expect(
+      groundedProse("The report qualifies the finding. " + tail, [1, 2]),
+    ).toBe("The report qualifies the finding.");
+    expect(
+      proseSentences(
+        groundedProse("One finding. Another finding. " + tail, [1, 2]),
+      ),
+    ).toBe(2);
+  }
+  expect(groundedProse("The point was (1, 2).", [1, 2])).toBe(
+    "The point was (1, 2).",
+  );
+  expect(() =>
+    groundedProse("The report qualifies the finding. (2)", [1]),
+  ).toThrow(/citation_conflict/);
+  expect(() =>
+    groundedProse("The report qualifies the finding. (1)", [1, 2]),
+  ).toThrow(/citation_conflict/);
+});
 it("retains all sentences, checks quoted support against the actual cited passage, and keeps evidence failures terminal", () => {
   const run = (text: string, id: number, quote: string) =>
     validateOutput(
