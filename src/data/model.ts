@@ -1,3 +1,5 @@
+import { readableEdition } from "../../shared/edition";
+
 export const stages = [
   "essence",
   "brief",
@@ -81,6 +83,9 @@ export type ArticleListItem = Pick<
   library: "demo" | "subscriptions";
   summarySource?: string;
   summaryRevision?: string;
+  editionCoverage?: Exclude<Article["coverage"], "missing">;
+  passageRevision?: string;
+  subscriberOnly?: boolean;
   newestFirst: number;
   topics: string[];
   wordCount?: number;
@@ -111,6 +116,8 @@ export function articleListItem({
   permissions,
   withdrawn,
   topics,
+  coverage,
+  subscriberOnly,
 }: Article): ArticleListItem {
   // An ascending index keeps equal dates in the v1 order (article ID ascending).
   const { timestamp } = articleDate({ published, received });
@@ -122,6 +129,15 @@ export function articleListItem({
     published,
     received,
     library: library ?? "demo",
+    ...(library &&
+    coverage !== "missing" &&
+    readableEdition({ coverage, subscriberOnly, withdrawn, permissions })
+      ? {
+          editionCoverage: coverage,
+          passageRevision: bodyHash,
+          subscriberOnly,
+        }
+      : {}),
     ...(library &&
     !withdrawn &&
     permissions.summarise &&

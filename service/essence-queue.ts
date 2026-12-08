@@ -95,6 +95,7 @@ export class EssenceQueue {
           "source_limit",
           "insufficient_evidence",
           "invalid_summary",
+          "verification_unavailable",
           "invalid_usage",
           "not_found",
         ].includes(code)

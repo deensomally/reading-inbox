@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { verifySummaryUpgrade, verifyInboxUpgrade } from "../upgrade/summaries";
 import { subscriptionUpgradePreview } from "../upgrade/preview";
 import { ownerPreview } from "../owner/preview";
-import { addFeed, pairPage } from "../owner/journey";
+import { addFeed, manage, pairPage } from "../owner/journey";
 import { rss } from "../feeds/publisher";
 test("upgrades the paired Milestone 7B library and prepares each live depth on demand", async ({
   page,
@@ -22,7 +22,7 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
   try {
     site.publisher.routes.set("/journal", {
       body: rss(
-        "<item><guid>excerpt</guid><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
+        "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
       ),
     });
     const calls: string[] = [];
@@ -51,10 +51,70 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
     await expect(
       page.getByText("Summary unavailable", { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByText("From the original · Verbatim passage"),
+    ).toBeVisible();
+    await expect(page.locator(".verbatim blockquote")).toHaveText(
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
+    );
+    await expect(page.locator(".verbatim a")).toHaveAttribute(
+      "href",
+      "https://publisher.example.org/tide",
+    );
+    await expect(page.locator("#stage-source")).toHaveText("Publisher edition");
+    await page.context().setOffline(true);
     await page
       .getByRole("button", { name: "Read original", exact: true })
       .click();
     await expect(page.locator(".original-body")).toContainText("evening tide");
+    await page
+      .getByRole("button", { name: "3 Understanding", exact: true })
+      .click();
+    await expect(page.locator(".verbatim blockquote")).toContainText(
+      "The harbour recorded two tide readings.",
+    );
+    await expect(page.locator(".edition-label")).toHaveText(
+      "Publisher excerpt",
+    );
+  } finally {
+    await site.close();
+  }
+});
+
+test("shows a permitted attributed inbox passage while new summaries are disabled", async ({
+  page,
+}) => {
+  const site = await ownerPreview();
+  try {
+    const quote =
+      "The ferry returned after a month away. However, evening crossings remain suspended.";
+    site.publisher.routes.set("/journal", {
+      body: rss(
+        "<item><guid>return</guid><link>https://publisher.example.org/ferry</link><title>Ferry notice</title><description>" +
+          quote +
+          "</description></item>",
+      ),
+    });
+    await pairPage(page, site);
+    const settings = await manage(page);
+    await settings.getByText("AI summary settings", { exact: true }).click();
+    await settings.getByLabel("Enable new summaries").uncheck();
+    await settings
+      .getByRole("button", { name: "Save summary settings" })
+      .click();
+    await expect(settings.getByText("Summary settings saved.")).toBeVisible();
+    await settings.getByRole("button", { name: "Close dialog" }).click();
+    await addFeed(page, site.testSource, "Field reports");
+    const row = page.locator(".row-link").filter({ hasText: "Ferry notice" });
+    await expect(row).toContainText(
+      "Verbatim passage · Publisher excerpt · Field reports",
+    );
+    await expect(row).toContainText(quote);
+    await expect(row).not.toContainText("Essence");
+    await page
+      .getByRole("link", { name: "Read original of Ferry notice" })
+      .click();
+    await expect(page.locator(".original-body")).toHaveText(quote);
   } finally {
     await site.close();
   }

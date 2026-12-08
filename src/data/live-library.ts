@@ -129,6 +129,9 @@ export class LiveLibrary extends Library {
   outbox!: Table<ChangeRequest, number>;
   constructor(id: string) {
     super("reading-box-subscriptions-" + id);
+    this.version(8)
+      .stores({})
+      .upgrade((tx) => tx.table("indexProgress").put({ id: "articleList" }));
     this.version(7)
       .stores({})
       .upgrade((tx) => tx.table("indexProgress").put({ id: "articleList" }));

@@ -1,4 +1,5 @@
 import { depthKey } from "./inbox-essences";
+import { displayableSummary, readableEdition } from "../../shared/edition";
 import { ServiceError, type BrowserSession } from "./connection";
 import type { LiveLibrary } from "./live-library";
 import type { Article } from "./model";
@@ -15,7 +16,7 @@ const keyFor = (a: Article, depth: Depth, engine: string) =>
 
 export async function liveStageSummary(
   db: LiveLibrary,
-  session: BrowserSession,
+  session: Pick<BrowserSession, "request">,
   a: Article,
   depth: Depth,
   offline: boolean,
@@ -24,7 +25,8 @@ export async function liveStageSummary(
     const current = await db.articles.get(a.id);
     if (
       !current ||
-      current.withdrawn ||
+      !readableEdition(current) ||
+      current.coverage !== a.coverage ||
       current.bodyHash !== a.bodyHash ||
       !current.permissions.summarise ||
       !current.permissions.display ||
@@ -43,11 +45,15 @@ export async function liveStageSummary(
         { revision: a.bodyHash, depth },
       );
       if (
-        result.revision !== a.bodyHash ||
-        result.depth !== depth ||
-        result.coverage !== a.coverage
+        !displayableSummary(
+          result,
+          a.bodyHash,
+          a.coverage,
+          depth,
+          a.blocks.length,
+        )
       )
-        throw Error("The article edition changed. Check for deliveries.");
+        throw Error("The summary could not be verified against this edition.");
       await db.transaction(
         "rw",
         db.articles,
@@ -85,11 +91,23 @@ export async function liveStageSummary(
       await permitted();
       const config = await db.summaryConfig.get("active");
       const recent = await db.summaries.get(depthKey(a.id, depth));
-      const hit =
-        recent?.summary?.revision === a.bodyHash
-          ? recent
-          : config && (await db.summaries.get(keyFor(a, depth, config.engine)));
-      if (!hit?.summary)
+      const hit = displayableSummary(
+        recent?.summary,
+        a.bodyHash,
+        a.coverage,
+        depth,
+      )
+        ? recent
+        : config && (await db.summaries.get(keyFor(a, depth, config.engine)));
+      if (
+        !displayableSummary(
+          hit?.summary,
+          a.bodyHash,
+          a.coverage,
+          depth,
+          a.blocks.length,
+        )
+      )
         throw Error(
           "This depth is not cached. Reconnect to the feed service, or read the retained Original.",
         );

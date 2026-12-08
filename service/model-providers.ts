@@ -112,6 +112,7 @@ export function networkProvider(
   const http = opts.transport ?? (local ? localTransport : fetch);
   return {
     id: spec.family,
+    requiresIndependentReview: true,
     model: local ? model + "@" + opts.digest : wireModel,
     version: grounded ? groundedVersion : undefined,
     location: local ? "local" : "external",

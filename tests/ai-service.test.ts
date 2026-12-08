@@ -100,6 +100,20 @@ it("shares concurrent requests and caches each independently evidenced depth acr
     worker().request("someone-else", id, revision, "essence"),
   ).toThrow();
 });
+it("leaves verified operating inference locked before a reservation or dispatch", async () => {
+  const provider = {
+    ...simulatedProvider(),
+    requiresIndependentReview: true as const,
+  };
+  const calls = vi.spyOn(provider, "generate");
+  const s = worker({ provider });
+  await expect(
+    s.request("owner", id, revision, "essence"),
+  ).rejects.toMatchObject({ code: "verification_unavailable" });
+  expect(calls).not.toHaveBeenCalled();
+  expect(db.db.prepare("SELECT count(*) n FROM ai_usage").get()?.n).toBe(0);
+  expect(db.article("owner", id).paragraphs).toEqual(source);
+});
 it("invalidates caches after edits and rights changes, including changes during dispatch", async () => {
   let release!: () => void;
   const base = simulatedProvider();

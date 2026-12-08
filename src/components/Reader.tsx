@@ -34,6 +34,8 @@ import {
 import { debianNotice, debianReview } from "../../shared/reviewed-article";
 import { ArticleBody, Discussion, PublisherLink } from "./ArticleBody";
 import { ManualCopy } from "./Dialogs";
+import { editionLabel, readableEdition } from "../../shared/edition";
+import { verbatimPassage } from "../data/verbatim";
 
 interface Props {
   a: Article;
@@ -50,14 +52,19 @@ interface Props {
   onBack: () => void;
   notify: (message: string) => void;
 }
-type Result =
+type Result = {
+  revision: string;
+  depth: Stage;
+  articleId: string;
+  coverage: Article["coverage"];
+} & (
   | {
-      revision: string;
       paragraphs: string[];
       evidence?: number[][];
       engine?: string;
     }
-  | { revision: string; error: string };
+  | { error: string }
+);
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
     <BookOpen aria-hidden="true" />
@@ -100,7 +107,14 @@ export function Reader({
   const a = hold ? edition : current,
     live = !!a.library;
   const [response, setResult] = useState<Result>();
-  const result = response?.revision === a.bodyHash ? response : undefined;
+  const result =
+    response?.articleId === a.id &&
+    response.revision === a.bodyHash &&
+    response.coverage === a.coverage &&
+    response.depth === stage &&
+    (!live || a.permissions.summarise || "error" in response)
+      ? response
+      : undefined;
   const [attempt, retry] = useState(0);
   const [manual, setManual] = useState<{ value: string; revision?: string }>();
   if (
@@ -112,7 +126,9 @@ export function Reader({
   const heading = useRef<HTMLHeadingElement>(null);
   const restored = useRef(false);
   const original = stage === "original";
-  const allowed = a.permissions.display && a.coverage !== "missing";
+  const allowed = live
+    ? readableEdition(a)
+    : a.permissions.display && a.coverage !== "missing";
   const [pageCheck, setPageCheck] = useState<
     "checking" | PublisherCheckIssue
   >();
@@ -144,21 +160,11 @@ export function Reader({
     pageAttempt,
   ]);
   const ready = original || !allowed || !!result;
-  const coverageLabel = a.subscriberOnly
-    ? allowed
-      ? "Subscriber-only · public preview"
-      : "Subscriber-only article"
-    : !allowed
-      ? "Publisher only"
-      : a.coverage === "complete"
-        ? a.provenance === "publisher-feed"
-          ? "Publisher-supplied full text"
-          : a.provenance === "publisher-page"
-            ? "Extracted full text"
-            : "Verified complete original"
-        : a.coverage === "excerpt"
-          ? "Publisher excerpt"
-          : "Completeness unverified";
+  const coverageLabel = editionLabel(a);
+  const passage =
+    live && allowed && !original && result && "error" in result
+      ? verbatimPassage(a)
+      : undefined;
   const index = stage ? stages.indexOf(stage) : -1;
   const paragraphs =
     result && "paragraphs" in result ? result.paragraphs : undefined;
@@ -181,7 +187,13 @@ export function Reader({
       void work
         .then((summary) => {
           if (active) {
-            setResult({ ...summary, revision: a.bodyHash });
+            setResult({
+              ...summary,
+              depth: stage,
+              revision: a.bodyHash,
+              articleId: a.id,
+              coverage: a.coverage,
+            });
             void db.viewed(a.id, stage, true);
           }
         })
@@ -189,6 +201,9 @@ export function Reader({
           if (active)
             setResult({
               revision: a.bodyHash,
+              depth: stage,
+              coverage: a.coverage,
+              articleId: a.id,
               error:
                 e instanceof Error
                   ? e.message
@@ -507,9 +522,13 @@ export function Reader({
                       "source-label" + (original ? " author-label" : "")
                     }
                   >
-                    {original ? <Feather /> : <Sparkles />}
+                    {original || (live && !paragraphs) ? (
+                      <Feather />
+                    ) : (
+                      <Sparkles />
+                    )}
                     {live
-                      ? original
+                      ? original || !paragraphs
                         ? "Publisher edition"
                         : result &&
                             "engine" in result &&
@@ -554,13 +573,23 @@ export function Reader({
                     <strong>Excerpt only.</strong> {a.reason}
                   </p>
                 )}
-                {live && !original && allowed && a.coverage !== "complete" && (
-                  <p className="notice">
-                    {a.coverage === "excerpt"
-                      ? "Summary of the available excerpt."
-                      : "Summary of available text. Source completeness is unverified."}
-                  </p>
-                )}
+                {live &&
+                  !original &&
+                  allowed &&
+                  a.coverage !== "complete" &&
+                  paragraphs && (
+                    <p className="notice">
+                      {a.coverage === "excerpt"
+                        ? "Summary of the available excerpt."
+                        : "Summary of available text. Source completeness is unverified."}
+                    </p>
+                  )}
+                {live &&
+                  !original &&
+                  allowed &&
+                  (!paragraphs || a.coverage === "complete") && (
+                    <p className="edition-label">{coverageLabel}</p>
+                  )}
                 {!allowed ? (
                   <>
                     <div className="notice">
@@ -655,6 +684,38 @@ export function Reader({
                   <div className="notice" role="status">
                     <strong>Summary unavailable</strong>
                     <p>{result.error}</p>
+                    {passage && (
+                      <figure className="verbatim">
+                        <figcaption>
+                          From the original · Verbatim passage
+                        </figcaption>
+                        <blockquote>{passage.text}</blockquote>
+                        <p>
+                          <a
+                            href={passage.url}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            {[
+                              ...new Set([
+                                passage.attribution,
+                                passage.publication,
+                              ]),
+                            ].join(" · ")}
+                          </a>
+                          {" · "}
+                          {passage.start === passage.end
+                            ? "Passage " + passage.start
+                            : "Passages " + passage.start + "–" + passage.end}
+                          {passage.license && (
+                            <>
+                              {" · "}
+                              <span>{passage.license}</span>
+                            </>
+                          )}
+                        </p>
+                      </figure>
+                    )}
                     {a.coverage === "complete" && (
                       <button
                         className="text-action"

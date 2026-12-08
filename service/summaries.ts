@@ -6,6 +6,12 @@ import {
 } from "./grounded-summary.ts";
 import type { ProcessingBasis } from "./config.ts";
 import { Catalog } from "./catalog.ts";
+import {
+  depthEvidence,
+  evidenceReasons,
+  evidenceVersion,
+} from "./depth-evidence.ts";
+import { displayableSummary, readableEdition } from "../shared/edition.ts";
 import { digest, FeedError } from "./types.ts";
 import {
   NotDispatched,
@@ -153,6 +159,7 @@ export class Summaries {
       this.provider.id,
       this.provider.model,
       this.provider.version ?? promptVersion,
+      evidenceVersion,
     ].join("/");
   }
   private price(input: number, output: number) {
@@ -248,7 +255,7 @@ export class Summaries {
           r.validThrough >= new Date(this.now()).toISOString().slice(0, 10),
       );
     if (
-      a.withdrawn ||
+      !readableEdition(a) ||
       !a.permissions.display ||
       !a.permissions.retain ||
       !a.paragraphs?.length ||
@@ -285,12 +292,41 @@ export class Summaries {
       }
     }
     const a = this.source(owner, id, revision);
+    if (this.provider.requiresIndependentReview && !this.publicEvaluationHashes)
+      return Promise.reject(
+        blocked(
+          "verification_unavailable",
+          "A verified operating model has not been approved. Original is available.",
+          409,
+        ),
+      );
+    const evidence = depthEvidence(a, depth);
+    if (!evidence.admit)
+      return Promise.reject(
+        blocked("insufficient_evidence", evidenceReasons[evidence.reason], 422),
+      );
     const key = summaryCacheKey(owner, id, revision, a, depth, this.engine);
     const hit = this.catalog.db
       .prepare("SELECT result FROM ai_cache WHERE key=?")
       .get(key);
-    if (hit)
-      return Promise.resolve(JSON.parse(String(hit.result)) as StageSummary);
+    if (hit) {
+      const saved: StageSummary = JSON.parse(String(hit.result));
+      if (
+        displayableSummary(
+          saved,
+          revision,
+          a.coverage,
+          depth,
+          a.paragraphs.length,
+        )
+      )
+        return Promise.resolve(saved);
+      throw blocked(
+        "invalid_summary",
+        "The cached summary does not match the current edition.",
+        422,
+      );
+    }
     const active = this.pending.get(key);
     if (active) return active;
     const work = this.generate(owner, id, revision, depth, key).finally(() =>
@@ -416,7 +452,23 @@ export class Summaries {
     for (let attempt = 0; ; attempt++) {
       this.source(owner, id, revision);
       const reservation = this.reserve(owner, key, input, pref.generation);
-      if (reservation.hit) return reservation.hit;
+      if (reservation.hit) {
+        if (
+          displayableSummary(
+            reservation.hit,
+            revision,
+            coverage,
+            depth,
+            a.paragraphs.length,
+          )
+        )
+          return reservation.hit;
+        throw blocked(
+          "invalid_summary",
+          "The cached summary does not match the current edition.",
+          422,
+        );
+      }
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let result: ProviderOutput;

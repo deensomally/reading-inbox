@@ -1495,3 +1495,25 @@ textarea {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.inbox-passage,
+.inbox-passage > span {
+  display: block;
+}
+.inbox-passage {
+  min-height: 1px;
+}
+.edition-label,
+.verbatim figcaption,
+.verbatim > p {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.verbatim {
+  margin: 1rem 0;
+}
+.verbatim blockquote {
+  white-space: pre-wrap;
+  margin: 0.5rem 0;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid currentColor;
+}

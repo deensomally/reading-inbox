@@ -4,6 +4,8 @@ import type { BrowserSession } from "./connection";
 import type { Library } from "./store";
 import type { Row } from "./search";
 import type { StageSummary } from "../../shared/summary";
+import { displayableSummary } from "../../shared/edition";
+import type { Coverage } from "../../shared/summary";
 
 export const depthKey = (id: string, depth: string) =>
   JSON.stringify(["last-summary", id, depth]);
@@ -18,8 +20,8 @@ export function useInboxEssences(
 ) {
   const page = JSON.stringify(
     rows.flatMap(({ a }) =>
-      a.summarySource && a.summaryRevision
-        ? [[a.id, a.summarySource, a.summaryRevision]]
+      a.summarySource && a.summaryRevision && a.editionCoverage
+        ? [[a.id, a.summarySource, a.summaryRevision, a.editionCoverage]]
         : [],
     ),
   );
@@ -30,7 +32,12 @@ export function useInboxEssences(
     );
     return new Map(
       entries.flatMap((entry, i) =>
-        entry?.summary?.revision === refs[i][2] && entry?.summary
+        displayableSummary(
+          entry?.summary,
+          refs[i][2],
+          refs[i][3] as Coverage,
+          "essence",
+        )
           ? [[refs[i][0], entry.summary] as const]
           : [],
       ),
@@ -59,20 +66,30 @@ export function useInboxEssences(
                 const ref = batch.find((r) => r[1] === id);
                 if (
                   !ref ||
-                  ref[2] !== summary.revision ||
-                  summary.depth !== "essence"
+                  !displayableSummary(
+                    summary,
+                    ref[2],
+                    ref[3] as Coverage,
+                    "essence",
+                  )
                 )
                   continue;
                 const key = depthKey(ref[0], "essence");
                 const old = (await library.summaries.get(key))?.summary;
                 if (
-                  old?.revision === summary.revision &&
+                  displayableSummary(
+                    old,
+                    ref[2],
+                    ref[3] as Coverage,
+                    "essence",
+                  ) &&
                   old.engine === summary.engine
                 )
                   continue;
                 const current = await library.articleList.get(ref[0]);
                 if (
                   current?.summaryRevision === summary.revision &&
+                  current.editionCoverage === summary.coverage &&
                   current.summarySource === id
                 )
                   await library.summaries.put({

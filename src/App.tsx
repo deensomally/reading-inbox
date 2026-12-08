@@ -358,11 +358,20 @@ function Workspace({
     else navigate(listUrl(collection, live), true);
   }
   function renderRow(row: Row) {
+    const preview = previews?.get(row.a.id);
     return (
       <InboxRow
         key={row.a.id}
         row={row}
-        essence={(live ? previews : demoPreviews)?.get(row.a.id)}
+        essence={
+          live
+            ? preview &&
+              preview.revision === row.a.summaryRevision &&
+              preview.coverage === row.a.editionCoverage
+              ? preview
+              : undefined
+            : demoPreviews?.get(row.a.id)
+        }
         selected={row.a.id === selected?.a.id}
         live={live}
         collection={collection}

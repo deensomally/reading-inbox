@@ -13,6 +13,10 @@ import { debianReview } from "../shared/reviewed-article";
 import { parseFeed } from "../service/parser.ts";
 import { digest } from "../service/types.ts";
 import { fixture } from "./feeds/publisher.ts";
+import { liveStageSummary } from "../src/data/live-summaries";
+import { depthKey } from "../src/data/inbox-essences";
+import { verbatimPassage } from "../src/data/verbatim";
+import type { StageSummary } from "../shared/summary";
 
 const xml = fixture("debian-election.atom");
 const entry = parseFeed(xml, debianReview.feed).entries[0];
@@ -30,6 +34,78 @@ const original: Delivery = {
   revision: "first",
   withdrawn: false,
 };
+it("reads an eligible previous cache offline and rejects stale labels, withdrawal and unsafe passage links", async () => {
+  const db = new LiveLibrary(crypto.randomUUID());
+  const a = adaptDelivery(original);
+  const session = {
+    async request<T>(): Promise<T> {
+      throw new Error("Unexpected network activity");
+    },
+  };
+  const s: StageSummary = {
+    depth: "brief",
+    coverage: "complete",
+    revision: a.bodyHash,
+    engine: "simulation/test",
+    paragraphs: ["The ballot result was announced."],
+    evidence: [[1]],
+  };
+  const recent = depthKey(a.id, "brief");
+  const legacy = JSON.stringify([
+    "subscription-summary",
+    a.id,
+    a.bodyHash,
+    a.coverage,
+    "brief",
+    s.engine,
+  ]);
+  try {
+    await db.articles.put(a);
+    await db.summaryConfig.put({ id: "active", engine: s.engine });
+    for (const [key, summary] of [
+      [recent, { ...s, coverage: "excerpt" }],
+      [legacy, s],
+    ] as const)
+      await db.summaries.put({
+        key,
+        articleId: a.id,
+        summary,
+        paragraphs: summary.paragraphs,
+      });
+    expect(await liveStageSummary(db, session, a, "brief", true)).toEqual(s);
+    await db.summaries.delete(legacy);
+    await expect(
+      liveStageSummary(db, session, a, "brief", true),
+    ).rejects.toThrow(/not cached/);
+    await db.summaries.put({
+      key: recent,
+      articleId: a.id,
+      summary: s,
+      paragraphs: s.paragraphs,
+    });
+    const passage = verbatimPassage(a);
+    expect(passage?.text).toBe(
+      a.blocks
+        .slice(passage!.start - 1, passage!.end)
+        .map((b) => (b.kind === "paragraph" ? b.text : ""))
+        .join("\n\n"),
+    );
+    expect(passage?.url).toBe(original.url);
+    expect(
+      verbatimPassage({
+        ...a,
+        pageUrl: "https://news.example/a?access_token=private",
+      }),
+    ).toBeUndefined();
+    await db.articles.put({ ...a, withdrawn: true });
+    await expect(
+      liveStageSummary(db, session, a, "brief", true),
+    ).rejects.toThrow(/no permitted text/);
+    expect(verbatimPassage({ ...a, withdrawn: true })).toBeUndefined();
+  } finally {
+    await db.delete();
+  }
+});
 it("matches the independent publisher body, every inline link, the licence and final passage without accepting changed editions", () => {
   const canonical = fixture("debian-election-body.html").trim();
   expect(digest(canonical.replace(/\s+/g, " "))).toBe(debianReview.markupHash);
