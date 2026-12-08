@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { depthEvidence } from "../service/depth-evidence.ts";
 import {
   confirmsClaims,
@@ -448,6 +452,39 @@ describe("edition metadata and independent claim review", () => {
     expect(blockDecision(slots, controls)).toBe("awaiting-review");
     slots[1].editorial!.fullySupported = false;
     expect(blockDecision(slots, controls)).toBe("stop-unsafe");
+  });
+  it("prepares a separate private scorecard and pins the protocol before independent curation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "reading-box-acceptance-"));
+    const dest = join(dir, "A");
+    try {
+      const prepare = () =>
+        spawnSync(
+          process.execPath,
+          ["--experimental-strip-types", "evaluation/acceptance-pack.ts", dest],
+          { encoding: "utf8" },
+        );
+      expect(prepare().status).toBe(0);
+      const read = (name: string) =>
+        JSON.parse(readFileSync(join(dest, name), "utf8"));
+      expect(read("worklist.private.json")).toHaveLength(12);
+      const score = read("scorecard.private.json");
+      expect(score.slots).toHaveLength(36);
+      expect(score.controls).toHaveLength(24);
+      expect(score.slots[0]).toMatchObject({
+        sufficient: null,
+        result: "pending",
+        editorial: null,
+      });
+      const manifest = read("protocol.json");
+      expect(manifest.corpusSeal).toBeNull();
+      expect(manifest.protocolFiles["service/claim-review.ts"]).toMatch(
+        /^[a-f0-9]{64}$/,
+      );
+      expect(prepare().status).not.toBe(0);
+      expect(read("protocol.json")).toEqual(manifest);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it("reserves the entire single-configuration screening envelope including both repairs", () => {
     expect(blockBudget()).toEqual({
