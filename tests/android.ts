@@ -3,6 +3,7 @@ import {
   verifyInboxUpgrade,
 } from "./upgrade/summaries.ts";
 import { recoverLegacy } from "./upgrade/recovery.ts";
+import { verifyPassageUpgrade } from "./upgrade/passages.ts";
 import { backupJourney } from "./archive/journey.ts";
 import { largeLibrary } from "./search/journey.ts";
 import { verifyPortability } from "./opml/journey.ts";
@@ -230,6 +231,15 @@ try {
   }
   if (process.env.READING_BOX_LIVE_REVIEW === "1")
     await publicReview(context, "android", forward);
+  const passagePage = await context.newPage();
+  try {
+    await verifyPassageUpgrade(passagePage, forward);
+    console.log(
+      "Android publisher passages, pairing and offline Original passed",
+    );
+  } finally {
+    await passagePage.close();
+  }
   await context.close();
 } finally {
   adb("shell", "am", "clear-debug-app");

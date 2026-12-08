@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Catalog, INTERVAL } from "../service/catalog.ts";
 import { feedApp } from "../service/app.ts";
+import { EssenceQueue } from "../service/essence-queue.ts";
 import { createDownloader } from "../service/network.ts";
 import { FeedError, digest } from "../service/types.ts";
 import { parseFeed, reviewKey } from "../service/parser.ts";
@@ -32,6 +33,62 @@ beforeEach(async () => {
 afterEach(async () => {
   await service.app.close();
   await origin.close();
+});
+it("serves publisher passages without starting generation, returning cached previews or changing saved AI settings", async () => {
+  const catalog = new Catalog(":memory:");
+  const token = catalog.credential("local");
+  const start = vi.spyOn(EssenceQueue.prototype, "start");
+  const reader = feedApp(catalog, {
+    passagesOnly: true,
+    download: origin.download,
+  });
+  const headers = { authorization: "Bearer " + token };
+  try {
+    await reader.app.listen({ host: "127.0.0.1", port: 0 });
+    expect(start).not.toHaveBeenCalled();
+    await reader.poller.subscribe("local", example);
+    const article = catalog.articles("local", 1).items[0];
+    catalog.db
+      .prepare("UPDATE essence_jobs SET preview=? WHERE article_id=?")
+      .run('{"previous":"cached preview"}', article.id);
+    const previews = await reader.app.inject({
+      method: "POST",
+      url: "/api/inbox-essences",
+      headers,
+      payload: { ids: [article.id] },
+    });
+    expect(previews.statusCode).toBe(200);
+    expect(previews.json()).toEqual([]);
+    const blocked = await reader.app.inject({
+      method: "POST",
+      url: "/api/articles/" + article.id + "/summary",
+      headers,
+      payload: { revision: article.revision, depth: "brief" },
+    });
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json().error).toBe("passages_only");
+    expect(
+      (await reader.app.inject({ url: "/api/ai", headers })).json(),
+    ).toMatchObject({ enabled: false, capCents: 500 });
+    const changed = await reader.app.inject({
+      method: "POST",
+      url: "/api/ai",
+      headers,
+      payload: { enabled: true, capCents: 1 },
+    });
+    expect(changed.statusCode).toBe(409);
+    expect(
+      catalog.db
+        .prepare("SELECT attempts,preview FROM essence_jobs WHERE article_id=?")
+        .get(article.id),
+    ).toEqual({ attempts: 0, preview: '{"previous":"cached preview"}' });
+    expect(
+      (await reader.app.inject({ url: "/api/ai", headers })).json().capCents,
+    ).toBe(500);
+  } finally {
+    start.mockRestore();
+    await reader.app.close();
+  }
 });
 function get(url: string, profile = "local") {
   return service.app.inject({

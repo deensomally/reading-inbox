@@ -1,4 +1,5 @@
 import { SummarySettings } from "./SummarySettings";
+import { publisherPassagesOnly } from "../data/verbatim";
 import { liveStageSummary } from "../data/live-summaries";
 import type { Article, SummaryStage } from "../data/model";
 import { ContentRecovery } from "./ContentRecovery";
@@ -398,7 +399,11 @@ export function Subscriptions({
       </p>
       {paired && !connect && collector.session && (
         <>
-          <SummarySettings session={collector.session} library={library} />
+          {publisherPassagesOnly ? (
+            <p>Reading mode · Publisher passages and Original</p>
+          ) : (
+            <SummarySettings session={collector.session} library={library} />
+          )}
           <ContentRecovery
             library={library}
             session={collector.session}

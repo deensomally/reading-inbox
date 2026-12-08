@@ -4,6 +4,8 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
+For **Windows acceptance**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
+
 Milestone 9 shows cached Essence in the subscriptions inbox, opens Brief on a headline tap and prepares new Essences while the feed service runs. Simulation is enabled by default. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
 
 Milestone 7B adds feed-first private originals, public-page fallback, partial word counts and resumable recovery for collected articles. [Windows walkthrough and availability evidence](docs/PRIVATE_CONTENT.md)

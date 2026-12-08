@@ -69,6 +69,8 @@ Keep the collapsed **Reader discussion** beneath the complete, permitted Origina
 
 ### Optional live progressive summaries
 
+Final acceptance block A stopped at the sound-control threshold. Owner testing proceeds with publisher passages and Original. Block B remains sealed pending a separate decision. [Measurements and Windows walkthrough](FINAL_BLOCK_A.md)
+
 Milestone 9 supersedes generation on first open. The running service prepares Essence for eligible collected articles and prioritises recent editions. The inbox reads cached results independently of list rendering. A headline opens Brief, Understanding follows an explicit selection, and the book shortcut opens Original immediately. The fictional demo uses its reviewed, authored Essences for the same inbox interaction. Edition labels come from the current publisher record. The final acceptance proposal evaluates one configuration with a source-based review and a local passage fallback. The remaining historical controls are paused. [Scope, gates and spending reservations](SUMMARY_ACCEPTANCE.md)
 
 | Depth         | Source and output contract                                                                                                                                                   |

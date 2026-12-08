@@ -35,7 +35,7 @@ import { debianNotice, debianReview } from "../../shared/reviewed-article";
 import { ArticleBody, Discussion, PublisherLink } from "./ArticleBody";
 import { ManualCopy } from "./Dialogs";
 import { editionLabel, readableEdition } from "../../shared/edition";
-import { verbatimPassage } from "../data/verbatim";
+import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 
 interface Props {
   a: Article;
@@ -106,6 +106,7 @@ export function Reader({
   if (!hold && edition.bodyHash !== current.bodyHash) setEdition(current);
   const a = hold ? edition : current,
     live = !!a.library;
+  const publisherMode = live && publisherPassagesOnly;
   const [response, setResult] = useState<Result>();
   const result =
     response?.articleId === a.id &&
@@ -159,20 +160,31 @@ export function Reader({
     checkOriginal,
     pageAttempt,
   ]);
-  const ready = original || !allowed || !!result;
+  const ready = original || !allowed || publisherMode || !!result;
   const coverageLabel = editionLabel(a);
   const passage =
-    live && allowed && !original && result && "error" in result
+    live &&
+    allowed &&
+    !original &&
+    (publisherMode || (result && "error" in result))
       ? verbatimPassage(a)
       : undefined;
+  const readingOptions: readonly Stage[] = publisherMode
+    ? ["brief", "original"]
+    : stages;
+  const activeOption = publisherMode && !original ? "brief" : stage;
+  const optionName = (s: Stage) =>
+    publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
   const index = stage ? stages.indexOf(stage) : -1;
   const paragraphs =
-    result && "paragraphs" in result ? result.paragraphs : undefined;
+    !publisherMode && result && "paragraphs" in result
+      ? result.paragraphs
+      : undefined;
   useEffect(() => {
     if (!stage) return;
     let active = true;
     void db.markRead(a.id, "opened");
-    if (original || !allowed) {
+    if (original || !allowed || publisherMode) {
       void db.viewed(
         a.id,
         stage,
@@ -214,7 +226,18 @@ export function Reader({
     return () => {
       active = false;
     };
-  }, [a, stage, original, allowed, attempt, live, liveSummary, offline, db]);
+  }, [
+    a,
+    stage,
+    original,
+    allowed,
+    attempt,
+    live,
+    liveSummary,
+    offline,
+    db,
+    publisherMode,
+  ]);
   useLayoutEffect(() => {
     if (stage) heading.current?.focus({ preventScroll: true });
   }, [stage]);
@@ -486,17 +509,22 @@ export function Reader({
             )
           ) : (
             <>
-              <nav className="depth-nav" aria-label="Reading depth">
-                {stages.map((s, i) => (
+              <nav
+                className="depth-nav"
+                aria-label={
+                  publisherMode ? "Publisher reading options" : "Reading depth"
+                }
+              >
+                {readingOptions.map((s, i) => (
                   <button
                     key={s}
-                    aria-current={s === stage ? "step" : undefined}
+                    aria-current={s === activeOption ? "step" : undefined}
                     onClick={() => {
-                      if (s !== stage) onStage(s);
+                      if (s !== activeOption) onStage(s);
                     }}
                   >
                     <span className="step-dot">{i + 1}</span>
-                    {stageInfo[s][0]}
+                    {optionName(s)}
                   </button>
                 ))}
               </nav>
@@ -504,7 +532,7 @@ export function Reader({
                 className={
                   "stage-content" + (original ? " source-content" : "")
                 }
-                aria-label={stageInfo[stage][0]}
+                aria-label={optionName(stage)}
               >
                 <div className="stage-heading">
                   <h2 id="stage-name">
@@ -514,7 +542,7 @@ export function Reader({
                         ? a.coverage === "excerpt"
                           ? "Original excerpt"
                           : "Original"
-                        : stageInfo[stage][0]}
+                        : optionName(stage)}
                   </h2>
                   <span
                     id="stage-source"
@@ -680,10 +708,20 @@ export function Reader({
                         </details>
                       )}
                   </div>
-                ) : result && "error" in result ? (
-                  <div className="notice" role="status">
-                    <strong>Summary unavailable</strong>
-                    <p>{result.error}</p>
+                ) : publisherMode || (result && "error" in result) ? (
+                  <div
+                    className={publisherMode ? "publisher-passage" : "notice"}
+                    role={publisherMode ? undefined : "status"}
+                  >
+                    {!publisherMode && result && "error" in result && (
+                      <>
+                        <strong>Summary unavailable</strong>
+                        <p>{result.error}</p>
+                      </>
+                    )}
+                    {publisherMode && !passage && (
+                      <p>Open Original to read this edition in context.</p>
+                    )}
                     {passage && (
                       <figure className="verbatim">
                         <figcaption>
@@ -716,7 +754,7 @@ export function Reader({
                         </p>
                       </figure>
                     )}
-                    {a.coverage === "complete" && (
+                    {!publisherMode && a.coverage === "complete" && (
                       <button
                         className="text-action"
                         onClick={() => {
@@ -727,7 +765,9 @@ export function Reader({
                         Try again <RotateCcw />
                       </button>
                     )}
-                    {a.coverage === "excerpt" && <PublisherLink a={a} />}
+                    {!publisherMode && a.coverage === "excerpt" && (
+                      <PublisherLink a={a} />
+                    )}
                   </div>
                 ) : (
                   <p role="status" className="loading">
@@ -736,7 +776,7 @@ export function Reader({
                 )}
               </section>
               <div className="reading-actions">
-                {!original && (
+                {!original && !publisherMode && (
                   <button
                     className="primary"
                     onClick={() => onStage(stages[index + 1])}
@@ -746,13 +786,13 @@ export function Reader({
                 )}
                 {!original && (
                   <button
-                    className="secondary"
+                    className={publisherMode ? "primary" : "secondary"}
                     onClick={() => onStage("original")}
                   >
                     <BookOpen /> Read original
                   </button>
                 )}
-                {index > 0 && (
+                {!publisherMode && index > 0 && (
                   <button
                     className="plain"
                     onClick={() => onStage(stages[index - 1])}
@@ -760,7 +800,7 @@ export function Reader({
                     <ChevronLeft /> Less detail
                   </button>
                 )}
-                {index > 0 && (
+                {!publisherMode && index > 0 && (
                   <button className="plain" onClick={() => onStage("essence")}>
                     <RotateCcw /> Start again
                   </button>

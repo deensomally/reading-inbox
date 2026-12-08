@@ -5,6 +5,9 @@ import {
 } from "../../shared/edition";
 import type { Article } from "./model";
 
+// Fixed for the installed app shell so the same reading path opens offline.
+export const publisherPassagesOnly = import.meta.env.MODE === "passages";
+
 export function verbatimPassage(a: Article) {
   if (!a.library || !readableEdition(a) || !(a.author || a.publication)) return;
   let source: URL;

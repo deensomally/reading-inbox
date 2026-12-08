@@ -12,6 +12,8 @@ The first Reading Box build is exclusively for the owner’s private reading on 
 
 ## Private study summaries
 
+The current Windows acceptance path shows an attributed verbatim passage and direct Original for subscriptions. The generated-summary design remains under evaluation after the block A verifier missed its acceptance threshold. [Owner test instructions and evidence](docs/FINAL_BLOCK_A.md)
+
 The subscription inbox displays a one-sentence Essence beneath the headline when available. The running feed service prepares Essence for eligible collected editions, including unopened items, newest first. Headlines open Brief. Understanding is requested explicitly and the book shortcut opens Original immediately. Each depth uses the same original passages independently. Label excerpts, preserve supporting references, and cache approved results for offline reading. Inbox rendering and scrolling work while generation is pending, disabled or unavailable. The fictional demo presents the same inbox using its authored summaries. Reading Box supplies edition labels from the current delivery. When a trustworthy generated depth is unavailable, show an attributed contiguous publisher passage where permitted and keep direct Original access. Real operating inference requires independent source-support acceptance and owner release.
 
 The initial operating cap is $5 per UTC month. The owner can disable generation and lower the cap. The simulator is the default. A local model can process eligible private material. External inference requires an applicable basis for the specific processor and a no-training arrangement. Paid evaluation, production model choice and ongoing spending each require an owner decision. [Evaluation and approval guide](docs/MODEL_EVALUATION.md)

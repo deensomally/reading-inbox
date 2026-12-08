@@ -604,6 +604,7 @@ svg {
   background: light-dark(#ecf0e4, #323d2c);
 }
 .summary-text,
+.publisher-passage blockquote,
 .original-body {
   font: 400 1.23rem/1.65 var(--serif);
   letter-spacing: -0.016em;

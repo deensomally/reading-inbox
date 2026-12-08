@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useInboxEssences, useDemoEssences } from "./data/inbox-essences";
+import { publisherPassagesOnly } from "./data/verbatim";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   Archive,
@@ -273,7 +274,7 @@ function Workspace({
   const previews = useInboxEssences(
     library,
     feeds?.collector.session,
-    live
+    live && !publisherPassagesOnly
       ? options.grouped
         ? (page?.groups.flatMap((g) => g.rows) ?? [])
         : visible

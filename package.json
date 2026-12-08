@@ -8,6 +8,7 @@
   },
   "scripts": {
     "reading-box": "npm run build && node --experimental-strip-types --experimental-sqlite service/main.ts --reader",
+    "reading-box:passages": "npm run build -- --mode passages && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --passages",
     "feeds:start": "node --experimental-strip-types --experimental-sqlite service/main.ts",
     "feeds": "node --experimental-strip-types --experimental-sqlite service/cli.ts",
     "test:feeds": "vitest run tests/feed-",

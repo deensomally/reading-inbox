@@ -28,7 +28,11 @@ type PageQuery = { limit: number; cursor?: string; bodies: boolean };
 type Id = { id: string };
 export function feedApp(
   catalog: Catalog,
-  options: PollOptions & { readerPort?: number; ai?: AIOptions } = {},
+  options: PollOptions & {
+    readerPort?: number;
+    ai?: AIOptions;
+    passagesOnly?: boolean;
+  } = {},
 ) {
   const app = Fastify({
     logger: false,
@@ -40,8 +44,18 @@ export function feedApp(
   catalog.applyPublisherTerms(options.terms ?? new Map());
   const poller = new Poller(catalog, options);
   const summaries = new Summaries(catalog, { now: options.now, ...options.ai });
-  const essences = new EssenceQueue(catalog, summaries, options.now);
-  app.addHook("onListen", async () => essences.start());
+  const essences = options.passagesOnly
+    ? undefined
+    : new EssenceQueue(catalog, summaries, options.now);
+  app.addHook("onListen", async () => essences?.start());
+  function requireSummaries() {
+    if (options.passagesOnly)
+      throw new FeedError(
+        "passages_only",
+        "This reader uses publisher passages and Original.",
+        409,
+      );
+  }
   const access = new BrowserAccess(catalog, options.now);
   const readerPort =
     options.readerPort ?? Number(process.env.READING_BOX_READER_PORT ?? 4173);
@@ -228,7 +242,10 @@ export function feedApp(
   app.get("/api/opml/export", async (req) => ({
     xml: exportOpml(catalog, req.installation),
   }));
-  app.get("/api/ai", async (req) => summaries.settings(req.installation));
+  app.get("/api/ai", async (req) => {
+    const settings = summaries.settings(req.installation);
+    return options.passagesOnly ? { ...settings, enabled: false } : settings;
+  });
   app.post<{ Body: { enabled: boolean; capCents: number } }>(
     "/api/ai",
     {
@@ -244,12 +261,14 @@ export function feedApp(
         },
       },
     },
-    async (req) =>
-      summaries.configure(
+    async (req) => {
+      requireSummaries();
+      return summaries.configure(
         req.installation,
         req.body.enabled,
         req.body.capCents,
-      ),
+      );
+    },
   );
   app.post<{ Body: { ids: string[] } }>(
     "/api/inbox-essences",
@@ -269,7 +288,7 @@ export function feedApp(
         },
       },
     },
-    async (req) => essences.previews(req.installation, req.body.ids),
+    async (req) => essences?.previews(req.installation, req.body.ids) ?? [],
   );
   app.post<{ Params: Id; Body: { revision: string; depth: Depth } }>(
     "/api/articles/:id/summary",
@@ -286,13 +305,15 @@ export function feedApp(
         },
       },
     },
-    async (req) =>
-      summaries.request(
+    async (req) => {
+      requireSummaries();
+      return summaries.request(
         req.installation,
         req.params.id,
         req.body.revision,
         req.body.depth,
-      ),
+      );
+    },
   );
   app.get("/api/recovery", async (req) =>
     catalog.recoveryStatus(req.installation),
@@ -387,7 +408,7 @@ export function feedApp(
     },
   );
   app.addHook("onClose", async () => {
-    await essences.stop();
+    await essences?.stop();
     await poller.stop();
     catalog.close();
   });
