@@ -1,3 +1,9 @@
+import {
+  InvalidSummary,
+  groundedProse,
+  proseSentences,
+  type Diagnostic,
+} from "./grounded-summary.ts";
 import { FeedError } from "./types.ts";
 import type { Coverage, Depth } from "../shared/summary.ts";
 
@@ -11,6 +17,7 @@ const guidance: Record<Depth, string> = {
 };
 export interface SummaryInput {
   instruction: string;
+  repair?: Diagnostic;
   depth: Depth;
   coverage: Coverage;
   passages: { id: number; text: string }[];
@@ -32,6 +39,8 @@ export function summaryInput(
 export interface ProviderOutput {
   refused?: boolean;
   reference?: string;
+  diagnostic?: Diagnostic;
+  anchors?: string[][];
   paragraphs: string[];
   evidence: number[][];
   inputTokens: number;
@@ -39,6 +48,7 @@ export interface ProviderOutput {
 }
 export interface SummaryProvider {
   readonly id: string;
+  readonly version?: string;
   readonly model: string;
   readonly location: "local" | "external";
   readonly trainsOnInput: false | "policy-enforcement";
@@ -180,37 +190,59 @@ export function validateOutput(
   input: SummaryInput,
   result: ProviderOutput,
   extractive: boolean,
+  grounded = false,
 ) {
-  const invalid = () =>
-    new FeedError(
-      "invalid_summary",
-      "The provider returned a summary that could not be verified.",
-      502,
-    );
+  if (result.diagnostic) throw new InvalidSummary(result.diagnostic);
   if (
-    !Array.isArray(result?.paragraphs) ||
+    !Array.isArray(result.paragraphs) ||
     !Array.isArray(result.evidence) ||
-    result.paragraphs.length !== (input.depth === "understanding" ? 3 : 1) ||
     result.evidence.length !== result.paragraphs.length
   )
-    throw invalid();
-  for (const [i, p] of result.paragraphs.entries()) {
-    const ids = result.evidence[i];
+    throw new InvalidSummary("alignment");
+  // Inspect all available evidence before allowing a format-only repair.
+  for (const [i, ids] of result.evidence.entries()) {
+    if (!Array.isArray(ids) || !ids.length)
+      throw new InvalidSummary("missing_evidence");
     if (
-      typeof p !== "string" ||
-      !p.trim() ||
-      /[\r\n]/.test(p) ||
-      p.length > 4000 ||
-      !Array.isArray(ids) ||
-      !ids.length ||
       ids.some(
         (id) =>
           !Number.isSafeInteger(id) || id < 1 || id > input.passages.length,
       )
     )
-      throw invalid();
+      throw new InvalidSummary("invalid_passage");
+    if (grounded) {
+      const quotes = result.anchors?.[i];
+      if (
+        !Array.isArray(quotes) ||
+        quotes.length !== ids.length ||
+        quotes.some(
+          (q, j) =>
+            typeof q !== "string" ||
+            !q.trim() ||
+            !/[\p{L}\p{N}]/u.test(q) ||
+            !input.passages[ids[j] - 1].text.includes(q),
+        )
+      )
+        throw new InvalidSummary("unsupported_anchor");
+    }
+  }
+  if (result.paragraphs.length !== (input.depth === "understanding" ? 3 : 1))
+    throw new InvalidSummary("paragraph_count");
+  for (const [i, raw] of result.paragraphs.entries()) {
+    const ids = result.evidence[i];
+    if (typeof raw !== "string" || !raw.trim())
+      throw new InvalidSummary("blank_prose");
+    if (raw.length > 4000) throw new InvalidSummary("prose_limit");
+    const p = grounded ? groundedProse(raw, ids) : raw;
+    if (!p.trim()) throw new InvalidSummary("blank_prose");
+    if (/[\r\n]/.test(raw)) throw new InvalidSummary("multiline");
     const units = sentences(p);
-    if (input.depth === "essence" && units.length !== 1) throw invalid();
+    if (
+      input.depth === "essence" &&
+      (grounded ? proseSentences(p) : units.length) !== 1
+    )
+      throw new InvalidSummary("sentence_count");
+    result.paragraphs[i] = p;
     if (
       extractive &&
       units.some((unit) => {
@@ -227,6 +259,6 @@ export function validateOutput(
         );
       })
     )
-      throw invalid();
+      throw new InvalidSummary("extractive_mismatch");
   }
 }

@@ -1,3 +1,4 @@
+import { groundedVersion } from "../service/grounded-summary.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, totalmem, platform } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -12,6 +13,7 @@ import {
   installedModel,
   networkProvider,
   inputBound,
+  groundedInputBound,
   type Candidate,
   type ModelMetrics,
 } from "../service/model-providers.ts";
@@ -105,7 +107,8 @@ export function approvedBudget(
     !Number.isSafeInteger(decision.maximumCents) ||
     decision.maximumCents < 1 ||
     decision.maximumCents > 500 ||
-    decision.promptVersion !== promptVersion
+    decision.promptVersion !==
+      (model === "gpt-5.4-mini" ? groundedVersion : promptVersion)
   )
     throw Error(
       "An unexpired approval for the model, its processing terms and the evaluation ceiling is required.",
@@ -120,7 +123,9 @@ export function estimate(cases: CaseEdition[]) {
         upper = 0;
       for (const c of cases)
         for (const [i, d] of depths.entries()) {
-          const bytes = inputBound(summaryInput(c.paragraphs, d, c.coverage));
+          const bytes = (
+            model === "gpt-5.4-mini" ? groundedInputBound : inputBound
+          )(summaryInput(c.paragraphs, d, c.coverage));
           expected += Math.ceil(
             (Math.ceil(bytes / 4) * rates.input +
               [70, 170, 420][i] * rates.output) /

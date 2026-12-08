@@ -1,3 +1,11 @@
+import {
+  decodeGrounded,
+  groundedInstructions,
+  groundedSchema,
+  groundedVersion,
+  miniSnapshot,
+  type Diagnostic,
+} from "./grounded-summary.ts";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -42,12 +50,18 @@ const maxOutput = 1024;
 export const inputBound = (i: SummaryInput) =>
   Buffer.byteLength(instructions(i) + source(i) + JSON.stringify(shape)) + 256;
 
+export const groundedInputBound = (i: SummaryInput) =>
+  Buffer.byteLength(
+    groundedInstructions(i) + source(i) + JSON.stringify(groundedSchema(i)),
+  ) + 256;
+
 interface WireReply {
   id?: string;
   responseId?: string;
   modelVersion?: string;
   model?: string;
   status?: string;
+  incomplete_details?: { reason?: string };
   output?: { content?: { type?: string; text?: string }[] }[];
   usage?: { input_tokens: number; output_tokens: number };
   candidates?: {
@@ -93,15 +107,18 @@ export function networkProvider(
     throw Error(
       "Standard Gemini abuse monitoring permits policy-enforcement model training. Use an approved public comparison corpus or document a training exclusion for this account and endpoint.",
     );
+  const grounded = model === "gpt-5.4-mini";
+  const wireModel = grounded ? miniSnapshot : model;
   const http = opts.transport ?? (local ? localTransport : fetch);
   return {
     id: spec.family,
-    model: local ? model + "@" + opts.digest : model,
+    model: local ? model + "@" + opts.digest : wireModel,
+    version: grounded ? groundedVersion : undefined,
     location: local ? "local" : "external",
     trainsOnInput: standardGemini ? "policy-enforcement" : false,
     maxOutputTokens: maxOutput,
     microUsdPerThousand: { input: spec.input, output: spec.output },
-    inputTokens: inputBound,
+    inputTokens: grounded ? groundedInputBound : inputBound,
     async generate(i, signal) {
       if (
         standardGemini &&
@@ -114,7 +131,7 @@ export function networkProvider(
           "Only frozen public evaluation passages are eligible for this processor.",
           422,
         );
-      const system = instructions(i),
+      const system = grounded ? groundedInstructions(i) : instructions(i),
         user = source(i);
       const headers: Record<string, string> = {
         "content-type": "application/json",
@@ -150,7 +167,7 @@ export function networkProvider(
         headers.authorization = "Bearer " + process.env.OPENAI_API_KEY;
         url = "https://api.openai.com/v1/responses";
         body = {
-          model,
+          model: wireModel,
           store: false,
           service_tier: "default",
           instructions: system,
@@ -162,7 +179,7 @@ export function networkProvider(
               type: "json_schema",
               name: "summary",
               strict: true,
-              schema: shape,
+              schema: grounded ? groundedSchema(i) : shape,
             },
           },
         };
@@ -237,6 +254,35 @@ export function networkProvider(
         loadMs: local ? Number(d.load_duration ?? 0) / 1e6 : undefined,
       });
       // Preserve reported billing even if JSON is incomplete or violates the schema.
+      if (grounded) {
+        let diagnostic: Diagnostic | undefined;
+        if (d.output?.some((o) => o.content?.some((p) => p.type === "refusal")))
+          diagnostic = "native_refusal";
+        else if (d.status !== "completed")
+          diagnostic =
+            d.incomplete_details?.reason === "max_output_tokens"
+              ? "output_limit"
+              : "incomplete";
+        else if (!raw?.trim()) diagnostic = "missing_output";
+        let decoded: ReturnType<typeof decodeGrounded> = {
+          paragraphs: [],
+          evidence: [],
+        };
+        if (!diagnostic) {
+          try {
+            decoded = decodeGrounded(JSON.parse(raw!));
+          } catch {
+            diagnostic = "invalid_json";
+          }
+        }
+        return {
+          ...decoded,
+          diagnostic: diagnostic ?? decoded.diagnostic,
+          reference: d.id,
+          inputTokens: inputTokens ?? NaN,
+          outputTokens: outputTokens ?? NaN,
+        };
+      }
       let result: Partial<ProviderOutput> = {};
       try {
         result = JSON.parse(raw ?? "") ?? {};

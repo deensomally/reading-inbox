@@ -1,3 +1,9 @@
+import {
+  groundedVersion,
+  InvalidSummary,
+  repairInstruction,
+  type Diagnostic,
+} from "./grounded-summary.ts";
 import type { ProcessingBasis } from "./config.ts";
 import { Catalog } from "./catalog.ts";
 import { digest, FeedError } from "./types.ts";
@@ -143,9 +149,11 @@ export class Summaries {
       )
     )
       throw Error("Invalid provider token limit or price schedule.");
-    this.engine = [this.provider.id, this.provider.model, promptVersion].join(
-      "/",
-    );
+    this.engine = [
+      this.provider.id,
+      this.provider.model,
+      this.provider.version ?? promptVersion,
+    ].join("/");
   }
   private price(input: number, output: number) {
     const rates = this.provider.microUsdPerThousand;
@@ -291,7 +299,12 @@ export class Summaries {
     this.pending.set(key, work);
     return work;
   }
-  private reserve(owner: string, key: string, max: number, epoch: number) {
+  private reserve(
+    owner: string,
+    key: string,
+    input: ReturnType<typeof summaryInput>,
+    epoch: number,
+  ) {
     const db = this.catalog.db;
     return this.catalog.transaction(() => {
       db.prepare(
@@ -323,6 +336,40 @@ export class Summaries {
           "unsettled",
           "An earlier request is still reserved. Read Original while its usage is unresolved.",
         );
+      let reason: Diagnostic | undefined;
+      if (this.provider.version === groundedVersion) {
+        const prior = db
+          .prepare(
+            "SELECT v.reason FROM ai_usage u LEFT JOIN ai_validations v ON v.usage_id=u.id WHERE u.key=? AND u.state='settled' ORDER BY u.id",
+          )
+          .all(key);
+        if (prior.length) {
+          const last = String(prior[prior.length - 1].reason);
+          if (prior.length !== 1 || !repairInstruction(last)) {
+            if (last === "insufficient_evidence")
+              throw blocked(
+                last,
+                "The source does not support this depth.",
+                422,
+              );
+            throw blocked(
+              "invalid_summary",
+              "The prior attempt cannot be repaired automatically. Original is available.",
+              502,
+            );
+          }
+          reason = last as Diagnostic;
+        }
+      }
+      const request = reason ? { ...input, repair: reason } : input;
+      const tokens = this.provider.inputTokens(request);
+      if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 32000)
+        throw blocked(
+          "source_limit",
+          "The source exceeds the 32,000 input token limit. Read the full Original.",
+          422,
+        );
+      const max = this.price(tokens, this.provider.maxOutputTokens);
       const month = monthly(this.now());
       const r = db
         .prepare(
@@ -346,7 +393,7 @@ export class Summaries {
       db.prepare(
         "INSERT INTO ai_receipts(usage_id,engine,location,started) VALUES(?,?,?,?)",
       ).run(id, this.engine, this.provider.location, this.now());
-      return { id };
+      return { id, request, tokens };
     });
   }
   private async generate(
@@ -365,29 +412,17 @@ export class Summaries {
     const a = this.source(owner, id, revision);
     const coverage = a.coverage as Coverage;
     const input = summaryInput(a.paragraphs, depth, coverage);
-    const tokens = this.provider.inputTokens(input);
-    if (!Number.isSafeInteger(tokens) || tokens < 1 || tokens > 32000)
-      throw blocked(
-        "source_limit",
-        "The source exceeds the 32,000 input token limit. Read the full Original.",
-        422,
-      );
     const max = this.provider.maxOutputTokens;
     for (let attempt = 0; ; attempt++) {
       this.source(owner, id, revision);
-      const reservation = this.reserve(
-        owner,
-        key,
-        this.price(tokens, max),
-        pref.generation,
-      );
+      const reservation = this.reserve(owner, key, input, pref.generation);
       if (reservation.hit) return reservation.hit;
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let result: ProviderOutput;
       try {
         result = await Promise.race([
-          this.provider.generate(input, controller.signal),
+          this.provider.generate(reservation.request!, controller.signal),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               controller.abort();
@@ -451,7 +486,7 @@ export class Summaries {
       if (
         !Number.isSafeInteger(result?.inputTokens) ||
         result.inputTokens < 0 ||
-        result.inputTokens > tokens ||
+        result.inputTokens > reservation.tokens! ||
         !Number.isSafeInteger(result.outputTokens) ||
         result.outputTokens < 0 ||
         result.outputTokens > max
@@ -483,7 +518,12 @@ export class Summaries {
               "The source does not support this depth.",
               422,
             );
-          validateOutput(input, result, this.provider.id === "simulation");
+          validateOutput(
+            input,
+            result,
+            this.provider.id === "simulation",
+            this.provider.version === groundedVersion,
+          );
           this.source(owner, id, revision);
           const current = this.preference(owner);
           if (!current.enabled || current.generation !== pref.generation)
@@ -492,6 +532,28 @@ export class Summaries {
               "Summary settings changed while preparing this depth.",
             );
         } catch (error) {
+          if (this.provider.version === groundedVersion) {
+            const code =
+              error instanceof InvalidSummary
+                ? error.reason
+                : error instanceof FeedError
+                  ? error.code
+                  : "unknown";
+            this.catalog.db
+              .prepare(
+                "INSERT INTO ai_validations(usage_id,reason,depth,phase,passage_count,paragraph_count) VALUES(?,?,?,?,?,?)",
+              )
+              .run(
+                reservation.id!,
+                code,
+                depth,
+                reservation.request?.repair ? "repair" : "first",
+                input.passages.length,
+                Array.isArray(result.paragraphs)
+                  ? result.paragraphs.length
+                  : null,
+              );
+          }
           return { error };
         }
         const summary = {
@@ -507,7 +569,16 @@ export class Summaries {
           .run(key, id, revision, JSON.stringify(summary));
         return { summary };
       });
-      if ("error" in checked) throw checked.error;
+      if ("error" in checked) {
+        if (
+          this.provider.version === groundedVersion &&
+          !reservation.request?.repair &&
+          checked.error instanceof InvalidSummary &&
+          repairInstruction(checked.error.reason)
+        )
+          continue;
+        throw checked.error;
+      }
       return checked.summary;
     }
   }

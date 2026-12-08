@@ -158,7 +158,8 @@ export class Catalog {
           version !== 4 &&
           version !== 5 &&
           version !== 6 &&
-          version !== 7
+          version !== 7 &&
+          version !== 8
         )
           throw new Error("Unsupported Reading Box service database version.");
         if (version < 2)
@@ -226,6 +227,12 @@ export class Catalog {
               SELECT NEW.article_id,owner,NEW.sort_at FROM feeds WHERE id=NEW.feed_id;
           END;
           PRAGMA user_version=7;`);
+        if (version < 8)
+          this.db.exec(`CREATE TABLE IF NOT EXISTS ai_validations (
+            usage_id INTEGER PRIMARY KEY REFERENCES ai_usage(id), reason TEXT NOT NULL, depth TEXT NOT NULL,
+            phase TEXT NOT NULL, passage_count INTEGER NOT NULL, paragraph_count INTEGER);
+            CREATE INDEX IF NOT EXISTS ai_key_state ON ai_usage(key,state);
+            PRAGMA user_version=8;`);
       });
       this.key = Buffer.from(
         String(

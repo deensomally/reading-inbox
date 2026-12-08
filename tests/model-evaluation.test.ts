@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { networkProvider, type Candidate } from "../service/model-providers.ts";
+import { groundedVersion } from "../service/grounded-summary.ts";
 import { promptVersion, summaryInput } from "../service/summary-provider.ts";
 import { Summaries } from "../service/summaries.ts";
 import { digest } from "../service/types.ts";
@@ -41,7 +42,26 @@ it.each([
               output: [
                 {
                   content: [
-                    { type: "output_text", text: JSON.stringify(output) },
+                    {
+                      type: "output_text",
+                      text: JSON.stringify(
+                        model === "gpt-5.4-mini"
+                          ? {
+                              answer: {
+                                kind: "answered",
+                                paragraphs: [
+                                  {
+                                    text: output.paragraphs[0],
+                                    evidence: [
+                                      { id: 1, quote: "weather service" },
+                                    ],
+                                  },
+                                ],
+                              },
+                            }
+                          : output,
+                      ),
+                    },
                   ],
                 },
               ],
@@ -146,7 +166,7 @@ it("requires an unexpired per-model paid arrangement, pins the whole corpus and 
         paidNoTraining: true,
         maximumCents: 120,
         expires: "2026-12-20T00:00:00Z",
-        promptVersion,
+        promptVersion: groundedVersion,
       }),
     );
     expect(approvedBudget("gpt-5.4-mini", file, Date.UTC(2026, 11, 2))).toBe(

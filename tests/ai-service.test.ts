@@ -1,3 +1,4 @@
+import { groundedVersion } from "../service/grounded-summary.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -501,4 +502,122 @@ it("keeps zero-cost private inference available when the owner lowers a cap belo
   await expect(s.request("owner", id, revision, "brief")).rejects.toMatchObject(
     { code: "disabled" },
   );
+});
+it("reserves and charges one diagnosed format repair, reusing the result after restart", async () => {
+  const calls: SummaryInput[] = [];
+  const provider: SummaryProvider = {
+    ...simulatedProvider("grounding"),
+    id: "fixture",
+    version: groundedVersion,
+    async generate(i) {
+      calls.push(i);
+      return {
+        paragraphs: [i.repair ? source[0] : source[0] + " Another sentence."],
+        evidence: [[1]],
+        anchors: [["valley council"]],
+        inputTokens: 10,
+        outputTokens: 11,
+      };
+    },
+  };
+  const service = worker({ provider });
+  const [a, b] = await Promise.all([
+    service.request("owner", id, revision, "essence"),
+    service.request("owner", id, revision, "essence"),
+  ]);
+  expect(a).toEqual(b);
+  expect(a.paragraphs).toEqual([source[0]]);
+  expect(calls.map((i) => i.repair)).toEqual([undefined, "sentence_count"]);
+  expect(calls[0].passages).toEqual(calls[1].passages);
+  expect(service.settings("owner")).toMatchObject({
+    inputTokens: 20,
+    outputTokens: 22,
+    reservedMicros: 0,
+  });
+  expect(
+    (await worker({ provider }).request("owner", id, revision, "essence"))
+      .paragraphs,
+  ).toEqual(a.paragraphs);
+  expect(calls).toHaveLength(2);
+});
+it.each([
+  ["unsupported_anchor", 1],
+  ["sentence_count", 2],
+] as const)(
+  "persists terminal %s across restarts and never buys a third answer",
+  async (reason, limit) => {
+    const generate = vi.fn(async () => ({
+      paragraphs: [source[0] + " Extra sentence."],
+      evidence: [[1]],
+      anchors: [
+        [reason === "unsupported_anchor" ? "absent quote" : "valley council"],
+      ],
+      inputTokens: 7,
+      outputTokens: 8,
+    }));
+    const provider = {
+      ...simulatedProvider("failed"),
+      id: "fixture",
+      version: groundedVersion,
+      generate,
+    };
+    await expect(
+      worker({ provider }).request("owner", id, revision, "essence"),
+    ).rejects.toMatchObject({ reason });
+    db.close();
+    db = new Catalog(join(dir, "feeds.sqlite"));
+    await expect(
+      worker({ provider }).request("owner", id, revision, "essence"),
+    ).rejects.toMatchObject({ code: "invalid_summary" });
+    expect(generate).toHaveBeenCalledTimes(limit);
+    expect(
+      db.db
+        .prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE state='settled'")
+        .get()?.n,
+    ).toBe(limit);
+  },
+);
+it("can resume a metered format repair after insufficient budget without repeating the first attempt", async () => {
+  let permitRepair = false;
+  const provider: SummaryProvider = {
+    ...simulatedProvider("cap"),
+    id: "fixture",
+    version: groundedVersion,
+    maxOutputTokens: 1,
+    microUsdPerThousand: { input: 1000, output: 1000 },
+    inputTokens: (i) => (i.repair ? 10000 : 20),
+    async generate(i) {
+      if (i.repair) expect(permitRepair).toBe(true);
+      return {
+        paragraphs: [i.repair ? source[0] : source[0] + " Separate."],
+        evidence: [[1]],
+        anchors: [["valley council"]],
+        inputTokens: 10,
+        outputTokens: 1,
+      };
+    },
+  };
+  await expect(
+    worker({ provider, globalCapCents: 1 }).request(
+      "owner",
+      id,
+      revision,
+      "essence",
+    ),
+  ).rejects.toMatchObject({ code: "budget" });
+  expect(db.db.prepare("SELECT COUNT(*) n FROM ai_usage").get()?.n).toBe(1);
+  db.close();
+  db = new Catalog(join(dir, "feeds.sqlite"));
+  permitRepair = true;
+  expect(
+    (
+      await worker({ provider, globalCapCents: 2 }).request(
+        "owner",
+        id,
+        revision,
+        "essence",
+      )
+    ).paragraphs,
+  ).toEqual([source[0]]);
+  expect(db.db.prepare("SELECT COUNT(*) n FROM ai_usage").get()?.n).toBe(2);
 });

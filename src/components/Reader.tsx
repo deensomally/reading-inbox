@@ -630,11 +630,22 @@ export function Reader({
                         <details className="discussion">
                           <summary>Supporting passages</summary>
                           <div>
-                            {[...new Set(result.evidence.flat())].map((id) => (
-                              <p key={id}>
-                                <strong>Passage {id}</strong>{" "}
-                                {bodyText(a.blocks.slice(id - 1, id))}
-                              </p>
+                            {result.evidence.map((ids, index) => (
+                              <div key={index}>
+                                {paragraphs.length > 1 && (
+                                  <strong>Paragraph {index + 1}</strong>
+                                )}
+                                {[...new Set(ids)].map((id) => (
+                                  <p key={id}>
+                                    <strong>Passage {id}</strong>{" "}
+                                    {a.document
+                                      ? originalText(a.document.nodes).split(
+                                          "\n\n",
+                                        )[id - 1]
+                                      : bodyText(a.blocks.slice(id - 1, id))}
+                                  </p>
+                                ))}
+                              </div>
                             ))}
                           </div>
                         </details>
