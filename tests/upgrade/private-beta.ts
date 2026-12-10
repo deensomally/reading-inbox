@@ -170,6 +170,35 @@ export async function verifyPrivateBeta(
       .getByRole("button");
     await expect(depths).toHaveText(["1Essence", "2Original"]);
     await expect(page).toHaveURL(/\/essence$/);
+    const more = page.getByRole("button", { name: "More detail", exact: true });
+    await more.click();
+    await expect(brief.getByText("Summary unavailable")).toBeVisible();
+    await expect(page).toHaveURL(/\/brief\/detail$/);
+    const request = page.waitForRequest(
+      (r) =>
+        r.url().endsWith("/summary") &&
+        r.postDataJSON()?.depth === "understanding",
+    );
+    await more.click();
+    expect((await request).postDataJSON()).toMatchObject({
+      depth: "understanding",
+      moreDetail: true,
+    });
+    const deeper = page.getByRole("region", {
+      name: "Understanding",
+      exact: true,
+    });
+    await expect(deeper).toContainText("Paid AI is off");
+    await expect(page).toHaveURL(/\/understanding\/detail$/);
+    await page.reload();
+    await expect(deeper).toContainText("Paid AI is off");
+    await page.getByRole("button", { name: "Back to list" }).click();
+    await page
+      .locator(".row-link")
+      .filter({ hasText: debianReview.title })
+      .click();
+    await expect(depths).toHaveText(["1Essence", "2Original"]);
+    expect(stub.wires).toHaveLength(6);
     // Recreate a reviewed pre-refinement depth in this disposable paired profile.
     await page.evaluate(
       async ({ engine, text, title }) => {

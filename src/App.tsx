@@ -1,4 +1,4 @@
-import { betaEngine, summaryDepths } from "../shared/summary";
+import { betaEngine, summaryDepths, type DepthIntent } from "../shared/summary";
 import { readableEdition } from "../shared/edition";
 import { usefulDepth } from "../shared/reading-depth";
 import {
@@ -183,7 +183,7 @@ function Workspace({
     collection,
     id,
     stage: requested,
-    cached,
+    intent,
     publisher,
     discussion,
   } = route(hash);
@@ -338,7 +338,7 @@ function Workspace({
     [adaptive, article, id],
   );
   const stage =
-    !cached &&
+    !intent &&
     limitDepth &&
     requested !== "original" &&
     summaryDepths.indexOf(requested) > summaryDepths.indexOf(limitDepth)
@@ -392,7 +392,7 @@ function Workspace({
     clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setMessage(""), 2700);
   }
-  function open(articleId: string, s: Stage, cacheOnly = false) {
+  function open(articleId: string, s: Stage, intent?: DepthIntent) {
     if (articleId !== id) {
       origin.current = articleId;
       if (list.current)
@@ -402,7 +402,7 @@ function Workspace({
         );
     }
     navigate(
-      readerUrl(collection, articleId, s, live, cacheOnly),
+      readerUrl(collection, articleId, s, live, intent),
       !!id,
       !id || !!history.state?.fromList,
       { library: library.name, collection, options, limit, groupLimits },
@@ -697,7 +697,7 @@ function Workspace({
               <Reader
                 key={current.a.id + "/" + (id ? stage : "preview")}
                 limitDepth={limitDepth}
-                cachedOnly={cached}
+                intent={intent}
                 liveSummary={feeds?.collector.summary}
                 checkOriginal={feeds?.collector.checkOriginal}
                 offline={offline}
@@ -705,7 +705,7 @@ function Workspace({
                 state={current.s}
                 stage={id ? stage : undefined}
                 onBack={back}
-                onStage={(s, cacheOnly) => open(current.a.id, s, cacheOnly)}
+                onStage={(s, choice) => open(current.a.id, s, choice)}
                 notify={notify}
               />
             ) : (

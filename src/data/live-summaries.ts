@@ -3,14 +3,14 @@ import { displayableSummary, readableEdition } from "../../shared/edition";
 import { ServiceError, type BrowserSession } from "./connection";
 import type { LiveLibrary } from "./live-library";
 import type { Article } from "./model";
-import type { StageSummary, Depth } from "../../shared/summary";
+import type { StageSummary, Depth, DepthIntent } from "../../shared/summary";
 export async function liveStageSummary(
   db: LiveLibrary,
   session: Pick<BrowserSession, "request">,
   a: Article,
   depth: Depth,
   offline: boolean,
-  cachedOnly = false,
+  intent?: DepthIntent,
 ): Promise<StageSummary> {
   async function permitted() {
     const current = await db.articles.get(a.id);
@@ -37,7 +37,8 @@ export async function liveStageSummary(
         {
           revision: a.bodyHash,
           depth,
-          ...(cachedOnly && { cachedOnly: true }),
+          ...(intent === "cached" && { cachedOnly: true }),
+          ...(intent === "detail" && { moreDetail: true }),
         },
       );
       if (

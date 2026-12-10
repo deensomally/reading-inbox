@@ -1,4 +1,5 @@
 export const summaryDepths = ["essence", "brief", "understanding"] as const;
+export type DepthIntent = "detail" | "cached";
 export type Depth = (typeof summaryDepths)[number];
 export type Coverage = "complete" | "excerpt" | "unverified";
 export const betaModel = "gpt-6.1-terra";

@@ -32,6 +32,20 @@ it("offers Brief for a roundup of distinct voices, and Understanding for develop
   ).toBe("understanding");
 });
 
+it("keeps Understanding when short attributed comments follow a developed passage", () => {
+  const report = [
+    "Gauges recorded a rise; wind explains part of it; however calibration remains uncertain.",
+  ];
+  expect(usefulDepth(report)).toBe("understanding");
+  expect(
+    usefulDepth([
+      ...report,
+      "By Ada Kern: I welcome the update.",
+      "By June Bell: We will watch the inlet.",
+    ]),
+  ).toBe("understanding");
+});
+
 it("values evidence, explanation and a qualification even in one compact paragraph", () => {
   expect(
     usefulDepth([

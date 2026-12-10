@@ -1,3 +1,4 @@
+import type { DepthIntent } from "../../shared/summary";
 import { SummarySettings } from "./SummarySettings";
 import { publisherPassagesOnly } from "../data/verbatim";
 import { liveStageSummary } from "../data/live-summaries";
@@ -86,7 +87,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       a: Article,
       stage: SummaryStage,
       offline: boolean,
-      cachedOnly = false,
+      intent?: DepthIntent,
     ) => {
       if (!session)
         return Promise.reject(
@@ -100,7 +101,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
           a,
           stage,
           offline,
-          cachedOnly,
+          intent,
         );
       } catch (error) {
         // A poll can publish a new edition between delivery and opening a depth.

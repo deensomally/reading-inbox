@@ -62,7 +62,7 @@ Show the **one-sentence Essence** in the subscription inbox and open Brief on a 
 - Summaries at each level should add meaningful detail, not pad or restate the shorter summary.
 - Preserve the original headline and attribute its author. Distinguish AI output from author text.
 - Where feasible, enable **summary claim → original passage** navigation and mark uncertainty. Summaries should be faithful, avoid fabricated evidence, and disclose when only a partial source was available.
-- Prepare Essence for new or revised eligible deliveries in an activated personal beta. Keep historical editions on demand. A headline opens Brief when the available evidence and complexity warrant it, or Essence for a simple item. Offer Understanding for developed arguments and keep Original immediately accessible. Preserve previously cached depths for their source revision.
+- Prepare Essence for new or revised eligible deliveries in an activated personal beta. Keep historical editions on demand. A headline opens Brief when the available evidence and complexity warrant it, or Essence for a simple item. Recommend Understanding for developed arguments. Let the reader explicitly request a deeper depth with More detail, subject to the same permission, evidence, budget and source-review checks. Keep Original immediately accessible. Preserve previously cached depths for their source revision.
 - Future optional modes (not MVP): neutral, critical, practical. V1 default is faithful/neutral.
 
 ### 2.4 Reader controls

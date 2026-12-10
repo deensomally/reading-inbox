@@ -4,6 +4,7 @@ import {
   summaryDepths,
   type AISettings,
   type Depth,
+  type DepthIntent,
   type StageSummary,
 } from "../shared/summary.ts";
 import {
@@ -242,7 +243,7 @@ export class PrivateBeta {
     revision: string,
     depth: Depth,
     background = false,
-    cachedOnly = false,
+    intent?: DepthIntent,
   ): Promise<StageSummary> {
     const a = this.catalog.article(owner, id);
     // Check local reading permission before even returning a cached result.
@@ -266,7 +267,7 @@ export class PrivateBeta {
       return Promise.resolve(s);
     }
     const pref = this.preference(owner);
-    if (!pref.enabled || cachedOnly) {
+    if (!pref.enabled || intent === "cached") {
       const old = this.catalog.db
         .prepare(
           "SELECT result FROM ai_cache WHERE article_id=? AND revision=? AND json_extract(result,'$.depth')=? ORDER BY rowid DESC",
@@ -285,7 +286,7 @@ export class PrivateBeta {
         )
           return Promise.resolve(saved);
       }
-      if (cachedOnly)
+      if (intent === "cached")
         throw new FeedError(
           "cache_miss",
           "There is no saved summary for this edition and depth.",
@@ -310,7 +311,7 @@ export class PrivateBeta {
         evidenceReasons[evidence.reason],
         422,
       );
-    if (depth !== "essence") {
+    if (depth !== "essence" && intent !== "detail") {
       const limit = usefulDepth(a.paragraphs);
       if (
         limit !== "understanding" &&

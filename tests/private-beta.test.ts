@@ -490,7 +490,7 @@ it.each([
   },
 );
 
-it("enforces adaptive depths before reserving, preserves old caches while paused after restart, and reassesses revisions", async () => {
+it("avoids unrecommended generation by default, preserves old caches while paused after restart, and reassesses revisions", async () => {
   const a = deliver("dispatch", [
     "The estuary council elected a new chair.",
     "11 of the 14 delegates voted.",
@@ -499,10 +499,10 @@ it("enforces adaptive depths before reserving, preserves old caches while paused
   const { s, stub } = service();
   s.configure(owner, true, 25, betaPolicy);
   expect(() => s.request(owner, a.id, a.revision, "brief")).toThrow(
-    /Essence covers/,
+    /Essence is recommended/,
   );
   expect(() => s.request(owner, a.id, a.revision, "understanding")).toThrow(
-    /Essence covers/,
+    /Essence is recommended/,
   );
   expect(stub.wires).toHaveLength(0);
   expect(s.settings(owner)).toMatchObject({
@@ -533,18 +533,128 @@ it("enforces adaptive depths before reserving, preserves old caches while paused
   const resumed = service(stub).s;
   resumed.configure(owner, false, 25);
   await expect(
-    resumed.request(owner, a.id, a.revision, "brief", false, true),
+    resumed.request(owner, a.id, a.revision, "brief", false, "cached"),
   ).resolves.toEqual(old);
   resumed.configure(owner, true, 25, betaPolicy);
   expect(() =>
-    resumed.request(owner, a.id, a.revision, "understanding", false, true),
+    resumed.request(owner, a.id, a.revision, "understanding", false, "cached"),
   ).toThrow(/no saved summary/);
   const revised = deliver("dispatch", source);
   expect(() =>
-    resumed.request(owner, a.id, a.revision, "brief", false, true),
+    resumed.request(owner, a.id, a.revision, "brief", false, "cached"),
   ).toThrow();
   await resumed.request(owner, a.id, revised.revision, "understanding");
   expect(stub.wires).toHaveLength(2);
+});
+
+it("reviews and caches an explicitly requested Understanding beyond the recommendation", async () => {
+  const parts = [
+    "By June Bell: A footbridge lets walkers reach the inlet.",
+    "By Ada Kern: The ferry can carry heavy cargo.",
+    "By Tom Lane: The ferry may stop during storms.",
+  ];
+  const a = deliver("crossings", parts);
+  const stub = fixtureTransport((w) =>
+    w.text.format.name === "summary"
+      ? {
+          answer: {
+            kind: "answered",
+            paragraphs: [
+              {
+                text: "The ferry can carry heavy cargo, although it may stop during storms.",
+                evidence: [
+                  { id: 2, quote: "can carry heavy cargo" },
+                  { id: 3, quote: "may stop during storms" },
+                ],
+              },
+            ],
+          },
+        }
+      : soundReview(w),
+  );
+  const { s } = service(stub);
+  s.configure(owner, true, 25, betaPolicy);
+  expect(() => s.request(owner, a.id, a.revision, "understanding")).toThrow(
+    /Brief brings together/,
+  );
+  const answer = await s.request(
+    owner,
+    a.id,
+    a.revision,
+    "understanding",
+    false,
+    "detail",
+  );
+  expect(answer.evidence).toEqual([[2, 3]]);
+  s.configure(owner, false, 25);
+  await expect(
+    s.request(owner, a.id, a.revision, "understanding", false, "detail"),
+  ).resolves.toEqual(answer);
+  expect(stub.wires.map((w) => w.text.format.name)).toEqual([
+    "summary",
+    "source_review",
+  ]);
+});
+
+it("allows an explicit deeper request only with evidence, permission, budget and a fresh dispatch key", async () => {
+  const a = deliver("roundup", [
+    "By June Bell: The gates may close early.",
+    "By Ada Kern: The canal usually stays open.",
+    "By Tom Lane: Three ferries run on Fridays.",
+  ]);
+  const stub = fixtureTransport(() => {
+    throw Error("connection interrupted");
+  });
+  const { s } = service(stub);
+  const deeper = (svc: PrivateBeta) =>
+    svc.request(owner, a.id, a.revision, "understanding", false, "detail");
+  expect(() => deeper(s)).toThrow(/off/);
+  s.configure(owner, true, 0, betaPolicy);
+  expect(() => s.request(owner, a.id, a.revision, "understanding")).toThrow(
+    /Brief brings together/,
+  );
+  await expect(deeper(s)).rejects.toMatchObject({ code: "budget" });
+  s.configure(owner, true, 25, betaPolicy);
+  const teaser = deliver("teaser", ["Will the ferries return?"]);
+  expect(() =>
+    s.request(
+      owner,
+      teaser.id,
+      teaser.revision,
+      "understanding",
+      false,
+      "detail",
+    ),
+  ).toThrow(/point/);
+  const local = deliver("local", source, "Local processing only.");
+  expect(() =>
+    s.request(
+      owner,
+      local.id,
+      local.revision,
+      "understanding",
+      false,
+      "detail",
+    ),
+  ).toThrow(/external processor/);
+  expect(stub.wires).toHaveLength(0);
+  await expect(deeper(s)).rejects.toMatchObject({ code: "unsettled" });
+  const held = s.settings(owner).reservedMicros;
+  expect(held).toBeGreaterThan(0);
+  s.configure(owner, false, 25);
+  restart();
+  const resumed = service(stub).s;
+  expect(() => deeper(resumed)).toThrow(/off/);
+  expect(resumed.settings(owner)).toMatchObject({
+    enabled: false,
+    capCents: 25,
+    reservedMicros: held,
+    estimatedMicros: 0,
+  });
+  resumed.configure(owner, true, 25, betaPolicy);
+  await expect(deeper(resumed)).rejects.toMatchObject({ code: "unsettled" });
+  expect(resumed.settings(owner).reservedMicros).toBe(held);
+  expect(stub.wires).toHaveLength(1);
 });
 
 it("settles generation but skips review and repeat billing for a deeper draft repeating a cached Essence", async () => {

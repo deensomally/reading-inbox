@@ -4,7 +4,7 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
-The **experimental personal AI beta** can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with distinct supporting detail offer Brief, and developed arguments can offer Understanding. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md)
+The **experimental personal AI beta** can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief. Choose **More detail** to request the next depth. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md)
 
 For **publisher-passage reading**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
 

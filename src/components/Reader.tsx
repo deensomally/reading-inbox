@@ -1,4 +1,9 @@
-import { betaEngine, summaryDepths, type Depth } from "../../shared/summary";
+import {
+  betaEngine,
+  summaryDepths,
+  type Depth,
+  type DepthIntent,
+} from "../../shared/summary";
 import { depthExplanation } from "../../shared/reading-depth";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -47,18 +52,18 @@ import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 interface Props {
   a: Article;
   limitDepth?: Depth;
-  cachedOnly?: boolean;
+  intent?: DepthIntent;
   liveSummary?: (
     article: Article,
     stage: Exclude<Stage, "original">,
     offline: boolean,
-    cachedOnly?: boolean,
+    intent?: DepthIntent,
   ) => Promise<import("../../shared/summary").StageSummary>;
   offline: boolean;
   checkOriginal?: (id: string) => Promise<OriginalCheck | undefined>;
   state: ReadingState;
   stage?: Stage;
-  onStage: (s: Stage, cachedOnly?: boolean) => void;
+  onStage: (s: Stage, intent?: DepthIntent) => void;
   onBack: () => void;
   notify: (message: string) => void;
 }
@@ -90,7 +95,7 @@ export function DepthMark({ n }: { n: number }) {
 export function Reader({
   a: current,
   limitDepth,
-  cachedOnly,
+  intent,
   liveSummary,
   offline,
   checkOriginal,
@@ -190,7 +195,7 @@ export function Reader({
           (s) =>
             s === "original" ||
             summaryDepths.indexOf(s) <= summaryDepths.indexOf(limitDepth) ||
-            (cachedOnly && s === stage),
+            s === stage,
         )
       : stages;
   const olderDepths = useLiveQuery(async () => {
@@ -224,6 +229,12 @@ export function Reader({
   const optionName = (s: Stage) =>
     publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
   const index = stage ? readingOptions.indexOf(stage) : -1;
+  const next = stage && stages[stages.indexOf(stage) + 1];
+  const extra =
+    !!limitDepth &&
+    !!next &&
+    next !== "original" &&
+    summaryDepths.indexOf(next) > summaryDepths.indexOf(limitDepth);
   const paragraphs =
     !publisherMode && result && "paragraphs" in result
       ? result.paragraphs
@@ -241,7 +252,7 @@ export function Reader({
     } else {
       const work = live
         ? liveSummary
-          ? liveSummary(a, stage, offline, cachedOnly)
+          ? liveSummary(a, stage, offline, intent)
           : Promise.reject(Error("Reconnect to the feed service."))
         : requestSummary(a, stage).then((paragraphs) => ({ paragraphs }));
       void work
@@ -286,7 +297,7 @@ export function Reader({
     offline,
     db,
     publisherMode,
-    cachedOnly,
+    intent,
   ]);
   useLayoutEffect(() => {
     if (stage) heading.current?.focus({ preventScroll: true });
@@ -588,7 +599,7 @@ export function Reader({
                         <button
                           key={d}
                           className="text-action"
-                          onClick={() => onStage(d, true)}
+                          onClick={() => onStage(d, "cached")}
                         >
                           Read cached {stageInfo[d][0]}
                         </button>
@@ -792,7 +803,7 @@ export function Reader({
                   >
                     {preparing && (
                       <p role="status" className="loading">
-                        {cachedOnly
+                        {intent === "cached"
                           ? "Opening the cached summary…"
                           : "Preparing " +
                             optionName(stage) +
@@ -801,7 +812,13 @@ export function Reader({
                     )}
                     {!publisherMode && result && "error" in result && (
                       <>
-                        <strong>Summary unavailable</strong>
+                        <strong>
+                          {result.code === "depth_repeats"
+                            ? "Little to add at this depth"
+                            : result.code === "insufficient_evidence"
+                              ? "Too little supporting detail"
+                              : "Summary unavailable"}
+                        </strong>
                         <p>{result.error}</p>
                       </>
                     )}
@@ -842,7 +859,7 @@ export function Reader({
                     )}
                     {!publisherMode &&
                       !preparing &&
-                      !cachedOnly &&
+                      intent !== "cached" &&
                       result &&
                       "error" in result &&
                       ![
@@ -877,10 +894,14 @@ export function Reader({
               <div className="reading-actions">
                 {!original &&
                   !publisherMode &&
-                  (!limitDepth || readingOptions[index + 1] !== "original") && (
+                  next &&
+                  (!limitDepth || next !== "original") && (
                     <button
-                      className="primary"
-                      onClick={() => onStage(readingOptions[index + 1])}
+                      className={extra ? "secondary" : "primary"}
+                      title={"Read " + optionName(next)}
+                      onClick={() =>
+                        onStage(next, limitDepth ? "detail" : undefined)
+                      }
                     >
                       More detail <ArrowRight />
                     </button>

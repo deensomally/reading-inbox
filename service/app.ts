@@ -299,7 +299,12 @@ export function feedApp(
   );
   app.post<{
     Params: Id;
-    Body: { revision: string; depth: Depth; cachedOnly?: boolean };
+    Body: {
+      revision: string;
+      depth: Depth;
+      cachedOnly?: boolean;
+      moreDetail?: boolean;
+    };
   }>(
     "/api/articles/:id/summary",
     {
@@ -312,13 +317,17 @@ export function feedApp(
             revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
             depth: { enum: summaryDepths },
             cachedOnly: { type: "boolean" },
+            moreDetail: { type: "boolean" },
           },
         },
       },
     },
     async (req) => {
       requireSummaries();
-      if (req.body.cachedOnly) {
+      if (
+        req.body.cachedOnly ||
+        (req.body.moreDetail && summaries instanceof PrivateBeta)
+      ) {
         if (!(summaries instanceof PrivateBeta))
           throw new FeedError(
             "cache_miss",
@@ -331,7 +340,7 @@ export function feedApp(
           req.body.revision,
           req.body.depth,
           false,
-          true,
+          req.body.cachedOnly ? "cached" : "detail",
         );
       }
       return summaries.request(

@@ -21,14 +21,12 @@ export function usefulDepth(paragraphs: readonly string[]): Depth {
   const vocabulary = new Set<string>();
   let points = 0,
     developed = 0,
-    voices = 0,
-    developedVoices = 0;
+    voices = 0;
   let evidence = false,
     reason = false,
     caveat = false;
   for (const paragraph of paragraphs) {
-    let details = 0,
-      linked = false;
+    let details = 0;
     const voice = attribution.test(paragraph.trim());
     for (const { segment } of sentences.segment(
       paragraph.replace(/\s+/gu, " ").trim(),
@@ -62,19 +60,14 @@ export function usefulDepth(paragraphs: readonly string[]): Depth {
         evidence ||= support.test(text);
         reason ||= explains;
         caveat ||= qualifies;
-        linked ||= explains || qualifies || support.test(text);
       }
     }
     points += details;
     if (details >= 2) developed++;
-    if (voice && details) {
-      voices++;
-      if (details >= 3 && linked) developedVoices++;
-    }
+    if (voice && details) voices++;
   }
-  // Several answers to one question support a synthesis. They only justify a
-  // further explanation when more than one contributor develops their reasoning.
-  if (voices >= 2 && developedVoices < 2) return "brief";
+  // Attributed perspectives can add breadth. Appending them cannot cancel
+  // the evidence or explanation already present in the edition.
   if (
     (points >= 3 && evidence && reason && caveat) ||
     (points >= 5 && developed >= 2 && (evidence || reason || caveat)) ||
@@ -92,9 +85,9 @@ export function usefulDepth(paragraphs: readonly string[]): Depth {
 
 export const depthExplanation = {
   essence:
-    "Essence covers the main point of this edition. Original has the publisher’s wording.",
+    "Essence is recommended for this short account. A deeper summary may have little to add.",
   brief:
-    "Brief brings together the distinct points in this edition. Original has the remaining detail.",
+    "Brief brings together the distinct points in this edition. A deeper reading depends on how much supporting detail the source provides.",
 };
 
 // Use a narrow exact-sentence check after grounding. A changed number, negation
