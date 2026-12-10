@@ -1,10 +1,16 @@
 import {
   betaEngine,
   betaPolicy,
+  summaryDepths,
   type AISettings,
   type Depth,
   type StageSummary,
 } from "../shared/summary.ts";
+import {
+  usefulDepth,
+  depthExplanation,
+  repeatsSummary,
+} from "../shared/reading-depth.ts";
 import { displayableSummary } from "../shared/edition.ts";
 import { Catalog } from "./catalog.ts";
 import { checkSummarySource, summaryCacheKey } from "./summaries.ts";
@@ -30,6 +36,7 @@ import {
   reviewEnvelope,
   dispatchTerra,
   RejectedBeforeInference,
+  IncompleteDispatch,
   type TerraReply,
 } from "./terra.ts";
 import { reserveUsage, settleUsage, usageMonth } from "./ai-ledger.ts";
@@ -52,6 +59,8 @@ function failure(code: string) {
   const messages: Record<string, string> = {
     disabled:
       "Paid AI is off. You can enable the personal beta in AI summary settings.",
+    depth_repeats:
+      "The draft repeated a shallower summary. Read the earlier depth or Original.",
     insufficient_evidence: "The available text does not support this depth.",
     invalid_summary:
       "The generated text or its supporting quotations did not pass the source checks.",
@@ -233,6 +242,7 @@ export class PrivateBeta {
     revision: string,
     depth: Depth,
     background = false,
+    cachedOnly = false,
   ): Promise<StageSummary> {
     const a = this.catalog.article(owner, id);
     // Check local reading permission before even returning a cached result.
@@ -255,10 +265,8 @@ export class PrivateBeta {
         throw failure("invalid_summary");
       return Promise.resolve(s);
     }
-    const active = this.pending.get(key);
-    if (active) return active;
     const pref = this.preference(owner);
-    if (!pref.enabled) {
+    if (!pref.enabled || cachedOnly) {
       const old = this.catalog.db
         .prepare(
           "SELECT result FROM ai_cache WHERE article_id=? AND revision=? AND json_extract(result,'$.depth')=? ORDER BY rowid DESC",
@@ -277,8 +285,16 @@ export class PrivateBeta {
         )
           return Promise.resolve(saved);
       }
+      if (cachedOnly)
+        throw new FeedError(
+          "cache_miss",
+          "There is no saved summary for this edition and depth.",
+          404,
+        );
       throw failure("disabled");
     }
+    const active = this.pending.get(key);
+    if (active) return active;
     checkSummarySource(
       a,
       revision,
@@ -294,6 +310,14 @@ export class PrivateBeta {
         evidenceReasons[evidence.reason],
         422,
       );
+    if (depth !== "essence") {
+      const limit = usefulDepth(a.paragraphs);
+      if (
+        limit !== "understanding" &&
+        summaryDepths.indexOf(depth) > summaryDepths.indexOf(limit)
+      )
+        throw new FeedError("depth_covered", depthExplanation[limit], 422);
+    }
     if (!background) this.readers++;
     const work = this.generate(
       owner,
@@ -413,6 +437,14 @@ export class PrivateBeta {
           this.options.transport ?? fetch,
         );
       } catch (error) {
+        if (error instanceof IncompleteDispatch)
+          db.prepare("INSERT INTO ai_validations VALUES(?,?,?,?,?,NULL)").run(
+            step.usage,
+            error.diagnostic,
+            depth,
+            step.phase,
+            step.input.passages.length,
+          );
         if (error instanceof RejectedBeforeInference) {
           db.prepare(
             "UPDATE ai_usage SET state='released',micros=0 WHERE id=?",
@@ -508,6 +540,31 @@ export class PrivateBeta {
               : "insufficient_evidence";
           remember("blocked", code);
           return { error: failure(code) };
+        }
+        for (const shallower of summaryDepths.slice(
+          0,
+          summaryDepths.indexOf(depth),
+        )) {
+          const previous = db
+            .prepare("SELECT result FROM ai_cache WHERE key=?")
+            .get(
+              summaryCacheKey(owner, id, revision, a, shallower, betaEngine),
+            );
+          if (!previous) continue;
+          const saved: StageSummary = JSON.parse(String(previous.result));
+          if (
+            displayableSummary(
+              saved,
+              revision,
+              a.coverage,
+              shallower,
+              a.paragraphs.length,
+            ) &&
+            repeatsSummary(result.paragraphs, saved.paragraphs)
+          ) {
+            remember("blocked", "depth_repeats");
+            return { error: failure("depth_repeats") };
+          }
         }
         remember(
           "review",

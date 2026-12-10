@@ -1,3 +1,5 @@
+import { betaEngine } from "../../shared/summary.ts";
+import { debianReview } from "../../shared/reviewed-article.ts";
 import { expect, type Page } from "@playwright/test";
 import { subscriptionUpgradePreview } from "./preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
@@ -5,6 +7,7 @@ import {
   fixtureFeed,
   fixtureTransport,
   groundedAnswer,
+  recordedResponse,
   soundReview,
 } from "../ai/terra-fixture.ts";
 
@@ -13,11 +16,25 @@ export async function verifyPrivateBeta(
   forward?: (port: number, open: boolean) => void,
 ) {
   const site = await subscriptionUpgradePreview("milestone9");
-  const stub = fixtureTransport((w) =>
-    w.text.format.name === "summary"
+  let finishDraft!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    finishDraft = resolve;
+  });
+  const stub = fixtureTransport(async (w, n) => {
+    const generating = w.text.format.name === "summary";
+    if (generating && w.max_output_tokens === 2048) await waiting;
+    const value = generating
       ? groundedAnswer(w)
-      : { ...soundReview(w), workAtDepth: "uncertain" },
-  );
+      : { ...soundReview(w), workAtDepth: "uncertain" };
+    const response = await recordedResponse(w, value, n).json();
+    return new Response(
+      'data: {"type":"response.in_progress"}\n\n' +
+        "data: " +
+        JSON.stringify({ type: "response.completed", response }) +
+        "\n\n",
+      { headers: { "content-type": "text/event-stream" } },
+    );
+  });
   try {
     forward?.(site.port, true);
     site.publisher.routes.set("/journal", { body: fixtureFeed() });
@@ -76,6 +93,21 @@ export async function verifyPrivateBeta(
     await page
       .getByRole("button", { name: "3 Understanding", exact: true })
       .click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Preparing Understanding" }),
+    ).toBeVisible();
+    await expect(page.locator(".verbatim")).toContainText("June Bell");
+    await expect(page.locator(".summary-text")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Read original", exact: true })
+      .click();
+    await expect(page.locator(".original-body")).toContainText(
+      "harbour office",
+    );
+    await page
+      .getByRole("button", { name: "3 Understanding", exact: true })
+      .click();
+    finishDraft();
     await expect(page.locator(".summary-text")).toContainText(
       "Wind may help explain",
     );
@@ -124,7 +156,86 @@ export async function verifyPrivateBeta(
       page.locator(".row-link").filter({ hasText: "Morning report" }),
     ).toContainText("AI Essence · Personal beta");
     expect(stub.wires).toHaveLength(6);
+    await page.context().setOffline(false);
+    await addFeed(page, debianReview.feed, "Bits from Debian");
+    await page
+      .locator(".row-link")
+      .filter({ hasText: debianReview.title })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Essence", exact: true }),
+    ).toBeVisible();
+    const depths = page
+      .getByRole("navigation", { name: "Reading depth" })
+      .getByRole("button");
+    await expect(depths).toHaveText(["1Essence", "2Original"]);
+    await expect(page).toHaveURL(/\/essence$/);
+    // Recreate a reviewed pre-refinement depth in this disposable paired profile.
+    await page.evaluate(
+      async ({ engine, text, title }) => {
+        const name = (await indexedDB.databases()).find(
+          (d) =>
+            d.name?.startsWith("reading-box-subscriptions-") &&
+            !d.name.endsWith("-unpaired"),
+        )!.name!;
+        await new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open(name);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result,
+              tx = db.transaction(["articles", "summaries"], "readwrite");
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => reject(tx.error);
+            const articles = tx.objectStore("articles").getAll();
+            articles.onsuccess = () => {
+              const a = articles.result.find((a) => a.title === title);
+              const summary = {
+                engine,
+                revision: a.bodyHash,
+                coverage: a.coverage,
+                depth: "brief",
+                paragraphs: [text],
+                evidence: [[1]],
+              };
+              tx.objectStore("summaries").put({
+                key: JSON.stringify(["last-summary", a.id, "brief"]),
+                articleId: a.id,
+                summary,
+                paragraphs: [text],
+              });
+            };
+          };
+        });
+      },
+      {
+        engine: betaEngine,
+        text: "The Debian project elected Sruthi Chandran.",
+        title: debianReview.title,
+      },
+    );
+    await page.reload();
+    await page.getByText("Previously cached depths", { exact: true }).click();
+    await page.getByRole("button", { name: "Read cached Brief" }).click();
+    await expect(page.locator(".summary-text")).toContainText(
+      "The Debian project elected Sruthi Chandran.",
+    );
+    await page.context().setOffline(true);
+    await page.reload();
+    await expect(page.locator(".summary-text")).toContainText(
+      "The Debian project elected Sruthi Chandran.",
+    );
+    await page
+      .getByRole("button", { name: "Read original", exact: true })
+      .click();
+    await expect(page.locator(".original-body")).toContainText(
+      "April 20, 2027",
+    );
+    expect(stub.wires).toHaveLength(6);
   } finally {
+    finishDraft();
     await page.context().setOffline(false);
     forward?.(site.port, false);
     await site.close();

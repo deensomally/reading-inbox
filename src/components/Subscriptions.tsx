@@ -82,14 +82,26 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     await syncAfterChanges();
   }
   const summary = useCallback(
-    async (a: Article, stage: SummaryStage, offline: boolean) => {
+    async (
+      a: Article,
+      stage: SummaryStage,
+      offline: boolean,
+      cachedOnly = false,
+    ) => {
       if (!session)
         return Promise.reject(
           Error("Pair this browser to read live summaries."),
         );
       if (a.needsInferenceCheck && !offline) await checkOriginal(a.sourceKey);
       try {
-        return await liveStageSummary(library, session, a, stage, offline);
+        return await liveStageSummary(
+          library,
+          session,
+          a,
+          stage,
+          offline,
+          cachedOnly,
+        );
       } catch (error) {
         // A poll can publish a new edition between delivery and opening a depth.
         // Deliver it first. Reader will request again with the new revision and grants.

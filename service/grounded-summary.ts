@@ -60,7 +60,7 @@ export function groundedInstructions(i: SummaryInput) {
   }[i.depth];
   return (
     (i.personalBeta && i.depth === "understanding"
-      ? "Explain the argument, evidence and qualifications that are present in one to three substantive paragraphs. Never add material to fill a paragraph."
+      ? "Explain the reasoning, evidence or limitations that a short account would leave out. Use one to three substantive paragraphs, each adding distinct source-supported detail. Decline when a longer answer would only restate the central point."
       : depth) +
     (i.personalBeta
       ? " Describe the central point of the available passages. An excerpt can support a scoped answer. Never infer what the unseen article argues. Reading Box supplies the edition label."

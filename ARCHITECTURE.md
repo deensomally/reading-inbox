@@ -2,7 +2,7 @@
 
 ## Opt-in personal AI beta
 
-A separate loopback launch and paired, versioned owner decision enable paid Terra generation. SQLite schema 9 records the activation delivery cutoff and checkpoints generation, format repair and claim review. Each dispatch reserves headroom in the existing operating ledger. Claims with unresolved interpretations carry an advisory. The production evaluator retains its strict acceptance gate. [Beta flow, data boundaries and accounting](docs/PRIVATE_AI_BETA.md)
+A separate loopback launch and paired, versioned owner decision enable paid Terra generation. SQLite schema 9 records the activation delivery cutoff and checkpoints generation, format repair and claim review. Each dispatch reserves headroom in the existing operating ledger. The paired reader and service share a deterministic source-depth recommendation. Only cached retrieval can reopen a prior depth outside that recommendation. Provider progress extends the inactivity timer within a bounded dispatch. A final usage receipt, source checks and independent review precede display. Ambiguous failures preserve their reservation and record a content-free phase and diagnostic category. Claims with unresolved interpretations carry an advisory. The production evaluator retains its strict acceptance gate. [Beta flow, data boundaries and accounting](docs/PRIVATE_AI_BETA.md)
 
 ## Milestone 9 implementation
 

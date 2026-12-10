@@ -85,7 +85,7 @@ export function SummarySettings({
               With paid AI on, new deliveries and revisions get an Essence while
               the service runs. A new subscription’s first delivery counts too.
               Older editions stay on demand. Brief and Understanding run when
-              selected.
+              selected on editions with enough distinct detail.
             </p>
             <p>
               Standard API pricing used here is $1 per million input tokens and

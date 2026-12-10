@@ -18,14 +18,20 @@ export function route(hash: string) {
     live,
     id,
     stage: stages.find((s) => s === depth) ?? "essence",
+    cached: live && parts[4] === "cached",
     publisher: section === "publisher",
     discussion: depth === "discussion",
   };
 }
 export const listUrl = (collection: Collection, live = false) =>
   (live ? "#/subscriptions/" : "#/") + collection.toLowerCase();
-export const readerUrl = (c: Collection, id: string, s: Stage, live = false) =>
-  listUrl(c, live) + "/" + id + "/" + s;
+export const readerUrl = (
+  c: Collection,
+  id: string,
+  s: Stage,
+  live = false,
+  cached = false,
+) => listUrl(c, live) + "/" + id + "/" + s + (cached ? "/cached" : "");
 export interface ListContext {
   library: string;
   collection: Collection;

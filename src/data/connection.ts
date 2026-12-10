@@ -1,3 +1,4 @@
+import { betaDeadlines, type Depth } from "../../shared/summary";
 import Dexie, { type Table } from "dexie";
 import { challengeText } from "../../shared/session";
 export interface Pairing {
@@ -34,6 +35,14 @@ export async function api<T>(
   if (token) headers.Authorization = "Session " + token;
   let res: Response;
   try {
+    // Generation, one optional format repair and source review each have a
+    // service deadline. Let the service report an ambiguous billing outcome.
+    const depth =
+      path.endsWith("/summary") && (data as { depth?: Depth })?.depth;
+    const timeout =
+      depth && betaDeadlines[depth]
+        ? Math.max(190000, 3 * betaDeadlines[depth].total + 10000)
+        : 45000;
     res = await fetch("/api/" + path, {
       method,
       headers,
@@ -41,9 +50,7 @@ export async function api<T>(
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      // A cold local model can take longer than a feed request. Let the
-      // service deliver its own timeout or billing outcome first.
-      signal: AbortSignal.timeout(path.endsWith("/summary") ? 190000 : 45000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch {
     throw new ServiceError(

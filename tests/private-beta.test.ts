@@ -489,3 +489,116 @@ it.each([
     expect(stub.wires).toHaveLength(1);
   },
 );
+
+it("enforces adaptive depths before reserving, preserves old caches while paused after restart, and reassesses revisions", async () => {
+  const a = deliver("dispatch", [
+    "The estuary council elected a new chair.",
+    "11 of the 14 delegates voted.",
+    "The new term begins in April.",
+  ]);
+  const { s, stub } = service();
+  s.configure(owner, true, 25, betaPolicy);
+  expect(() => s.request(owner, a.id, a.revision, "brief")).toThrow(
+    /Essence covers/,
+  );
+  expect(() => s.request(owner, a.id, a.revision, "understanding")).toThrow(
+    /Essence covers/,
+  );
+  expect(stub.wires).toHaveLength(0);
+  expect(s.settings(owner)).toMatchObject({
+    estimatedMicros: 0,
+    reservedMicros: 0,
+  });
+  const { summaryCacheKey } = await import("../service/summaries.ts");
+  const old = {
+    engine: betaEngine,
+    revision: a.revision,
+    coverage: a.coverage,
+    depth: "brief",
+    paragraphs: ["The estuary council elected a new chair."],
+    evidence: [[1]],
+  };
+  const key = summaryCacheKey(
+    owner,
+    a.id,
+    a.revision,
+    db.article(owner, a.id),
+    "brief",
+    betaEngine,
+  );
+  db.db
+    .prepare("INSERT INTO ai_cache VALUES(?,?,?,?)")
+    .run(key, a.id, a.revision, JSON.stringify(old));
+  restart();
+  const resumed = service(stub).s;
+  resumed.configure(owner, false, 25);
+  await expect(
+    resumed.request(owner, a.id, a.revision, "brief", false, true),
+  ).resolves.toEqual(old);
+  resumed.configure(owner, true, 25, betaPolicy);
+  expect(() =>
+    resumed.request(owner, a.id, a.revision, "understanding", false, true),
+  ).toThrow(/no saved summary/);
+  const revised = deliver("dispatch", source);
+  expect(() =>
+    resumed.request(owner, a.id, a.revision, "brief", false, true),
+  ).toThrow();
+  await resumed.request(owner, a.id, revised.revision, "understanding");
+  expect(stub.wires).toHaveLength(2);
+});
+
+it("settles generation but skips review and repeat billing for a deeper draft repeating a cached Essence", async () => {
+  const a = deliver("inlet");
+  const stub = fixtureTransport((w) =>
+    w.text.format.name === "source_review"
+      ? soundReview(w)
+      : groundedAnswer({ ...w, max_output_tokens: 1024 }),
+  );
+  const { s } = service(stub);
+  s.configure(owner, true, 25, betaPolicy);
+  await s.request(owner, a.id, a.revision, "essence");
+  await expect(
+    s.request(owner, a.id, a.revision, "understanding"),
+  ).rejects.toMatchObject({ code: "depth_repeats" });
+  restart();
+  await expect(
+    service(stub).s.request(owner, a.id, a.revision, "understanding"),
+  ).rejects.toMatchObject({ code: "depth_repeats" });
+  expect(stub.wires.map((w) => w.text.format.name)).toEqual([
+    "summary",
+    "source_review",
+    "summary",
+  ]);
+});
+
+it("keeps an interrupted generation stream reserved across restart and records only the phase and failure category", async () => {
+  const a = deliver("stream");
+  const stub = fixtureTransport(
+    () =>
+      new Response(
+        'data: {"type":"response.output_text.delta","delta":"private draft"}\n\n',
+        { headers: { "content-type": "text/event-stream" } },
+      ),
+  );
+  const { s } = service(stub);
+  s.configure(owner, true, 25, betaPolicy);
+  await expect(
+    s.request(owner, a.id, a.revision, "understanding"),
+  ).rejects.toMatchObject({ code: "unsettled" });
+  const hold = s.settings(owner).reservedMicros;
+  expect(hold).toBeGreaterThan(0);
+  expect(
+    db.db.prepare("SELECT reason, depth, phase FROM ai_validations").get(),
+  ).toEqual({
+    reason: "provider_stream_ended",
+    depth: "understanding",
+    phase: "generate",
+  });
+  restart();
+  const again = service(stub).s;
+  await expect(
+    again.request(owner, a.id, a.revision, "understanding"),
+  ).rejects.toMatchObject({ code: "unsettled" });
+  expect(again.settings(owner).reservedMicros).toBe(hold);
+  expect(stub.wires).toHaveLength(1);
+});

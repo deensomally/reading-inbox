@@ -297,7 +297,10 @@ export function feedApp(
     },
     async (req) => essences?.previews(req.installation, req.body.ids) ?? [],
   );
-  app.post<{ Params: Id; Body: { revision: string; depth: Depth } }>(
+  app.post<{
+    Params: Id;
+    Body: { revision: string; depth: Depth; cachedOnly?: boolean };
+  }>(
     "/api/articles/:id/summary",
     {
       schema: {
@@ -308,12 +311,29 @@ export function feedApp(
           properties: {
             revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
             depth: { enum: summaryDepths },
+            cachedOnly: { type: "boolean" },
           },
         },
       },
     },
     async (req) => {
       requireSummaries();
+      if (req.body.cachedOnly) {
+        if (!(summaries instanceof PrivateBeta))
+          throw new FeedError(
+            "cache_miss",
+            "Cached personal beta summaries require the personal beta service.",
+            409,
+          );
+        return summaries.request(
+          req.installation,
+          req.params.id,
+          req.body.revision,
+          req.body.depth,
+          false,
+          true,
+        );
+      }
       return summaries.request(
         req.installation,
         req.params.id,
@@ -349,6 +369,7 @@ export function feedApp(
   );
   app.get("/api/subscriptions", async (req) => ({
     items: catalog.subscriptions(req.installation),
+    personalBeta: summaries instanceof PrivateBeta,
   }));
   app.post<{ Body: { url: string } }>(
     "/api/subscriptions",

@@ -10,6 +10,7 @@ export async function liveStageSummary(
   a: Article,
   depth: Depth,
   offline: boolean,
+  cachedOnly = false,
 ): Promise<StageSummary> {
   async function permitted() {
     const current = await db.articles.get(a.id);
@@ -33,7 +34,11 @@ export async function liveStageSummary(
       const result = await session.request<StageSummary>(
         "articles/" + encodeURIComponent(a.sourceKey) + "/summary",
         "POST",
-        { revision: a.bodyHash, depth },
+        {
+          revision: a.bodyHash,
+          depth,
+          ...(cachedOnly && { cachedOnly: true }),
+        },
       );
       if (
         !displayableSummary(
@@ -61,7 +66,13 @@ export async function liveStageSummary(
       if (
         e instanceof ServiceError &&
         (e.status === 0 ||
-          ["disabled", "budget", "key_missing", "local_only"].includes(e.code))
+          [
+            "disabled",
+            "budget",
+            "key_missing",
+            "local_only",
+            "cache_miss",
+          ].includes(e.code))
       ) {
         if (e.status !== 0) unavailable = e;
       } else {

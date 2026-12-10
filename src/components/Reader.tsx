@@ -1,4 +1,6 @@
-import { betaEngine } from "../../shared/summary";
+import { betaEngine, summaryDepths, type Depth } from "../../shared/summary";
+import { depthExplanation } from "../../shared/reading-depth";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
@@ -35,21 +37,28 @@ import {
 import { debianNotice, debianReview } from "../../shared/reviewed-article";
 import { ArticleBody, Discussion, PublisherLink } from "./ArticleBody";
 import { ManualCopy } from "./Dialogs";
-import { editionLabel, readableEdition } from "../../shared/edition";
+import {
+  displayableSummary,
+  editionLabel,
+  readableEdition,
+} from "../../shared/edition";
 import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 
 interface Props {
   a: Article;
+  limitDepth?: Depth;
+  cachedOnly?: boolean;
   liveSummary?: (
     article: Article,
     stage: Exclude<Stage, "original">,
     offline: boolean,
+    cachedOnly?: boolean,
   ) => Promise<import("../../shared/summary").StageSummary>;
   offline: boolean;
   checkOriginal?: (id: string) => Promise<OriginalCheck | undefined>;
   state: ReadingState;
   stage?: Stage;
-  onStage: (s: Stage) => void;
+  onStage: (s: Stage, cachedOnly?: boolean) => void;
   onBack: () => void;
   notify: (message: string) => void;
 }
@@ -65,7 +74,7 @@ type Result = {
       engine?: string;
       advisory?: boolean;
     }
-  | { error: string }
+  | { error: string; code?: string }
 );
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
@@ -80,6 +89,8 @@ export function DepthMark({ n }: { n: number }) {
 }
 export function Reader({
   a: current,
+  limitDepth,
+  cachedOnly,
   liveSummary,
   offline,
   checkOriginal,
@@ -164,20 +175,55 @@ export function Reader({
   ]);
   const ready = original || !allowed || publisherMode || !!result;
   const coverageLabel = editionLabel(a);
+  const preparing = !!limitDepth && !!stage && !original && !result;
   const passage =
     live &&
     allowed &&
     !original &&
-    (publisherMode || (result && "error" in result))
+    (publisherMode || preparing || (result && "error" in result))
       ? verbatimPassage(a)
       : undefined;
   const readingOptions: readonly Stage[] = publisherMode
     ? ["brief", "original"]
-    : stages;
+    : limitDepth
+      ? stages.filter(
+          (s) =>
+            s === "original" ||
+            summaryDepths.indexOf(s) <= summaryDepths.indexOf(limitDepth) ||
+            (cachedOnly && s === stage),
+        )
+      : stages;
+  const olderDepths = useLiveQuery(async () => {
+    if (
+      !stage ||
+      !allowed ||
+      !a.permissions.summarise ||
+      !limitDepth ||
+      limitDepth === "understanding"
+    )
+      return [];
+    const entries = await db.summaries
+      .where("articleId")
+      .equals(a.id)
+      .toArray();
+    return summaryDepths.filter(
+      (d) =>
+        summaryDepths.indexOf(d) > summaryDepths.indexOf(limitDepth) &&
+        entries.some((row) =>
+          displayableSummary(
+            row.summary,
+            a.bodyHash,
+            a.coverage,
+            d,
+            a.blocks.length,
+          ),
+        ),
+    );
+  }, [db, a, limitDepth, allowed, stage]);
   const activeOption = publisherMode && !original ? "brief" : stage;
   const optionName = (s: Stage) =>
     publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
-  const index = stage ? stages.indexOf(stage) : -1;
+  const index = stage ? readingOptions.indexOf(stage) : -1;
   const paragraphs =
     !publisherMode && result && "paragraphs" in result
       ? result.paragraphs
@@ -195,7 +241,7 @@ export function Reader({
     } else {
       const work = live
         ? liveSummary
-          ? liveSummary(a, stage, offline)
+          ? liveSummary(a, stage, offline, cachedOnly)
           : Promise.reject(Error("Reconnect to the feed service."))
         : requestSummary(a, stage).then((paragraphs) => ({ paragraphs }));
       void work
@@ -218,6 +264,7 @@ export function Reader({
               depth: stage,
               coverage: a.coverage,
               articleId: a.id,
+              code: e instanceof ServiceError ? e.code : undefined,
               error:
                 e instanceof Error
                   ? e.message
@@ -239,6 +286,7 @@ export function Reader({
     offline,
     db,
     publisherMode,
+    cachedOnly,
   ]);
   useLayoutEffect(() => {
     if (stage) heading.current?.focus({ preventScroll: true });
@@ -530,6 +578,25 @@ export function Reader({
                   </button>
                 ))}
               </nav>
+              {limitDepth && limitDepth !== "understanding" && (
+                <div className="depth-note">
+                  <p>{depthExplanation[limitDepth]}</p>
+                  {!!olderDepths?.length && (
+                    <details>
+                      <summary>Previously cached depths</summary>
+                      {olderDepths.map((d) => (
+                        <button
+                          key={d}
+                          className="text-action"
+                          onClick={() => onStage(d, true)}
+                        >
+                          Read cached {stageInfo[d][0]}
+                        </button>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              )}
               <section
                 className={
                   "stage-content" + (original ? " source-content" : "")
@@ -716,11 +783,22 @@ export function Reader({
                         </details>
                       )}
                   </div>
-                ) : publisherMode || (result && "error" in result) ? (
+                ) : publisherMode ||
+                  preparing ||
+                  (result && "error" in result) ? (
                   <div
                     className={publisherMode ? "publisher-passage" : "notice"}
-                    role={publisherMode ? undefined : "status"}
+                    role={publisherMode || preparing ? undefined : "status"}
                   >
+                    {preparing && (
+                      <p role="status" className="loading">
+                        {cachedOnly
+                          ? "Opening the cached summary…"
+                          : "Preparing " +
+                            optionName(stage) +
+                            " and checking its supporting passages…"}
+                      </p>
+                    )}
                     {!publisherMode && result && "error" in result && (
                       <>
                         <strong>Summary unavailable</strong>
@@ -762,17 +840,28 @@ export function Reader({
                         </p>
                       </figure>
                     )}
-                    {!publisherMode && a.coverage === "complete" && (
-                      <button
-                        className="text-action"
-                        onClick={() => {
-                          setResult(undefined);
-                          retry((n) => n + 1);
-                        }}
-                      >
-                        Try again <RotateCcw />
-                      </button>
-                    )}
+                    {!publisherMode &&
+                      !preparing &&
+                      !cachedOnly &&
+                      result &&
+                      "error" in result &&
+                      ![
+                        "unsettled",
+                        "invalid_usage",
+                        "depth_covered",
+                        "depth_repeats",
+                      ].includes(result.code ?? "") &&
+                      a.coverage === "complete" && (
+                        <button
+                          className="text-action"
+                          onClick={() => {
+                            setResult(undefined);
+                            retry((n) => n + 1);
+                          }}
+                        >
+                          Try again <RotateCcw />
+                        </button>
+                      )}
                     {!publisherMode && a.coverage === "excerpt" && (
                       <PublisherLink a={a} />
                     )}
@@ -786,17 +875,24 @@ export function Reader({
                 )}
               </section>
               <div className="reading-actions">
-                {!original && !publisherMode && (
-                  <button
-                    className="primary"
-                    onClick={() => onStage(stages[index + 1])}
-                  >
-                    More detail <ArrowRight />
-                  </button>
-                )}
+                {!original &&
+                  !publisherMode &&
+                  (!limitDepth || readingOptions[index + 1] !== "original") && (
+                    <button
+                      className="primary"
+                      onClick={() => onStage(readingOptions[index + 1])}
+                    >
+                      More detail <ArrowRight />
+                    </button>
+                  )}
                 {!original && (
                   <button
-                    className={publisherMode ? "primary" : "secondary"}
+                    className={
+                      publisherMode ||
+                      (limitDepth && readingOptions[index + 1] === "original")
+                        ? "primary"
+                        : "secondary"
+                    }
                     onClick={() => onStage("original")}
                   >
                     <BookOpen /> Read original
@@ -805,7 +901,7 @@ export function Reader({
                 {!publisherMode && index > 0 && (
                   <button
                     className="plain"
-                    onClick={() => onStage(stages[index - 1])}
+                    onClick={() => onStage(readingOptions[index - 1])}
                   >
                     <ChevronLeft /> Less detail
                   </button>
