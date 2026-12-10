@@ -19,6 +19,7 @@ const guidance: Record<Depth, string> = {
 export interface SummaryInput {
   instruction: string;
   repair?: Diagnostic;
+  personalBeta?: boolean;
   depth: Depth;
   coverage: Coverage;
   passages: { id: number; text: string }[];
@@ -229,7 +230,11 @@ export function validateOutput(
         throw new InvalidSummary("unsupported_anchor");
     }
   }
-  if (result.paragraphs.length !== (input.depth === "understanding" ? 3 : 1))
+  if (
+    input.personalBeta && input.depth === "understanding"
+      ? result.paragraphs.length < 1 || result.paragraphs.length > 3
+      : result.paragraphs.length !== (input.depth === "understanding" ? 3 : 1)
+  )
     throw new InvalidSummary("paragraph_count");
   for (const [i, raw] of result.paragraphs.entries()) {
     const ids = result.evidence[i];
@@ -237,6 +242,16 @@ export function validateOutput(
       throw new InvalidSummary("blank_prose");
     if (raw.length > 4000) throw new InvalidSummary("prose_limit");
     const p = grounded ? groundedProse(raw, ids) : raw;
+    if (input.personalBeta) {
+      const quoted = p.matchAll(
+        /“([^”]+)”|"([^"]+)"|(?:^|\s)‘([^’]+)’|(?:^|\s)'([^']+)'(?=\s|[.!?,;:]|$)/gu,
+      );
+      for (const match of quoted) {
+        const words = match[1] ?? match[2] ?? match[3] ?? match[4];
+        if (!ids.some((id) => input.passages[id - 1].text.includes(words)))
+          throw new InvalidSummary("unsupported_anchor");
+      }
+    }
     if (describesEdition(p)) throw new InvalidSummary("edition_narration");
     if (!p.trim()) throw new InvalidSummary("blank_prose");
     if (/[\r\n]/.test(raw)) throw new InvalidSummary("multiline");

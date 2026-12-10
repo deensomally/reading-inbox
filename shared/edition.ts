@@ -1,4 +1,9 @@
-import type { Coverage, Depth, StageSummary } from "./summary.ts";
+import {
+  betaEngine,
+  type Coverage,
+  type Depth,
+  type StageSummary,
+} from "./summary.ts";
 
 export interface EditionScope {
   coverage: Coverage | "missing";
@@ -71,7 +76,9 @@ export function displayableSummary(
     s.coverage === coverage &&
     s.depth === depth &&
     Array.isArray(s.paragraphs) &&
-    s.paragraphs.length === (depth === "understanding" ? 3 : 1) &&
+    (depth === "understanding" && s.engine === betaEngine
+      ? s.paragraphs.length >= 1 && s.paragraphs.length <= 3
+      : s.paragraphs.length === (depth === "understanding" ? 3 : 1)) &&
     Array.isArray(s.evidence) &&
     s.evidence.length === s.paragraphs.length &&
     s.evidence.every(

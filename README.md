@@ -4,7 +4,9 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
-For **Windows acceptance**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
+The **experimental personal AI beta** can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. It starts with paid generation off. Use the existing library, review the cap and activate from the paired reader when ready. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md)
+
+For **publisher-passage reading**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
 
 Milestone 9 shows cached Essence in the subscriptions inbox, opens Brief on a headline tap and prepares new Essences while the feed service runs. Simulation is enabled by default. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
 

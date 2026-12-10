@@ -18,15 +18,20 @@ const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const passagesOnly = process.argv.includes("--passages");
+const beta = process.argv.includes("--private-beta") && !passagesOnly;
 const { app, poller } = feedApp(catalog, {
   proofs,
   passagesOnly,
-  ai: passagesOnly
-    ? undefined
-    : {
-        ...(await operatingProviders(config.directory)),
-        bases: readProcessingBases(config.directory),
-      },
+  privateBeta: beta
+    ? { bases: readProcessingBases(config.directory) }
+    : undefined,
+  ai:
+    passagesOnly || beta
+      ? undefined
+      : {
+          ...(await operatingProviders(config.directory)),
+          bases: readProcessingBases(config.directory),
+        },
   terms: readPublisherTerms(config.directory),
 });
 let reader: import("vite").PreviewServer | undefined;
@@ -40,6 +45,10 @@ try {
     "Reading Box feed service is running at http://127.0.0.1:" + config.port,
   );
   console.log("Database: " + config.database);
+  if (beta)
+    console.log(
+      "Reading mode: personal AI beta. Manage paid activation in the paired reader.",
+    );
   if (passagesOnly)
     console.log("Reading mode: attributed publisher passages and Original.");
   console.log(

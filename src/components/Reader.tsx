@@ -1,3 +1,4 @@
+import { betaEngine } from "../../shared/summary";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
@@ -62,6 +63,7 @@ type Result = {
       paragraphs: string[];
       evidence?: number[][];
       engine?: string;
+      advisory?: boolean;
     }
   | { error: string }
 );
@@ -562,7 +564,11 @@ export function Reader({
                             "engine" in result &&
                             result.engine?.startsWith("simulation/")
                           ? "AI summary · Simulated"
-                          : "AI summary"
+                          : result &&
+                              "engine" in result &&
+                              result.engine === betaEngine
+                            ? "AI summary · Personal beta"
+                            : "AI summary"
                       : original
                         ? "Publisher text"
                         : "AI summary · Demo"}
@@ -677,6 +683,12 @@ export function Reader({
                   </>
                 ) : paragraphs ? (
                   <div className="summary-text" aria-live="polite">
+                    {result && "advisory" in result && result.advisory && (
+                      <p className="notice">
+                        Source review was uncertain. Compare this answer with
+                        the supporting passages.
+                      </p>
+                    )}
                     {paragraphs.map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}
@@ -695,11 +707,7 @@ export function Reader({
                                 {[...new Set(ids)].map((id) => (
                                   <p key={id}>
                                     <strong>Passage {id}</strong>{" "}
-                                    {a.document
-                                      ? originalText(a.document.nodes).split(
-                                          "\n\n",
-                                        )[id - 1]
-                                      : bodyText(a.blocks.slice(id - 1, id))}
+                                    {bodyText(a.blocks.slice(id - 1, id))}
                                   </p>
                                 ))}
                               </div>
@@ -771,7 +779,9 @@ export function Reader({
                   </div>
                 ) : (
                   <p role="status" className="loading">
-                    Preparing the local summary…
+                    {live
+                      ? "Preparing the summary…"
+                      : "Preparing the local summary…"}
                   </p>
                 )}
               </section>

@@ -1,12 +1,16 @@
 # Reading Box architecture
 
+## Opt-in personal AI beta
+
+A separate loopback launch and paired, versioned owner decision enable paid Terra generation. SQLite schema 9 records the activation delivery cutoff and checkpoints generation, format repair and claim review. Each dispatch reserves headroom in the existing operating ledger. Claims with unresolved interpretations carry an advisory. The production evaluator retains its strict acceptance gate. [Beta flow, data boundaries and accounting](docs/PRIVATE_AI_BETA.md)
+
 ## Milestone 9 implementation
 
 For Windows acceptance, the passages build renders the publisher edition directly from retained, rights-checked blocks. Its paired service leaves the Essence worker idle and refuses generation and configuration writes. Offline reopening follows the installed app shell. The evaluation harness and simulator retain their separate entry points. [Block A decision and acceptance](docs/FINAL_BLOCK_A.md)
 
 The feed service enqueues Essence in the same SQLite transaction that records an article revision. Schema 7 seeds old editions once. An independent worker leases one job at a time, newest first. Rights changes replace the job and invalidate cached derivatives. Requests from the reader share the same permission check, reservation and cache. The PWA reads its local page of metadata immediately and retrieves completed Essences asynchronously by ID and revision. A headline opens Brief and the book shortcut opens Original.
 
-Ollama operates over a fixed loopback socket with verified local weights. Configured external models receive only eligible passages through the service. The default is local simulation. Real operating adapters currently fail closed. The precheck admits plausible implicit arguments at each depth. The independent review contract binds every cited claim to the current source and draft. An unconfirmed answer leaves the attributed local publisher passage or Original. [Evidence routing, replay and acceptance](docs/SUMMARY_ACCEPTANCE.md) The evaluation catalogue, approval, billing ledger, outputs and human scorecard live outside the repository and outside the operating library. Reviewers see anonymous responses and the exact supporting passages. [Model evaluation and deployment boundaries](docs/MODEL_EVALUATION.md)
+Ollama operates over a fixed loopback socket with verified local weights. Configured external models receive only eligible passages through the service. The default is local simulation. The original Milestone 9 evaluation and simulator entry points keep their existing release gates. The precheck admits plausible implicit arguments at each depth. The independent review contract binds every cited claim to the current source and draft. An unconfirmed answer leaves the attributed local publisher passage or Original. [Evidence routing, replay and acceptance](docs/SUMMARY_ACCEPTANCE.md) The evaluation catalogue, approval, billing ledger, outputs and human scorecard live outside the repository and outside the operating library. Reviewers see anonymous responses and the exact supporting passages. [Model evaluation and deployment boundaries](docs/MODEL_EVALUATION.md)
 
 ## Milestone 8 implementation
 

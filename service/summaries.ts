@@ -1,3 +1,4 @@
+import { reserveUsage, settleUsage, usageMonth } from "./ai-ledger.ts";
 import {
   groundedVersion,
   InvalidSummary,
@@ -41,7 +42,7 @@ export interface AIOptions {
   publicEvaluationHashes?: ReadonlySet<string>;
 }
 const defaultCap = 500;
-const monthly = (now: number) => new Date(now).toISOString().slice(0, 7);
+
 const blocked = (code: string, message: string, status = 409) =>
   new FeedError(code, message, status);
 
@@ -64,6 +65,57 @@ export function summaryCacheKey(
       engine,
     ]),
   );
+}
+
+export function checkSummarySource(
+  a: ReturnType<Catalog["article"]>,
+  revision: string,
+  processor: Pick<SummaryProvider, "id" | "location">,
+  bases: ProcessingBasis[],
+  now: number,
+  privateBeta = false,
+) {
+  if (a.revision !== revision)
+    throw blocked(
+      "edition_changed",
+      "The publisher edition changed. Check for deliveries and reopen this depth.",
+    );
+  // A feed can link to a third-party article. Scope any additional basis
+  // to the publisher that actually supplied this text.
+  const origin =
+    a.provenance === "publisher-page" && a.pageUrl
+      ? new URL(a.pageUrl).origin
+      : a.inferenceOrigin;
+  const documented =
+    a.permissions.externalReviewable === true &&
+    bases.some(
+      (r) =>
+        r.origin === origin &&
+        r.processor === processor.id &&
+        r.validThrough >= new Date(now).toISOString().slice(0, 10),
+    );
+  if (
+    !readableEdition(a) ||
+    !a.permissions.display ||
+    !a.permissions.retain ||
+    !a.paragraphs?.length ||
+    !a.permissions.summarise
+  )
+    throw blocked(
+      "ineligible",
+      "This edition has no permitted text for this processor. Read Original for the publisher’s available edition.",
+      422,
+    );
+  if (
+    processor.location === "external" &&
+    !a.permissions.externalAI &&
+    !documented
+  )
+    throw blocked(
+      privateBeta ? "local_only" : "ineligible",
+      "The publisher text can be read here, but this edition lacks permission for this external processor. Read Original.",
+      422,
+    );
 }
 
 export class Summaries {
@@ -180,7 +232,7 @@ export class Summaries {
   }
   settings(owner: string): AISettings {
     const { enabled, capCents } = this.preference(owner);
-    const month = monthly(this.now());
+    const month = usageMonth(this.now());
     const r = this.catalog.db
       .prepare(
         "SELECT sum(input_tokens) input,sum(output_tokens) output,sum(CASE WHEN state='settled' THEN micros ELSE 0 END) estimated,sum(CASE WHEN state='reserved' THEN micros ELSE 0 END) reserved FROM ai_usage WHERE owner=? AND month=?",
@@ -235,40 +287,7 @@ export class Summaries {
         "This processor is confined to verified public evaluation editions.",
         422,
       );
-    if (a.revision !== revision)
-      throw blocked(
-        "edition_changed",
-        "The publisher edition changed. Check for deliveries and reopen this depth.",
-      );
-    // A feed can link to a third-party article. Scope any additional basis
-    // to the publisher that actually supplied this text.
-    const origin =
-      a.provenance === "publisher-page" && a.pageUrl
-        ? new URL(a.pageUrl).origin
-        : a.inferenceOrigin;
-    const documented =
-      a.permissions.externalReviewable === true &&
-      this.bases.some(
-        (r) =>
-          r.origin === origin &&
-          r.processor === this.provider.id &&
-          r.validThrough >= new Date(this.now()).toISOString().slice(0, 10),
-      );
-    if (
-      !readableEdition(a) ||
-      !a.permissions.display ||
-      !a.permissions.retain ||
-      !a.paragraphs?.length ||
-      !a.permissions.summarise ||
-      (this.provider.location === "external" &&
-        !a.permissions.externalAI &&
-        !documented)
-    )
-      throw blocked(
-        "ineligible",
-        "This edition has no permitted text for this processor. Read Original for the publisher’s available edition.",
-        422,
-      );
+    checkSummarySource(a, revision, this.provider, this.bases, this.now());
     return a;
   }
   request(
@@ -406,29 +425,17 @@ export class Summaries {
           422,
         );
       const max = this.price(tokens, this.provider.maxOutputTokens);
-      const month = monthly(this.now());
-      const r = db
-        .prepare(
-          "SELECT sum(micros) total,sum(CASE WHEN owner=? THEN micros ELSE 0 END) personal FROM ai_usage WHERE month=? OR ?=1",
-        )
-        .get(owner, month, Number(this.lifetimeBudget))!;
-      if (
-        max > 0 &&
-        (Number(r.total) + max > this.globalCap * 10000 ||
-          Number(r.personal) + max > pref.capCents * 10000)
-      )
-        throw blocked(
-          "budget",
-          "The monthly limit has no room for this summary. Cached depths and Original are available.",
-        );
-      const id = db
-        .prepare(
-          "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'reserved',?)",
-        )
-        .run(key, owner, month, max).lastInsertRowid;
-      db.prepare(
-        "INSERT INTO ai_receipts(usage_id,engine,location,started) VALUES(?,?,?,?)",
-      ).run(id, this.engine, this.provider.location, this.now());
+      const id = reserveUsage(this.catalog, {
+        owner,
+        key,
+        engine: this.engine,
+        location: this.provider.location,
+        now: this.now(),
+        maximum: max,
+        installationCap: this.globalCap,
+        personalCap: pref.capCents,
+        lifetime: this.lifetimeBudget,
+      });
       return { id, request, tokens };
     });
   }
@@ -549,21 +556,11 @@ export class Summaries {
           502,
         );
       const checked = this.catalog.transaction(() => {
-        this.catalog.db
-          .prepare(
-            "UPDATE ai_usage SET state='settled', micros=?,input_tokens=?,output_tokens=? WHERE id=?",
-          )
-          .run(
-            this.price(result.inputTokens, result.outputTokens),
-            result.inputTokens,
-            result.outputTokens,
-            reservation.id!,
-          );
+        settleUsage(this.catalog, reservation.id!, {
+          ...result,
+          micros: this.price(result.inputTokens, result.outputTokens),
+        });
         try {
-          if (result.reference)
-            this.catalog.db
-              .prepare("UPDATE ai_receipts SET reference=? WHERE usage_id=?")
-              .run(result.reference, reservation.id!);
           if (result.refused)
             throw blocked(
               "insufficient_evidence",
