@@ -468,3 +468,24 @@ it("releases a rejected configuration reservation and stops automatic dispatch u
   await q.tick();
   expect(stub.wires).toHaveLength(3);
 });
+
+it.each([
+  "The report describes ‘the harbour office’s final confirmation’.",
+  "The report cites a finding («zero instrument risk»).",
+])(
+  "rejects a misquoted phrase even with internal apostrophes or enclosed punctuation",
+  async (text) => {
+    const a = deliver("quoted");
+    const stub = fixtureTransport((w) => {
+      const v = groundedAnswer(w);
+      v.answer.paragraphs[0].text = text;
+      return v;
+    });
+    const { s } = service(stub);
+    s.configure(owner, true, 25, betaPolicy);
+    await expect(
+      s.request(owner, a.id, a.revision, "essence"),
+    ).rejects.toMatchObject({ code: "unsupported_anchor" });
+    expect(stub.wires).toHaveLength(1);
+  },
+);

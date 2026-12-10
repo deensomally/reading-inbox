@@ -243,11 +243,13 @@ export function validateOutput(
     if (raw.length > 4000) throw new InvalidSummary("prose_limit");
     const p = grounded ? groundedProse(raw, ids) : raw;
     if (input.personalBeta) {
+      // An apostrophe inside a word cannot end a quoted claim. Check the whole
+      // quotation, including when it appears inside parentheses or guillemets.
       const quoted = p.matchAll(
-        /“([^”]+)”|"([^"]+)"|(?:^|\s)‘([^’]+)’|(?:^|\s)'([^']+)'(?=\s|[.!?,;:]|$)/gu,
+        /“([^”]+)”|"([^"]+)"|«([^»]+)»|(?<![\p{L}\p{N}])‘(.+?)’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'(.+?)'(?![\p{L}\p{N}])/gu,
       );
       for (const match of quoted) {
-        const words = match[1] ?? match[2] ?? match[3] ?? match[4];
+        const words = match.slice(1).find((span) => span !== undefined)!;
         if (!ids.some((id) => input.passages[id - 1].text.includes(words)))
           throw new InvalidSummary("unsupported_anchor");
       }
