@@ -22,25 +22,31 @@ import {
   type Draft,
 } from "./claim-review.ts";
 import {
+  repairReasons,
   decodeGrounded,
   InvalidSummary,
   repairInstruction,
   type Diagnostic,
 } from "./grounded-summary.ts";
-import {
-  summaryInput,
-  validateOutput,
-  type SummaryInput,
-} from "./summary-provider.ts";
+import { summaryInput, type SummaryInput } from "./summary-provider.ts";
 import {
   draftEnvelope,
   reviewEnvelope,
   dispatchTerra,
   RejectedBeforeInference,
   IncompleteDispatch,
+  UnverifiedReceipt,
+  maximumReviewCharge,
   type TerraReply,
 } from "./terra.ts";
 import { reserveUsage, settleUsage, usageMonth } from "./ai-ledger.ts";
+import {
+  beginDiagnostic,
+  recordResponse,
+  recordOutcome,
+  validateDraft,
+  draftRejection,
+} from "./beta-diagnostics.ts";
 import type { ProcessingBasis } from "./config.ts";
 import { FeedError } from "./types.ts";
 
@@ -334,6 +340,95 @@ export class PrivateBeta {
     this.pending.set(key, work);
     return work;
   }
+  // Local CLI only. No route, queue, durable enable flag or resumable retry.
+  foregroundPlan(owner: string, id: string, revision: string, held: number) {
+    const pref = this.preference(owner);
+    if (pref.enabled || pref.cap !== 25 || this.maxCap !== 25)
+      throw Error("Pause generation and set both limits to 25 cents.");
+    const a = this.catalog.article(owner, id),
+      depth = "understanding";
+    checkSummarySource(
+      a,
+      revision,
+      processor,
+      this.options.bases ?? [],
+      this.now(),
+      true,
+    );
+    if (!depthEvidence(a, depth).admit) throw failure("insufficient_evidence");
+    const key = summaryCacheKey(owner, id, revision, a, depth, betaEngine);
+    const original = this.catalog.db
+      .prepare(
+        "SELECT 1 FROM ai_usage WHERE id=? AND owner=? AND key=? AND state='reserved'",
+      )
+      .get(held, owner, key + "/generate");
+    if (!original)
+      throw Error(
+        "The named reservation does not match this edition and depth.",
+      );
+    const attemptKey = key + "/diagnostic-once/" + held;
+    if (
+      this.catalog.db
+        .prepare("SELECT 1 FROM ai_usage WHERE key=?")
+        .get(attemptKey + "/generate")
+    )
+      throw Error("This single-use attempt was already consumed.");
+    if (this.catalog.db.prepare("SELECT 1 FROM ai_cache WHERE key=?").get(key))
+      throw Error("Understanding is already cached.");
+    const input = {
+      ...summaryInput(a.paragraphs, depth, a.coverage),
+      personalBeta: true,
+    };
+    const generate = draftEnvelope(input).maximum;
+    const repair = Math.max(
+      ...repairReasons.map(
+        (repair) => draftEnvelope({ ...input, repair }).maximum,
+      ),
+    );
+    const review = maximumReviewCharge(depth);
+    const maximum = generate + repair + review;
+    const settings = this.settings(owner);
+    if (
+      settings.estimatedMicros + settings.reservedMicros + maximum >
+      pref.cap * 10000
+    )
+      throw failure("budget");
+    return {
+      article: id,
+      title: a.title,
+      revision,
+      depth,
+      held,
+      key,
+      attemptKey,
+      generate,
+      repair,
+      review,
+      maximum,
+      maximumCalls: 3,
+      generation: pref.generation,
+    };
+  }
+  async runForeground(
+    owner: string,
+    id: string,
+    revision: string,
+    held: number,
+    approvedMicros: number,
+  ) {
+    const plan = this.foregroundPlan(owner, id, revision, held);
+    if (plan.maximum !== approvedMicros)
+      throw Error("The spending bound differs from the approved plan.");
+    return this.generate(
+      owner,
+      id,
+      revision,
+      "understanding",
+      plan.key,
+      plan.generation,
+      plan,
+    );
+  }
   private async generate(
     owner: string,
     id: string,
@@ -341,6 +436,7 @@ export class PrivateBeta {
     depth: Depth,
     key: string,
     generation: number,
+    once?: ReturnType<PrivateBeta["foregroundPlan"]>,
   ): Promise<StageSummary> {
     const db = this.catalog.db;
     const source = () => {
@@ -355,7 +451,12 @@ export class PrivateBeta {
       );
       return a;
     };
+    let foregroundWork: Work | undefined;
     const remember = (phase: Work["phase"], detail: string) => {
+      if (once) {
+        foregroundWork = { phase, detail };
+        return;
+      }
       db.prepare(
         "INSERT OR REPLACE INTO beta_work(key,article_id,revision,phase,detail) VALUES(?,?,?,?,?)",
       ).run(key, id, revision, phase, detail);
@@ -366,7 +467,7 @@ export class PrivateBeta {
         const a = source(),
           pref = this.preference(owner),
           credential = this.key();
-        if (!pref.enabled) throw failure("disabled");
+        if (once ? pref.enabled : !pref.enabled) throw failure("disabled");
         if (pref.generation !== generation) throw failure("settings_changed");
         if (!credential) throw failure("key_missing");
         if (this.setupRejected) throw failure("provider_setup");
@@ -385,9 +486,11 @@ export class PrivateBeta {
             kind: "cached" as const,
             summary: JSON.parse(String(cached.result)) as StageSummary,
           };
-        const row = db
-          .prepare("SELECT phase,detail FROM beta_work WHERE key=?")
-          .get(key) as Work | undefined;
+        const row = once
+          ? foregroundWork
+          : (db
+              .prepare("SELECT phase,detail FROM beta_work WHERE key=?")
+              .get(key) as Work | undefined);
         if (row?.phase === "blocked") throw failure(row.detail);
         const phase: Phase = row?.phase ?? "generate";
         const input: SummaryInput = {
@@ -400,7 +503,12 @@ export class PrivateBeta {
         const review = draft && prepareClaimReview(a, depth, draft, true);
         if (draft && !review) throw failure("invalid_summary");
         const packet = review ? reviewEnvelope(review) : draftEnvelope(input);
-        const callKey = key + "/" + phase;
+        if (once) {
+          if (phase === "generate")
+            this.foregroundPlan(owner, id, revision, once.held);
+          if (packet.maximum > once[phase]) throw failure("budget");
+        }
+        const callKey = (once?.attemptKey ?? key) + "/" + phase;
         if (
           db
             .prepare("SELECT 1 FROM ai_usage WHERE key=? AND state!='released'")
@@ -418,6 +526,16 @@ export class PrivateBeta {
           personalCap: pref.cap,
           paidBeta: true,
         });
+        beginDiagnostic(
+          this.catalog,
+          usage,
+          id,
+          revision,
+          phase,
+          input,
+          packet.wire,
+          review,
+        );
         return {
           kind: "dispatch" as const,
           usage,
@@ -438,7 +556,7 @@ export class PrivateBeta {
           this.options.transport ?? fetch,
         );
       } catch (error) {
-        if (error instanceof IncompleteDispatch)
+        if (error instanceof IncompleteDispatch) {
           db.prepare("INSERT INTO ai_validations VALUES(?,?,?,?,?,NULL)").run(
             step.usage,
             error.diagnostic,
@@ -446,10 +564,34 @@ export class PrivateBeta {
             step.phase,
             step.input.passages.length,
           );
+          recordOutcome(this.catalog, step.usage, {
+            status: "no_final_response",
+            reason: error.diagnostic,
+          });
+        }
+        if (error instanceof UnverifiedReceipt) {
+          this.catalog.transaction(() => {
+            source();
+            recordResponse(this.catalog, step.usage, {
+              final: error.final,
+              reported: error.reported,
+            });
+            recordOutcome(this.catalog, step.usage, {
+              status: "unverified_receipt",
+              reason: error.code,
+            });
+          });
+        }
         if (error instanceof RejectedBeforeInference) {
-          db.prepare(
-            "UPDATE ai_usage SET state='released',micros=0 WHERE id=?",
-          ).run(step.usage);
+          this.catalog.transaction(() => {
+            recordOutcome(this.catalog, step.usage, {
+              status: "not_dispatched",
+              reason: error.code,
+            });
+            db.prepare(
+              "UPDATE ai_usage SET state='released',micros=0 WHERE id=?",
+            ).run(step.usage);
+          });
           if (error.code === "provider_setup") this.setupRejected = true;
           else this.resumeAt = error.retryAt!;
         }
@@ -457,19 +599,35 @@ export class PrivateBeta {
       }
       // Commit the receipt even when the draft is unusable, consent changed,
       // or the source was withdrawn in flight. Never return a partial draft.
+      this.catalog.transaction(() =>
+        settleUsage(this.catalog, step.usage, reply.receipt),
+      );
+      // First commit the exact final output independently of its validation.
+      this.catalog.transaction(() => {
+        source();
+        recordResponse(this.catalog, step.usage, {
+          final: reply.final,
+          receipt: reply.receipt,
+          metering: reply.metering,
+          diagnostic: reply.diagnostic,
+        });
+      });
       const outcome = this.catalog.transaction(() => {
-        settleUsage(this.catalog, step.usage, reply.receipt);
         let a: ReturnType<typeof source>;
         try {
           a = source();
         } catch (e) {
-          db.prepare("DELETE FROM beta_work WHERE key=?").run(key);
+          if (!once) db.prepare("DELETE FROM beta_work WHERE key=?").run(key);
           return { error: e };
         }
         if (step.review && step.draft) {
           const current = prepareClaimReview(a, depth, step.draft, true);
           const verdict =
             current && assessClaims(current, step.review.binding, reply.value);
+          recordOutcome(this.catalog, step.usage, {
+            status: "source_review",
+            reason: reply.diagnostic ? "invalid" : (verdict ?? "invalid"),
+          });
           if (
             reply.diagnostic ||
             !verdict ||
@@ -498,32 +656,27 @@ export class PrivateBeta {
             revision,
             JSON.stringify(summary),
           );
-          db.prepare("DELETE FROM beta_work WHERE key=?").run(key);
+          if (!once) db.prepare("DELETE FROM beta_work WHERE key=?").run(key);
           if (depth === "essence")
             db.prepare(
               "UPDATE essence_jobs SET preview=?,reason=NULL,lease=NULL WHERE owner=? AND article_id=?",
             ).run(JSON.stringify(summary), owner, id);
           return { summary };
         }
-        const decoded = decodeGrounded(reply.value);
-        const result = {
-          ...decoded,
-          diagnostic: reply.diagnostic ?? decoded.diagnostic,
-          ...reply.receipt,
-        };
+        let result;
         try {
-          if (result.refused) throw failure("insufficient_evidence");
-          validateOutput(step.input, result, false, true);
+          result = validateDraft(step.input, reply.value, reply.diagnostic);
         } catch (e) {
-          const reason =
-            e instanceof InvalidSummary ? e.reason : "insufficient_evidence";
+          const rejection = draftRejection(e);
+          recordOutcome(this.catalog, step.usage, rejection);
+          const reason = rejection.reason!;
           db.prepare("INSERT INTO ai_validations VALUES(?,?,?,?,?,?)").run(
             step.usage,
             reason,
             depth,
             step.phase,
             step.input.passages.length,
-            result.paragraphs.length,
+            decodeGrounded(reply.value).paragraphs.length,
           );
           if (step.phase === "generate" && repairInstruction(reason)) {
             remember("repair", reason);
@@ -563,10 +716,17 @@ export class PrivateBeta {
             ) &&
             repeatsSummary(result.paragraphs, saved.paragraphs)
           ) {
+            recordOutcome(this.catalog, step.usage, {
+              status: "depth_repeats",
+              earlier: saved.paragraphs,
+            });
             remember("blocked", "depth_repeats");
             return { error: failure("depth_repeats") };
           }
         }
+        recordOutcome(this.catalog, step.usage, {
+          status: "mechanically_valid",
+        });
         remember(
           "review",
           JSON.stringify({

@@ -14,7 +14,7 @@ The Windows trial recorded a generation timeout at the old 55-second cutoff, bef
 
 ## 1. Start with your existing library
 
-1. Use Node.js 24 and your usual Windows account. Stop the old Reading Box service with **Ctrl+C**. With the service stopped, keep a verified copy of the **entire** service data directory outside the source folder. It includes the database, pairing records and any SQLite sidecar files. The first service start upgrades SQLite from schema 8 to 9. Older releases cannot open schema 9. Restoring a pre-upgrade backup into a separate directory recovers only the data present when that backup was made.
+1. Use Node.js 24 and your usual Windows account. Stop the old Reading Box service with **Ctrl+C**. With the service stopped, keep a verified copy of the **entire** service data directory outside the source folder. It includes the database, pairing records and any SQLite sidecar files. The first service or diagnostics command upgrades schema 8 or 9 to schema 10. Earlier builds cannot open schema 10. Restoring a pre-upgrade backup into a separate directory recovers only the data present when that backup was made.
 2. Extract the exact commit ZIP linked in the PR into a new Downloads folder. Open that extracted folder (the one containing `package.json`) in PowerShell. Your browser profile and service database remain in their usual locations.
 3. Run these commands. The **25-cent installation limit** is recommended for the first check. Reading Box also enforces a $5 ceiling per UTC calendar month.
 
@@ -45,7 +45,7 @@ The Windows trial recorded a generation timeout at the old 55-second cutoff, bef
 
 ## 3. Check the refinement with generation paused
 
-1. Keep the verified backup, your existing service data directory, Brave profile and port 5173. Stop the previous service with **Ctrl+C**, start the updated beta from its own source folder and open the same localhost address. Confirm **Enable paid AI generation** is unchecked. This refinement uses the existing schema 9 and pairing.
+1. Keep the verified backup, your existing service data directory, Brave profile and port 5173. Stop the previous service with **Ctrl+C**, start the updated beta from its own source folder and open the same localhost address. Confirm **Enable paid AI generation** is unchecked. The diagnostic migration keeps existing pairing and caches.
 2. Open the election headline. Check that it opens Essence, the depth bar offers Original, and the book shortcut still reaches the final term date. Open **Previously cached depths** to revisit a Brief or Understanding saved by the earlier beta.
 3. Open **Commons Stories: Part 1**. Check its cached Brief, supporting passages and unverified coverage label. With paid generation still off, choose **More detail**. Understanding should open with the paused message and the publisher reading path. Return to Brief, disconnect Brave and reopen the saved depths. Restore connectivity afterwards.
 4. In settings, check that confirmed spend and the outstanding reservation match the paused trial. The read-only command `npm.cmd run ai:billing -- service list` shows recorded phases and diagnostic codes for new transport failures. An older timeout can have empty diagnostic columns. Only reconcile a charge against an attributable provider receipt.
@@ -79,3 +79,46 @@ Pick two already retained articles eligible for external processing, ideally a c
 The automated tests use fictional editions, a fixture network transport, recorded receipt shapes, and a populated upgrade from the released passage reader. Offline replay also reconciled all 40 recorded Terra generation and repair receipts from the earlier independent run. Separately, the four real Block A verifier responses were replayed locally. The production gate withheld all four. Under the beta policy both faulty controls and one sound control still fall back. One sound control displays with an uncertainty advisory. These are previously seen controls. The replay measures application behaviour, and supplies no independent quality estimate.
 
 The first owner trial exercised five successful depths and one timed-out generation. Responsiveness tests for this refinement use simulated delays, interrupted streams and recorded receipt shapes. A live speed comparison would require separate owner approval. The independent Block B evaluation remains sealed. Physical Android testing and local-model benchmarking are separate from this external-model beta.
+
+## Private rejection diagnostics
+
+The historical **Commons Stories: Part 1** Understanding rejection has **cause unknown**. The service discarded the returned draft. Its ledger entry cannot distinguish an evidence quotation mismatch from a quotation in the prose. The earlier generation timeout has a separate outstanding reservation.
+
+Schema 10 adds a private SQLite table in the existing service data directory. Both the personal beta and the single-use runner write the exact numbered passages before dispatch. After a final response, the service settles a valid usage receipt and commits the unreviewed final output before running validation. A recording failure stops processing. A settled or uncertain dispatch keeps its duplicate guard. The normal reading cache still requires a successful source review.
+
+The store holds at most 12 dispatches. It expires records older than seven days on service or CLI startup, inspection and new dispatch. New dispatches evict the oldest finished records first. Publisher withdrawals and edition changes purge the affected record with the delivery. Raw output, structured evidence and passages are available only through local inspection. Routine logs, reader responses, library JSON and OPML exports omit them. A full private service-directory backup includes them. Deleting a diagnostic leaves its billing entry intact.
+
+Run these in the reviewed source folder, using your usual private service data directory. Replace `ID` with the numeric ledger ID from the list. Inspection prints private content to your terminal, so keep its output local.
+
+```powershell
+npm.cmd run ai:diagnostics -- list
+npm.cmd run ai:diagnostics -- inspect ID
+npm.cmd run ai:diagnostics -- replay ID
+npm.cmd run ai:diagnostics -- delete ID
+```
+
+Inspection identifies the paragraph, evidence item and cited passage numbers when applicable. It displays the exact strings and a second rendering that makes whitespace and Unicode code points visible. Replay repeats the mechanical checks or reapplies the recorded claim-review response offline. A passed quotation match alone establishes no factual verdict. A recorded draft cannot enter the reader cache through replay.
+
+### One foreground Understanding attempt
+
+Use the article identifier, exact source revision, original held ledger ID and maximum additional USD micros from the approval request. From the updated source folder, set the installation cap and preview the plan without a key. The reader must already be paused at 25 cents.
+
+```powershell
+$env:READING_BOX_AI_CAP_CENTS = '25'
+npm.cmd run ai:diagnostics -- plan $article $revision $held
+```
+
+Check the title, revision and total against the approval. **Only after fresh owner approval**, use a separate foreground PowerShell window with the same private data directory. Keep the normal reader paused and keyless.
+
+```powershell
+$secret = Read-Host 'Temporary OpenAI project key' -AsSecureString
+try {
+  $env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
+  npm.cmd run ai:diagnostics -- run $article $revision $held $maximum --approve-once
+} finally {
+  Remove-Item Env:OPENAI_API_KEY -ErrorAction SilentlyContinue
+  $secret.Dispose()
+}
+```
+
+The first reservation permanently consumes this one-use attempt, including after interruption. The service checks the old hold, edition, permissions, cache and headroom before generation. It reserves each of up to three calls separately. One repair is possible only for eligible formatting failures. A distinct source review is mandatory before a result appears in the reader. On rejection, use the local list, inspect and replay commands for that dispatch. On success, open Understanding for that edition in the paused reader and compare its added detail with Brief and the cited passages.

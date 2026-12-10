@@ -160,7 +160,8 @@ export class Catalog {
           version !== 6 &&
           version !== 7 &&
           version !== 8 &&
-          version !== 9
+          version !== 9 &&
+          version !== 10
         )
           throw new Error("Unsupported Reading Box service database version.");
         if (version < 2)
@@ -261,6 +262,21 @@ export class Catalog {
             END;
             PRAGMA user_version=9;`);
         }
+        if (version < 10)
+          this.db.exec(`
+          CREATE TABLE IF NOT EXISTS beta_diagnostics(
+            usage_id INTEGER PRIMARY KEY REFERENCES ai_usage(id), article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            revision TEXT NOT NULL, created INTEGER NOT NULL, depth TEXT NOT NULL, phase TEXT NOT NULL,
+            request TEXT NOT NULL, response TEXT, outcome TEXT NOT NULL);
+          CREATE TRIGGER IF NOT EXISTS purge_beta_diagnostics AFTER INSERT ON changes BEGIN
+            DELETE FROM beta_diagnostics WHERE article_id=NEW.article_id AND
+              (revision IS NOT json_extract(NEW.metadata,'$.revision') OR json_extract(NEW.metadata,'$.withdrawn') OR
+              json_extract(NEW.metadata,'$.permissions.retain') IS NOT 1 OR json_extract(NEW.metadata,'$.permissions.display') IS NOT 1);
+          END;
+          PRAGMA user_version=10;`);
+        this.db
+          .prepare("DELETE FROM beta_diagnostics WHERE created < ?")
+          .run(Date.now() - 7 * 86400000);
       });
       this.key = Buffer.from(
         String(

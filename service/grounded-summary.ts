@@ -37,9 +37,22 @@ export const repairInstruction = (reason: string) =>
   Object.hasOwn(formatHelp, reason)
     ? formatHelp[reason as Diagnostic]
     : undefined;
+export interface ValidationDetail {
+  kind:
+    | "evidence_quote_missing"
+    | "prose_quote_missing"
+    | "malformed_evidence"
+    | "invalid_passage";
+  paragraph?: number;
+  item?: number;
+  passageIds?: number[];
+  quotation?: string;
+}
+export const repairReasons = Object.keys(formatHelp) as Diagnostic[];
 export class InvalidSummary extends FeedError {
   reason: Diagnostic;
-  constructor(reason: Diagnostic) {
+  detail?: ValidationDetail;
+  constructor(reason: Diagnostic, detail?: ValidationDetail) {
     super(
       "invalid_summary",
       "The summary failed verification (" +
@@ -48,6 +61,7 @@ export class InvalidSummary extends FeedError {
       502,
     );
     this.reason = reason;
+    this.detail = detail;
   }
 }
 
@@ -113,9 +127,10 @@ export function groundedSchema(i: SummaryInput) {
 
 type Decoded = Pick<
   ProviderOutput,
-  "refused" | "paragraphs" | "evidence" | "anchors" | "diagnostic"
+  "refused" | "paragraphs" | "evidence" | "anchors" | "diagnostic" | "detail"
 >;
-const bad = (diagnostic: Diagnostic): Decoded => ({
+const bad = (diagnostic: Diagnostic, detail?: ValidationDetail): Decoded => ({
+  ...(detail && { detail }),
   paragraphs: [],
   evidence: [],
   diagnostic,
@@ -141,24 +156,30 @@ export function decodeGrounded(data: unknown): Decoded {
   const paragraphs: string[] = [],
     evidence: number[][] = [],
     anchors: string[][] = [];
-  for (const p of answer.paragraphs) {
-    if (
-      !record(p) ||
-      Object.keys(p).length !== 2 ||
-      typeof p.text !== "string" ||
-      !Array.isArray(p.evidence)
-    )
+  for (const [index, p] of answer.paragraphs.entries()) {
+    const paragraph = index + 1;
+    if (!record(p)) return bad("answer_shape");
+    if (!Array.isArray(p.evidence))
+      return bad("answer_shape", { kind: "malformed_evidence", paragraph });
+    if (Object.keys(p).length !== 2 || typeof p.text !== "string")
       return bad("answer_shape");
     const ids: number[] = [],
       quotes: string[] = [];
-    for (const e of p.evidence) {
+    for (const [item, e] of p.evidence.entries()) {
       if (
         !record(e) ||
         Object.keys(e).length !== 2 ||
         typeof e.id !== "number" ||
         typeof e.quote !== "string"
       )
-        return bad("answer_shape");
+        return bad("answer_shape", {
+          kind: "malformed_evidence",
+          paragraph,
+          item: item + 1,
+          ...(record(e) && typeof e.id === "number" && { passageIds: [e.id] }),
+          ...(record(e) &&
+            typeof e.quote === "string" && { quotation: e.quote }),
+        });
       ids.push(e.id);
       quotes.push(e.quote);
     }

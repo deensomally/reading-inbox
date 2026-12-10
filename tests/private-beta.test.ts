@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import {
+  inspectDiagnostic,
+  listDiagnostics,
+  deleteDiagnostic,
+  replayDiagnostic,
+} from "../service/beta-diagnostics.ts";
+import { summaryCacheKey } from "../service/summaries.ts";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -710,5 +718,367 @@ it("keeps an interrupted generation stream reserved across restart and records o
     again.request(owner, a.id, a.revision, "understanding"),
   ).rejects.toMatchObject({ code: "unsettled" });
   expect(again.settings(owner).reservedMicros).toBe(hold);
+  expect(stub.wires).toHaveLength(1);
+});
+
+it.each([
+  "evidence_quote_missing",
+  "prose_quote_missing",
+  "invalid_passage",
+  "malformed_evidence",
+] as const)(
+  "retains and replays %s with its exact source across restart",
+  async (kind) => {
+    const a = deliver("fictional report");
+    const { s, stub } = service(
+      fixtureTransport((wire) => {
+        const draft = groundedAnswer(wire),
+          p = draft.answer.paragraphs[0];
+        if (kind === "evidence_quote_missing")
+          p.evidence[0].quote = "Two\u00a0gauges";
+        if (kind === "prose_quote_missing")
+          p.text = "The office said “already checked”.";
+        if (kind === "invalid_passage") p.evidence[0].id = 77;
+        if (kind === "malformed_evidence")
+          Object.assign(p.evidence[0], { unexpected: true });
+        return draft;
+      }),
+    );
+    s.configure(owner, true, 25, betaPolicy);
+    await expect(
+      s.request(owner, a.id, a.revision, "brief"),
+    ).rejects.toBeInstanceOf(Error);
+    expect(stub.wires).toHaveLength(1);
+    restart();
+    const [row] = listDiagnostics(db);
+    const record = inspectDiagnostic(db, Number(row.usage_id));
+    const originalInput = JSON.parse(stub.wires[0].input);
+    expect(record.request.input.passages).toEqual(originalInput.passages);
+    expect(record).toMatchObject({
+      articleId: a.id,
+      revision: a.revision,
+      response: { receipt: { reference: "resp_fixture_1", micros: 3248 } },
+      ledger: { state: "settled", micros: 3248 },
+      outcome: { detail: { kind, paragraph: 1 } },
+    });
+    expect(record.response!.final.raw).toContain("evidence");
+    expect(JSON.stringify(record)).not.toContain("test-only");
+    if (kind === "evidence_quote_missing") {
+      expect(record.outcome.detail).toMatchObject({
+        item: 1,
+        passageIds: [1],
+        quotation: "Two\u00a0gauges",
+      });
+      expect(record.comparison!.visibleQuotation).toBe("Two\\u{A0}gauges");
+      expect(record.comparison!.passages![0].visibleText).toContain(
+        "Two\\u{20}gauges",
+      );
+    }
+    if (kind === "prose_quote_missing")
+      expect(record.outcome.detail).toMatchObject({
+        passageIds: [1, 2, 3],
+        quotation: "already checked",
+      });
+    expect(replayDiagnostic(record)).toEqual(record.outcome);
+    expect(db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
+    expect(deleteDiagnostic(db, record.usageId)).toBe(1);
+    expect(listDiagnostics(db)).toHaveLength(0);
+    expect(db.db.prepare("SELECT state FROM ai_usage").get()!.state).toBe(
+      "settled",
+    );
+  },
+);
+
+it.each(["preflight", "response", "outcome", "timeout"] as const)(
+  "handles diagnostic write failure at %s without a duplicate charge",
+  async (point) => {
+    const a = deliver("office");
+    const { s, stub } = service(
+      fixtureTransport((w) => {
+        if (point === "timeout") throw Error("fictional network interruption");
+        return groundedAnswer(w);
+      }),
+    );
+    s.configure(owner, true, 25, betaPolicy);
+    const trigger =
+      point === "preflight"
+        ? "BEFORE INSERT"
+        : point === "response"
+          ? "BEFORE UPDATE OF response"
+          : "BEFORE UPDATE OF outcome";
+    const predicate =
+      point === "outcome"
+        ? "WHEN json_extract(NEW.outcome,'$.status')='mechanically_valid'"
+        : "";
+    db.db.exec(
+      `CREATE TRIGGER fail_diagnostic ${trigger} ON beta_diagnostics ${predicate} BEGIN SELECT RAISE(ABORT,'fictional write failure'); END`,
+    );
+    await expect(
+      s.request(owner, a.id, a.revision, "brief"),
+    ).rejects.toMatchObject({ code: "diagnostic_storage" });
+    expect(stub.wires).toHaveLength(point === "preflight" ? 0 : 1);
+    db.db.exec("DROP TRIGGER fail_diagnostic");
+    restart();
+    const row = db.db.prepare("SELECT * FROM ai_usage").get();
+    if (point === "preflight") {
+      expect(row).toBeUndefined();
+      return;
+    }
+    expect(row!.state).toBe(point === "timeout" ? "reserved" : "settled");
+    if (point === "timeout") expect(row!.micros).toBeGreaterThan(3248);
+    else expect(row!.micros).toBe(3248);
+    const after = service();
+    await expect(
+      after.s.request(owner, a.id, a.revision, "brief"),
+    ).rejects.toMatchObject({ code: "unsettled" });
+    expect(after.stub.wires).toHaveLength(0);
+    if (point === "outcome") {
+      const record = inspectDiagnostic(db, Number(row!.id));
+      expect(record.outcome.status).toBe("unreviewed");
+      expect(replayDiagnostic(record)).toEqual({
+        status: "mechanically_valid",
+      });
+    }
+    expect(db.db.prepare("SELECT count(*) n FROM ai_cache").get()!.n).toBe(0);
+  },
+);
+
+it.each(["quotation", "review", "success"] as const)(
+  "shares the recorder with the one-use paused foreground runner: %s",
+  async (mode) => {
+    vi.stubEnv("READING_BOX_AI_CAP_CENTS", "25");
+    try {
+      const a = deliver("local target");
+      const key = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        db.article(owner, a.id),
+        "understanding",
+        betaEngine,
+      );
+      const { s, stub } = service(
+        fixtureTransport((wire, i) => {
+          if (wire.text.format.name === "source_review")
+            return {
+              ...soundReview(wire),
+              faithful: mode === "review" ? "unsupported" : "supported",
+            };
+          const result = groundedAnswer(wire);
+          if (mode === "quotation")
+            result.answer.paragraphs[0].evidence[0].quote = "unmatched phrase";
+          else if (i === 1) result.answer.paragraphs = [];
+          return result;
+        }),
+      );
+      const insert = db.db.prepare(
+        "INSERT INTO ai_usage(id,key,owner,month,state,micros) VALUES(?,?,?,'2026-12',?,?)",
+      );
+      const receipt = db.db.prepare(
+        "INSERT INTO ai_receipts(usage_id,engine,location,started) VALUES(?,?,'external',?)",
+      );
+      insert.run(24, "previous", owner, "settled", 24281);
+      receipt.run(24, betaEngine, now);
+      insert.run(25, key + "/generate", owner, "reserved", 18615);
+      receipt.run(25, betaEngine, now);
+      const edition = db.article(owner, a.id);
+      const previousBrief = {
+        engine: betaEngine,
+        coverage: edition.coverage,
+        revision: a.revision,
+        depth: "brief",
+        paragraphs: ["The inlet office recorded higher water."],
+        evidence: [[1]],
+      };
+      const previousKey = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        edition,
+        "brief",
+        betaEngine,
+      );
+      for (let i = 0; i < 19; i++)
+        db.db
+          .prepare("INSERT INTO ai_cache VALUES(?,?,?,?)")
+          .run(
+            i === 0 ? previousKey : "prior-" + i,
+            a.id,
+            a.revision,
+            JSON.stringify(previousBrief),
+          );
+      const oldCache = () =>
+        db.db
+          .prepare("SELECT * FROM ai_cache WHERE key!=? ORDER BY key")
+          .all(key);
+      const before = oldCache();
+      s.configure(owner, false, 25);
+      // Upgrade an existing version-9 profile in place, with its actual cache
+      // representation, original hold and paused settings populated.
+      db.db.exec(
+        "DROP TRIGGER purge_beta_diagnostics; DROP TABLE beta_diagnostics; PRAGMA user_version=9",
+      );
+      restart();
+      const fresh = new PrivateBeta(db, { ...stub, now: () => now });
+      const plan = fresh.foregroundPlan(owner, a.id, a.revision, 25);
+      expect(plan.maximum).toBe(plan.generate + plan.repair + plan.review);
+      expect(plan.review).toBe(56321);
+      await expect(
+        fresh.runForeground(owner, a.id, a.revision, 25, plan.maximum - 1),
+      ).rejects.toThrow(/bound/);
+      expect(stub.wires).toHaveLength(0);
+      const attempt = fresh.runForeground(
+        owner,
+        a.id,
+        a.revision,
+        25,
+        plan.maximum,
+      );
+      if (mode === "success")
+        await expect(attempt).resolves.toMatchObject({
+          depth: "understanding",
+        });
+      else
+        await expect(attempt).rejects.toMatchObject({
+          code: mode === "review" ? "unsupported_claim" : "unsupported_anchor",
+        });
+      expect(stub.wires).toHaveLength(mode === "quotation" ? 1 : 3);
+      restart();
+      const record = inspectDiagnostic(
+        db,
+        Number(listDiagnostics(db)[0].usage_id),
+      );
+      expect(replayDiagnostic(record)).toEqual(record.outcome);
+      expect(record.outcome).toMatchObject(
+        mode === "quotation"
+          ? { detail: { kind: "evidence_quote_missing" } }
+          : {
+              status: "source_review",
+              reason: mode === "review" ? "unsupported" : "supported",
+            },
+      );
+      expect(db.db.prepare("SELECT count(*) n FROM ai_cache").get()!.n).toBe(
+        mode === "success" ? 20 : 19,
+      );
+      expect(oldCache()).toEqual(before);
+      expect(
+        await service().s.request(owner, a.id, a.revision, "brief"),
+      ).toEqual(previousBrief);
+      expect(
+        db.db.prepare("SELECT state,micros FROM ai_usage WHERE id=25").get(),
+      ).toEqual({ state: "reserved", micros: 18615 });
+      const after = service();
+      expect(after.s.settings(owner)).toMatchObject({
+        enabled: false,
+        capCents: 25,
+        reservedMicros: 18615,
+      });
+      await expect(
+        after.s.runForeground(owner, a.id, a.revision, 25, plan.maximum),
+      ).rejects.toThrow(/consumed/);
+      expect(after.stub.wires).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it("bounds private retention, expires records and removes diagnostics when the edition changes", async () => {
+  const { s } = service();
+  s.configure(owner, true, 500, betaPolicy);
+  for (let i = 0; i < 7; i++) {
+    const a = deliver("fiction " + i);
+    await s.request(owner, a.id, a.revision, "brief");
+  }
+  const rows = listDiagnostics(db);
+  expect(rows).toHaveLength(12);
+  deliver("fiction 6", ["An edited edition now replaces the earlier account."]);
+  expect(
+    listDiagnostics(db).filter((row) => row.article_id === rows[0].article_id),
+  ).toHaveLength(0);
+  db.db.exec("UPDATE beta_diagnostics SET created=0");
+  restart();
+  expect(listDiagnostics(db)).toHaveLength(0);
+  expect(db.db.prepare("SELECT count(*) n FROM ai_usage").get()!.n).toBe(14);
+});
+
+it("inspects and replays without a provider key in a separate local process and purges source after a no-retention change", async () => {
+  const a = deliver("private inspection");
+  const { s } = service(
+    fixtureTransport((w) => {
+      const answer = groundedAnswer(w);
+      answer.answer.paragraphs[0].evidence[0].quote =
+        "unmatched private quotation";
+      return answer;
+    }),
+  );
+  s.configure(owner, true, 25, betaPolicy);
+  await expect(
+    s.request(owner, a.id, a.revision, "brief"),
+  ).rejects.toMatchObject({ code: "unsupported_anchor" });
+  s.configure(owner, false, 25);
+  const id = String(listDiagnostics(db)[0].usage_id);
+  const run = (...args: string[]) => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--experimental-sqlite",
+        "service/diagnostic-cli.ts",
+        ...args,
+      ],
+      {
+        env: {
+          ...process.env,
+          READING_BOX_DATA_DIR: dir,
+          OPENAI_API_KEY: "",
+          GEMINI_API_KEY: "",
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(child.status, child.stderr).toBe(0);
+    return JSON.parse(child.stdout);
+  };
+  expect(run("list")[0].kind).toBe("evidence_quote_missing");
+  expect(run("inspect", id).comparison.passages[0].text).toBe(source[0]);
+  const { stored, replayed } = run("replay", id);
+  expect(stored).toEqual(replayed);
+  db.applyPublisherTerms(
+    new Map([["https://publisher.example.org", "no-retention"]]),
+  );
+  expect(listDiagnostics(db)).toHaveLength(0);
+  expect(db.db.prepare("SELECT count(*) n FROM ai_cache").get()!.n).toBe(0);
+  expect(
+    db.db.prepare("SELECT state FROM ai_usage WHERE id=?").get(id)!.state,
+  ).toBe("settled");
+});
+
+it("keeps the returned answer and safe receipt fields when the billing totals disagree", async () => {
+  const a = deliver("receipt problem"),
+    { s, stub } = service(
+      fixtureTransport(async (w) => {
+        const body = await recordedResponse(w, groundedAnswer(w), 1).json();
+        body.usage.total_tokens = 42;
+        body.usage.arbitrary_metadata = "exclude-this-field";
+        return Response.json(body);
+      }),
+    );
+  s.configure(owner, true, 25, betaPolicy);
+  await expect(
+    s.request(owner, a.id, a.revision, "brief"),
+  ).rejects.toMatchObject({ code: "invalid_usage" });
+  const record = inspectDiagnostic(db, Number(listDiagnostics(db)[0].usage_id));
+  expect(record).toMatchObject({
+    answer: { answer: { kind: "answered" } },
+    response: { reported: { totalTokens: 42, reference: "resp_fixture_1" } },
+    ledger: { state: "reserved" },
+    outcome: { status: "unverified_receipt" },
+  });
+  expect(JSON.stringify(record)).not.toContain("exclude-this-field");
+  expect(() => replayDiagnostic(record)).toThrow(/receipt/);
+  await expect(
+    s.request(owner, a.id, a.revision, "brief"),
+  ).rejects.toMatchObject({ code: "unsettled" });
   expect(stub.wires).toHaveLength(1);
 });

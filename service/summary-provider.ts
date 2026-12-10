@@ -3,6 +3,7 @@ import {
   groundedProse,
   proseSentences,
   type Diagnostic,
+  type ValidationDetail,
 } from "./grounded-summary.ts";
 import { FeedError } from "./types.ts";
 import type { Coverage, Depth } from "../shared/summary.ts";
@@ -43,6 +44,7 @@ export interface ProviderOutput {
   refused?: boolean;
   reference?: string;
   diagnostic?: Diagnostic;
+  detail?: ValidationDetail;
   anchors?: string[][];
   paragraphs: string[];
   evidence: number[][];
@@ -196,38 +198,57 @@ export function validateOutput(
   extractive: boolean,
   grounded = false,
 ) {
-  if (result.diagnostic) throw new InvalidSummary(result.diagnostic);
+  if (result.diagnostic)
+    throw new InvalidSummary(result.diagnostic, result.detail);
   if (
     !Array.isArray(result.paragraphs) ||
     !Array.isArray(result.evidence) ||
     result.evidence.length !== result.paragraphs.length
   )
-    throw new InvalidSummary("alignment");
+    throw new InvalidSummary("alignment", { kind: "malformed_evidence" });
   // Inspect all available evidence before allowing a format-only repair.
   for (const [i, ids] of result.evidence.entries()) {
     if (!Array.isArray(ids) || !ids.length)
-      throw new InvalidSummary("missing_evidence");
-    if (
-      ids.some(
-        (id) =>
-          !Number.isSafeInteger(id) || id < 1 || id > input.passages.length,
-      )
-    )
-      throw new InvalidSummary("invalid_passage");
+      throw new InvalidSummary("missing_evidence", {
+        kind: "malformed_evidence",
+        paragraph: i + 1,
+      });
+    const quotes = result.anchors?.[i];
+    for (const [j, id] of ids.entries()) {
+      if (!Number.isSafeInteger(id) || id < 1 || id > input.passages.length)
+        throw new InvalidSummary("invalid_passage", {
+          kind: "invalid_passage",
+          paragraph: i + 1,
+          item: j + 1,
+          passageIds: [id],
+          quotation: quotes?.[j],
+        });
+    }
     if (grounded) {
-      const quotes = result.anchors?.[i];
-      if (
-        !Array.isArray(quotes) ||
-        quotes.length !== ids.length ||
-        quotes.some(
-          (q, j) =>
-            typeof q !== "string" ||
-            !q.trim() ||
-            !/[\p{L}\p{N}]/u.test(q) ||
-            !input.passages[ids[j] - 1].text.includes(q),
-        )
-      )
-        throw new InvalidSummary("unsupported_anchor");
+      if (!Array.isArray(quotes) || quotes.length !== ids.length)
+        throw new InvalidSummary("unsupported_anchor", {
+          kind: "malformed_evidence",
+          paragraph: i + 1,
+          passageIds: ids,
+        });
+      for (const [j, q] of quotes.entries()) {
+        const location = {
+          paragraph: i + 1,
+          item: j + 1,
+          passageIds: [ids[j]],
+          quotation: q,
+        };
+        if (typeof q !== "string" || !q.trim() || !/[\p{L}\p{N}]/u.test(q))
+          throw new InvalidSummary("unsupported_anchor", {
+            kind: "malformed_evidence",
+            ...location,
+          });
+        if (!input.passages[ids[j] - 1].text.includes(q))
+          throw new InvalidSummary("unsupported_anchor", {
+            kind: "evidence_quote_missing",
+            ...location,
+          });
+      }
     }
   }
   if (
@@ -251,7 +272,12 @@ export function validateOutput(
       for (const match of quoted) {
         const words = match.slice(1).find((span) => span !== undefined)!;
         if (!ids.some((id) => input.passages[id - 1].text.includes(words)))
-          throw new InvalidSummary("unsupported_anchor");
+          throw new InvalidSummary("unsupported_anchor", {
+            kind: "prose_quote_missing",
+            paragraph: i + 1,
+            passageIds: ids,
+            quotation: words,
+          });
       }
     }
     if (describesEdition(p)) throw new InvalidSummary("edition_narration");

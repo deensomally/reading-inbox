@@ -52,9 +52,13 @@ function envelope(
     depth,
     tokens,
     output,
-    maximum: Math.ceil((1.25 * tokens + 5 * output) * 1.1),
+    maximum: maximumCharge(tokens, output),
   };
 }
+const maximumCharge = (input: number, output: number) =>
+  Math.ceil((1.25 * input + 5 * output) * 1.1);
+export const maximumReviewCharge = (depth: Depth) =>
+  maximumCharge(32768, limits[depth]);
 export function draftEnvelope(input: SummaryInput) {
   return envelope(
     input.depth,
@@ -91,6 +95,22 @@ export function readTerraReply(json: unknown, bound: Envelope) {
     write = details.cache_write_tokens ?? 0,
     ttl = object(details.cache_write_tokens_details),
     reasoning = object(usage.output_tokens_details).reasoning_tokens;
+  const content = (Array.isArray(d.output) ? d.output : []).flatMap(
+    (x: unknown) => {
+      const parts = object(x).content;
+      return Array.isArray(parts) ? parts.map(object) : [];
+    },
+  );
+  const raw = content
+    .filter((x) => x.type === "output_text" && typeof x.text === "string")
+    .map((x) => x.text)
+    .join("");
+  const final = {
+    raw,
+    refusals: content
+      .filter((x) => x.type === "refusal" && typeof x.refusal === "string")
+      .map((x) => String(x.refusal)),
+  };
   if (
     d.model !== betaModel ||
     d.service_tier !== "default" ||
@@ -110,11 +130,16 @@ export function readTerraReply(json: unknown, bound: Envelope) {
     (ttl.ttl_30m_tokens ?? 0) !== write ||
     (ttl.ttl_12h_tokens ?? 0) !== 0
   )
-    throw new FeedError(
-      "invalid_usage",
-      "The provider receipt could not be reconciled. Its reservation is held pending billing review.",
-      502,
-    );
+    throw new UnverifiedReceipt(final, {
+      reference:
+        typeof d.id === "string" && /^[\w.-]{1,128}$/.test(d.id) ? d.id : null,
+      inputTokens: observedCount(i),
+      outputTokens: observedCount(o),
+      cachedTokens: observedCount(cached),
+      cacheWriteTokens: observedCount(write),
+      reasoningTokens: observedCount(reasoning),
+      totalTokens: observedCount(usage.total_tokens),
+    });
   const receipt: UsageReceipt = {
     reference: d.id,
     inputTokens: i,
@@ -123,12 +148,6 @@ export function readTerraReply(json: unknown, bound: Envelope) {
       ((i - cached - write) * 100 + cached * 5 + write * 125 + o * 500) / 100,
     ),
   };
-  const content = (Array.isArray(d.output) ? d.output : []).flatMap(
-    (x: unknown) => {
-      const parts = object(x).content;
-      return Array.isArray(parts) ? parts.map(object) : [];
-    },
-  );
   let diagnostic: Diagnostic | undefined, value: unknown;
   if (content.some((x) => x.type === "refusal")) diagnostic = "native_refusal";
   else if (d.status !== "completed")
@@ -137,10 +156,6 @@ export function readTerraReply(json: unknown, bound: Envelope) {
         ? "output_limit"
         : "incomplete";
   else {
-    const raw = content
-      .filter((x) => x.type === "output_text" && typeof x.text === "string")
-      .map((x) => x.text)
-      .join("");
     if (!raw.trim()) diagnostic = "missing_output";
     else
       try {
@@ -149,9 +164,33 @@ export function readTerraReply(json: unknown, bound: Envelope) {
         diagnostic = "invalid_json";
       }
   }
-  return { receipt, value, diagnostic };
+  return {
+    receipt,
+    value,
+    diagnostic,
+    final,
+    metering: { cached, write, reasoning },
+  };
 }
 export type TerraReply = ReturnType<typeof readTerraReply>;
+const observedCount = (v: unknown) =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+export class UnverifiedReceipt extends FeedError {
+  readonly reported: Record<string, number | string | null>;
+  readonly final: { raw: string; refusals: string[] };
+  constructor(
+    final: { raw: string; refusals: string[] },
+    reported: UnverifiedReceipt["reported"],
+  ) {
+    super(
+      "invalid_usage",
+      "The provider receipt could not be reconciled. Its reservation is held pending billing review.",
+      502,
+    );
+    this.final = final;
+    this.reported = reported;
+  }
+}
 export class RejectedBeforeInference extends FeedError {}
 export class IncompleteDispatch extends FeedError {
   readonly diagnostic: string;
