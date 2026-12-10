@@ -58,8 +58,8 @@ export function SummarySettings({
       <summary>AI summary settings</summary>
       <div>
         <p>
-          The simulator runs on your feed service. Opening a headline requests
-          Essence. Other depths are prepared as you choose them.
+          The running feed service prepares inbox Essences, newest articles
+          first. Opening a headline requests Brief.
         </p>
         {settings && (
           <form
@@ -78,7 +78,7 @@ export function SummarySettings({
             </label>
             <p>Cached depths remain available when generation is off.</p>
             <label>
-              Monthly simulation limit (USD){" "}
+              Monthly limit (USD){" "}
               <input
                 type="number"
                 min="0"
@@ -92,15 +92,16 @@ export function SummarySettings({
               {settings.month} UTC · {settings.inputTokens.toLocaleString()}{" "}
               input and {settings.outputTokens.toLocaleString()} output tokens ·
               ${(settings.estimatedMicros / 1e6).toFixed(4)} estimated · $
-              {(settings.reservedMicros / 1e6).toFixed(4)} reserved. Actual
-              charges are $0.
+              {(settings.reservedMicros / 1e6).toFixed(4)} reserved.{" "}
+              {settings.engine.startsWith("simulation/")
+                ? "Simulation charges are $0."
+                : "Usage reflects the configured providers."}
             </p>
             {settings.capCents > 0 &&
               settings.estimatedMicros + settings.reservedMicros >=
                 settings.capCents * 8000 && (
                 <p role="status">
-                  At least 80% of this month’s simulation budget is used or
-                  reserved.
+                  At least 80% of this month’s budget is used or reserved.
                 </p>
               )}
             <button type="submit" className="secondary" disabled={busy}>

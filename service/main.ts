@@ -8,6 +8,7 @@ import {
   settings,
 } from "./config.ts";
 
+import { operatingProviders } from "./model-providers.ts";
 import { readerLaunchPath } from "../shared/reader-launch.ts";
 
 const config = settings();
@@ -16,9 +17,16 @@ mkdirSync(config.directory, { recursive: true, mode: 0o700 });
 const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
+const passagesOnly = process.argv.includes("--passages");
 const { app, poller } = feedApp(catalog, {
   proofs,
-  ai: { bases: readProcessingBases(config.directory) },
+  passagesOnly,
+  ai: passagesOnly
+    ? undefined
+    : {
+        ...(await operatingProviders(config.directory)),
+        bases: readProcessingBases(config.directory),
+      },
   terms: readPublisherTerms(config.directory),
 });
 let reader: import("vite").PreviewServer | undefined;
@@ -32,6 +40,8 @@ try {
     "Reading Box feed service is running at http://127.0.0.1:" + config.port,
   );
   console.log("Database: " + config.database);
+  if (passagesOnly)
+    console.log("Reading mode: attributed publisher passages and Original.");
   console.log(
     "Keep this terminal running to poll while the reader is closed. Press Ctrl+C to stop.",
   );

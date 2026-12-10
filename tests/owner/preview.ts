@@ -60,6 +60,7 @@ export async function ownerPreview(
   if (!address || typeof address === "string") throw Error("No reader port");
   const port = address.port;
   let now = Date.now(),
+    passagesOnly = false,
     db: Catalog,
     service: ReturnType<typeof feedApp> | undefined;
   async function start() {
@@ -82,6 +83,7 @@ export async function ownerPreview(
     db.reconcileProofs(proofs);
     service = makeApp(db, {
       readerPort: port,
+      passagesOnly,
       proofs,
       ...(!usePublicNetwork && {
         proofs: new Map([...proofs, riverProof]),
@@ -107,12 +109,11 @@ export async function ownerPreview(
     publisher: publisherSite,
     start,
     stop,
-    advanceRecoveryClock() {
-      now += INTERVAL + 1;
-    },
-    async upgradeService() {
+    async upgradeService(advanceClock = false, usePassages = false) {
       await stop();
+      if (advanceClock) now += INTERVAL + 1;
       releasedService = undefined;
+      passagesOnly = usePassages;
       await start();
     },
     setNotebookPageStatus(status: 200 | 403 | 503) {

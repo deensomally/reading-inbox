@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { verifySummaryUpgrade } from "../upgrade/summaries";
+import { verifySummaryUpgrade, verifyInboxUpgrade } from "../upgrade/summaries";
 import { subscriptionUpgradePreview } from "../upgrade/preview";
 import { ownerPreview } from "../owner/preview";
-import { addFeed, pairPage } from "../owner/journey";
+import { addFeed, manage, pairPage } from "../owner/journey";
 import { rss } from "../feeds/publisher";
 test("upgrades the paired Milestone 7B library and prepares each live depth on demand", async ({
   page,
@@ -15,14 +15,14 @@ test("upgrades the paired Milestone 7B library and prepares each live depth on d
     await site.close();
   }
 });
-test("prepares only Essence on first headline open and labels the public excerpt", async ({
+test("prepares an excerpt Essence in the inbox and opens Brief without preparing Understanding", async ({
   page,
 }) => {
   const site = await ownerPreview();
   try {
     site.publisher.routes.set("/journal", {
       body: rss(
-        "<item><guid>excerpt</guid><title>Tide report</title><description>The evening tide is forecast to arrive late.</description></item>",
+        "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
       ),
     });
     const calls: string[] = [];
@@ -32,36 +32,100 @@ test("prepares only Essence on first headline open and labels the public excerpt
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
     await expect(page.locator(".row-link")).toContainText("Tide report");
+    await expect(page.locator(".inbox-essence")).toContainText(
+      "The evening tide is forecast to arrive late.",
+    );
+    await expect(page.locator(".inbox-essence")).toContainText("Excerpt");
     expect(calls).toEqual([]);
     await page.locator(".row-link").click();
     await expect(page.locator(".summary-text > p")).toHaveText([
-      "The evening tide is forecast to arrive late.",
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
     ]);
     await expect(
       page.getByText("Summary of the available excerpt."),
     ).toBeVisible();
-    expect(new Set(calls)).toEqual(new Set(["essence"]));
+    expect(new Set(calls)).toEqual(new Set(["brief"]));
     await page
       .getByRole("button", { name: "3 Understanding", exact: true })
       .click();
     await expect(
       page.getByText("Summary unavailable", { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByText("From the original · Verbatim passage"),
+    ).toBeVisible();
+    await expect(page.locator(".verbatim blockquote")).toHaveText(
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
+    );
+    await expect(page.locator(".verbatim a")).toHaveAttribute(
+      "href",
+      "https://publisher.example.org/tide",
+    );
+    await expect(page.locator("#stage-source")).toHaveText("Publisher edition");
+    await page.context().setOffline(true);
     await page
       .getByRole("button", { name: "Read original", exact: true })
       .click();
     await expect(page.locator(".original-body")).toContainText("evening tide");
+    await page
+      .getByRole("button", { name: "3 Understanding", exact: true })
+      .click();
+    await expect(page.locator(".verbatim blockquote")).toContainText(
+      "The harbour recorded two tide readings.",
+    );
+    await expect(page.locator(".edition-label")).toHaveText(
+      "Publisher excerpt",
+    );
   } finally {
     await site.close();
   }
 });
 
-test("measures cold and cached reading-depth opens on the paired local service", async ({
+test("shows a permitted attributed inbox passage while new summaries are disabled", async ({
+  page,
+}) => {
+  const site = await ownerPreview();
+  try {
+    const quote =
+      "The ferry returned after a month away. However, evening crossings remain suspended.";
+    site.publisher.routes.set("/journal", {
+      body: rss(
+        "<item><guid>return</guid><link>https://publisher.example.org/ferry</link><title>Ferry notice</title><description>" +
+          quote +
+          "</description></item>",
+      ),
+    });
+    await pairPage(page, site);
+    const settings = await manage(page);
+    await settings.getByText("AI summary settings", { exact: true }).click();
+    await settings.getByLabel("Enable new summaries").uncheck();
+    await settings
+      .getByRole("button", { name: "Save summary settings" })
+      .click();
+    await expect(settings.getByText("Summary settings saved.")).toBeVisible();
+    await settings.getByRole("button", { name: "Close dialog" }).click();
+    await addFeed(page, site.testSource, "Field reports");
+    const row = page.locator(".row-link").filter({ hasText: "Ferry notice" });
+    await expect(row).toContainText(
+      "Verbatim passage · Publisher excerpt · Field reports",
+    );
+    await expect(row).toContainText(quote);
+    await expect(row).not.toContainText("Essence");
+    await page
+      .getByRole("link", { name: "Read original of Ferry notice" })
+      .click();
+    await expect(page.locator(".original-body")).toHaveText(quote);
+  } finally {
+    await site.close();
+  }
+});
+
+test("measures first and cached reading-depth opens on the paired local service", async ({
   page,
 }, info) => {
   const site = await ownerPreview();
   try {
-    // Distinct source IDs make the first pass cold. Revisit exactly the same revisions.
+    // Brief and Understanding are new on the first pass. The queue may have already prepared Essence.
     const ids = Array.from({ length: 5 }, (_, i) => i + 1);
     site.publisher.routes.set("/journal", {
       body: rss(
@@ -75,7 +139,7 @@ test("measures cold and cached reading-depth opens on the paired local service",
     });
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
-    for (const pass of ["cold", "cached"]) {
+    for (const pass of ["first-open", "cached"]) {
       const times: Record<string, number[]> = {};
       for (const id of ids) {
         await page
@@ -120,6 +184,18 @@ test("measures cold and cached reading-depth opens on the paired local service",
         }),
       );
     }
+  } finally {
+    await site.close();
+  }
+});
+
+test("upgrades a Milestone 8 library to offline inbox Essences and Brief on tap", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const site = await subscriptionUpgradePreview("milestone8");
+  try {
+    await verifyInboxUpgrade(page, site);
   } finally {
     await site.close();
   }

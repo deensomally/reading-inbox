@@ -1,3 +1,4 @@
+import { groundedVersion } from "../service/grounded-summary.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,6 +99,20 @@ it("shares concurrent requests and caches each independently evidenced depth acr
   expect(() =>
     worker().request("someone-else", id, revision, "essence"),
   ).toThrow();
+});
+it("leaves verified operating inference locked before a reservation or dispatch", async () => {
+  const provider = {
+    ...simulatedProvider(),
+    requiresIndependentReview: true as const,
+  };
+  const calls = vi.spyOn(provider, "generate");
+  const s = worker({ provider });
+  await expect(
+    s.request("owner", id, revision, "essence"),
+  ).rejects.toMatchObject({ code: "verification_unavailable" });
+  expect(calls).not.toHaveBeenCalled();
+  expect(db.db.prepare("SELECT count(*) n FROM ai_usage").get()?.n).toBe(0);
+  expect(db.article("owner", id).paragraphs).toEqual(source);
 });
 it("invalidates caches after edits and rights changes, including changes during dispatch", async () => {
   let release!: () => void;
@@ -365,4 +380,258 @@ it("declines oversized editions before dispatch and labels a separately supplied
   await expect(
     worker().request("owner", id, next, "understanding"),
   ).rejects.toMatchObject({ code: "insufficient_evidence" });
+});
+
+it("resumes recent-first Essence generation without an open browser, honours leases and shares a reader request", async () => {
+  const { EssenceQueue } = await import("../service/essence-queue.ts");
+  const provider = simulatedProvider();
+  const generate = vi.spyOn(provider, "generate");
+  const s = worker({ provider }),
+    queue = new EssenceQueue(db, s, () => now);
+  s.configure("owner", false, 500);
+  now += INTERVAL + 1;
+  remote.routes.set("/feed", {
+    body: xml().replace(
+      "</channel>",
+      "<item><guid>recent</guid><pubDate>Mon, 30 Nov 2026 12:00:00 GMT</pubDate><title>New report</title><description>The early boats sailed into the harbour.</description></item></channel>",
+    ),
+  });
+  await poller.refresh("owner", feed);
+  const newer = db
+    .articles("owner", 10)
+    .items.find((a) => a.title === "New report");
+  await queue.tick();
+  expect(generate).not.toHaveBeenCalled();
+  s.configure("owner", true, 500);
+  await Promise.all([
+    queue.tick(),
+    s.request("owner", newer.id, newer.revision, "essence"),
+  ]);
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(queue.previews("owner", [id, newer.id]).map((x) => x.id)).toEqual([
+    newer.id,
+  ]);
+  expect(queue.previews("other", [newer.id])).toEqual([]);
+  db.db
+    .prepare("UPDATE essence_jobs SET lease='stopped',due=? WHERE article_id=?")
+    .run(now + 1000, id);
+  db.close();
+  db = new Catalog(join(dir, "feeds.sqlite"));
+  poller = new Poller(db, { download: remote.download, now: () => now });
+  const resumed = new EssenceQueue(db, worker({ provider }), () => now);
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(1);
+  now += 1001;
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(resumed.previews("owner", [id, newer.id])).toHaveLength(2);
+  await edit(source, "<copyright>No AI inference.</copyright>");
+  expect(resumed.previews("owner", [id])).toEqual([]);
+  await resumed.tick();
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+it("routes private-only material to the local model and licensed editions to the configured comparison winner", async () => {
+  const local = simulatedProvider();
+  const external: SummaryProvider = {
+    ...simulatedProvider(),
+    location: "external",
+    id: "external-test",
+  };
+  const online = vi.spyOn(external, "generate"),
+    offline = vi.spyOn(local, "generate");
+  const s = worker({ provider: local, external });
+  await s.request("owner", id, revision, "brief");
+  expect(online).not.toHaveBeenCalled();
+  expect(offline).toHaveBeenCalledOnce();
+  const licensed = await edit(
+    source,
+    "<copyright>https://creativecommons.org/licenses/by/4.0/</copyright>",
+  );
+  await s.request("owner", id, licensed, "brief");
+  expect(online).toHaveBeenCalledOnce();
+  expect(offline).toHaveBeenCalledOnce();
+  const scoped = worker({
+    provider: local,
+    external,
+    externalFor: ["complete/understanding"],
+  });
+  const preferred = await scoped.request("owner", id, licensed, "essence");
+  expect(preferred.engine).toBe(scoped.engine);
+  expect(online).toHaveBeenCalledOnce();
+});
+
+it("continues collecting while inference waits, discards the superseded result, and parks new work at the cap", async () => {
+  const { EssenceQueue } = await import("../service/essence-queue.ts");
+  const provider = simulatedProvider(),
+    generate = provider.generate.bind(provider);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  provider.generate = async (input, signal) => {
+    await gate;
+    return generate(input, signal);
+  };
+  const s = worker({ provider }),
+    queue = new EssenceQueue(db, s, () => now);
+  const active = queue.tick();
+  const changed = await edit(["The harbour survey found three new channels."]);
+  expect(changed).not.toBe(revision);
+  expect(queue.previews("owner", [id])).toEqual([]);
+  release();
+  await active;
+  expect(queue.previews("owner", [id])).toEqual([]);
+  s.configure("owner", true, 0);
+  await queue.tick();
+  expect(
+    db.db.prepare("SELECT reason FROM essence_jobs WHERE article_id=?").get(id)
+      ?.reason,
+  ).toBe("budget");
+  s.configure("owner", true, 500);
+  await queue.tick();
+  expect(queue.previews("owner", [id])[0].summary).toMatchObject({
+    revision: changed,
+    paragraphs: ["The harbour survey found three new channels."],
+  });
+});
+
+it("keeps zero-cost private inference available when the owner lowers a cap below prior usage", async () => {
+  const s = worker({
+    provider: {
+      ...simulatedProvider(),
+      microUsdPerThousand: { input: 0, output: 0 },
+    },
+  });
+  db.db
+    .prepare(
+      "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'settled',20000)",
+    )
+    .run("earlier", "owner", s.settings("owner").month);
+  s.configure("owner", true, 0);
+  await expect(
+    s.request("owner", id, revision, "essence"),
+  ).resolves.toMatchObject({ depth: "essence" });
+  expect(s.settings("owner").estimatedMicros).toBe(20000);
+  s.configure("owner", false, 0);
+  await expect(s.request("owner", id, revision, "brief")).rejects.toMatchObject(
+    { code: "disabled" },
+  );
+});
+it("reserves and charges one diagnosed format repair, reusing the result after restart", async () => {
+  const calls: SummaryInput[] = [];
+  const provider: SummaryProvider = {
+    ...simulatedProvider("grounding"),
+    id: "fixture",
+    version: groundedVersion,
+    async generate(i) {
+      calls.push(i);
+      return {
+        paragraphs: [i.repair ? source[0] : source[0] + " Another sentence."],
+        evidence: [[1]],
+        anchors: [["valley council"]],
+        inputTokens: 10,
+        outputTokens: 11,
+      };
+    },
+  };
+  const service = worker({ provider });
+  const [a, b] = await Promise.all([
+    service.request("owner", id, revision, "essence"),
+    service.request("owner", id, revision, "essence"),
+  ]);
+  expect(a).toEqual(b);
+  expect(a.paragraphs).toEqual([source[0]]);
+  expect(calls.map((i) => i.repair)).toEqual([undefined, "sentence_count"]);
+  expect(calls[0].passages).toEqual(calls[1].passages);
+  expect(service.settings("owner")).toMatchObject({
+    inputTokens: 20,
+    outputTokens: 22,
+    reservedMicros: 0,
+  });
+  expect(
+    (await worker({ provider }).request("owner", id, revision, "essence"))
+      .paragraphs,
+  ).toEqual(a.paragraphs);
+  expect(calls).toHaveLength(2);
+});
+it.each([
+  ["unsupported_anchor", 1],
+  ["sentence_count", 2],
+] as const)(
+  "persists terminal %s across restarts and never buys a third answer",
+  async (reason, limit) => {
+    const generate = vi.fn(async () => ({
+      paragraphs: [source[0] + " Extra sentence."],
+      evidence: [[1]],
+      anchors: [
+        [reason === "unsupported_anchor" ? "absent quote" : "valley council"],
+      ],
+      inputTokens: 7,
+      outputTokens: 8,
+    }));
+    const provider = {
+      ...simulatedProvider("failed"),
+      id: "fixture",
+      version: groundedVersion,
+      generate,
+    };
+    await expect(
+      worker({ provider }).request("owner", id, revision, "essence"),
+    ).rejects.toMatchObject({ reason });
+    db.close();
+    db = new Catalog(join(dir, "feeds.sqlite"));
+    await expect(
+      worker({ provider }).request("owner", id, revision, "essence"),
+    ).rejects.toMatchObject({ code: "invalid_summary" });
+    expect(generate).toHaveBeenCalledTimes(limit);
+    expect(
+      db.db
+        .prepare("SELECT COUNT(*) AS n FROM ai_usage WHERE state='settled'")
+        .get()?.n,
+    ).toBe(limit);
+  },
+);
+it("can resume a metered format repair after insufficient budget without repeating the first attempt", async () => {
+  let permitRepair = false;
+  const provider: SummaryProvider = {
+    ...simulatedProvider("cap"),
+    id: "fixture",
+    version: groundedVersion,
+    maxOutputTokens: 1,
+    microUsdPerThousand: { input: 1000, output: 1000 },
+    inputTokens: (i) => (i.repair ? 10000 : 20),
+    async generate(i) {
+      if (i.repair) expect(permitRepair).toBe(true);
+      return {
+        paragraphs: [i.repair ? source[0] : source[0] + " Separate."],
+        evidence: [[1]],
+        anchors: [["valley council"]],
+        inputTokens: 10,
+        outputTokens: 1,
+      };
+    },
+  };
+  await expect(
+    worker({ provider, globalCapCents: 1 }).request(
+      "owner",
+      id,
+      revision,
+      "essence",
+    ),
+  ).rejects.toMatchObject({ code: "budget" });
+  expect(db.db.prepare("SELECT COUNT(*) n FROM ai_usage").get()?.n).toBe(1);
+  db.close();
+  db = new Catalog(join(dir, "feeds.sqlite"));
+  permitRepair = true;
+  expect(
+    (
+      await worker({ provider, globalCapCents: 2 }).request(
+        "owner",
+        id,
+        revision,
+        "essence",
+      )
+    ).paragraphs,
+  ).toEqual([source[0]]);
+  expect(db.db.prepare("SELECT COUNT(*) n FROM ai_usage").get()?.n).toBe(2);
 });

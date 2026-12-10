@@ -34,6 +34,8 @@ import {
 import { debianNotice, debianReview } from "../../shared/reviewed-article";
 import { ArticleBody, Discussion, PublisherLink } from "./ArticleBody";
 import { ManualCopy } from "./Dialogs";
+import { editionLabel, readableEdition } from "../../shared/edition";
+import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 
 interface Props {
   a: Article;
@@ -50,9 +52,19 @@ interface Props {
   onBack: () => void;
   notify: (message: string) => void;
 }
-type Result =
-  | { revision: string; paragraphs: string[]; evidence?: number[][] }
-  | { revision: string; error: string };
+type Result = {
+  revision: string;
+  depth: Stage;
+  articleId: string;
+  coverage: Article["coverage"];
+} & (
+  | {
+      paragraphs: string[];
+      evidence?: number[][];
+      engine?: string;
+    }
+  | { error: string }
+);
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
     <BookOpen aria-hidden="true" />
@@ -94,8 +106,16 @@ export function Reader({
   if (!hold && edition.bodyHash !== current.bodyHash) setEdition(current);
   const a = hold ? edition : current,
     live = !!a.library;
+  const publisherMode = live && publisherPassagesOnly;
   const [response, setResult] = useState<Result>();
-  const result = response?.revision === a.bodyHash ? response : undefined;
+  const result =
+    response?.articleId === a.id &&
+    response.revision === a.bodyHash &&
+    response.coverage === a.coverage &&
+    response.depth === stage &&
+    (!live || a.permissions.summarise || "error" in response)
+      ? response
+      : undefined;
   const [attempt, retry] = useState(0);
   const [manual, setManual] = useState<{ value: string; revision?: string }>();
   if (
@@ -107,7 +127,9 @@ export function Reader({
   const heading = useRef<HTMLHeadingElement>(null);
   const restored = useRef(false);
   const original = stage === "original";
-  const allowed = a.permissions.display && a.coverage !== "missing";
+  const allowed = live
+    ? readableEdition(a)
+    : a.permissions.display && a.coverage !== "missing";
   const [pageCheck, setPageCheck] = useState<
     "checking" | PublisherCheckIssue
   >();
@@ -138,30 +160,31 @@ export function Reader({
     checkOriginal,
     pageAttempt,
   ]);
-  const ready = original || !allowed || !!result;
-  const coverageLabel = a.subscriberOnly
-    ? allowed
-      ? "Subscriber-only · public preview"
-      : "Subscriber-only article"
-    : !allowed
-      ? "Publisher only"
-      : a.coverage === "complete"
-        ? a.provenance === "publisher-feed"
-          ? "Publisher-supplied full text"
-          : a.provenance === "publisher-page"
-            ? "Extracted full text"
-            : "Verified complete original"
-        : a.coverage === "excerpt"
-          ? "Publisher excerpt"
-          : "Completeness unverified";
+  const ready = original || !allowed || publisherMode || !!result;
+  const coverageLabel = editionLabel(a);
+  const passage =
+    live &&
+    allowed &&
+    !original &&
+    (publisherMode || (result && "error" in result))
+      ? verbatimPassage(a)
+      : undefined;
+  const readingOptions: readonly Stage[] = publisherMode
+    ? ["brief", "original"]
+    : stages;
+  const activeOption = publisherMode && !original ? "brief" : stage;
+  const optionName = (s: Stage) =>
+    publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
   const index = stage ? stages.indexOf(stage) : -1;
   const paragraphs =
-    result && "paragraphs" in result ? result.paragraphs : undefined;
+    !publisherMode && result && "paragraphs" in result
+      ? result.paragraphs
+      : undefined;
   useEffect(() => {
     if (!stage) return;
     let active = true;
     void db.markRead(a.id, "opened");
-    if (original || !allowed) {
+    if (original || !allowed || publisherMode) {
       void db.viewed(
         a.id,
         stage,
@@ -176,7 +199,13 @@ export function Reader({
       void work
         .then((summary) => {
           if (active) {
-            setResult({ ...summary, revision: a.bodyHash });
+            setResult({
+              ...summary,
+              depth: stage,
+              revision: a.bodyHash,
+              articleId: a.id,
+              coverage: a.coverage,
+            });
             void db.viewed(a.id, stage, true);
           }
         })
@@ -184,6 +213,9 @@ export function Reader({
           if (active)
             setResult({
               revision: a.bodyHash,
+              depth: stage,
+              coverage: a.coverage,
+              articleId: a.id,
               error:
                 e instanceof Error
                   ? e.message
@@ -194,7 +226,18 @@ export function Reader({
     return () => {
       active = false;
     };
-  }, [a, stage, original, allowed, attempt, live, liveSummary, offline, db]);
+  }, [
+    a,
+    stage,
+    original,
+    allowed,
+    attempt,
+    live,
+    liveSummary,
+    offline,
+    db,
+    publisherMode,
+  ]);
   useLayoutEffect(() => {
     if (stage) heading.current?.focus({ preventScroll: true });
   }, [stage]);
@@ -466,17 +509,22 @@ export function Reader({
             )
           ) : (
             <>
-              <nav className="depth-nav" aria-label="Reading depth">
-                {stages.map((s, i) => (
+              <nav
+                className="depth-nav"
+                aria-label={
+                  publisherMode ? "Publisher reading options" : "Reading depth"
+                }
+              >
+                {readingOptions.map((s, i) => (
                   <button
                     key={s}
-                    aria-current={s === stage ? "step" : undefined}
+                    aria-current={s === activeOption ? "step" : undefined}
                     onClick={() => {
-                      if (s !== stage) onStage(s);
+                      if (s !== activeOption) onStage(s);
                     }}
                   >
                     <span className="step-dot">{i + 1}</span>
-                    {stageInfo[s][0]}
+                    {optionName(s)}
                   </button>
                 ))}
               </nav>
@@ -484,7 +532,7 @@ export function Reader({
                 className={
                   "stage-content" + (original ? " source-content" : "")
                 }
-                aria-label={stageInfo[stage][0]}
+                aria-label={optionName(stage)}
               >
                 <div className="stage-heading">
                   <h2 id="stage-name">
@@ -494,7 +542,7 @@ export function Reader({
                         ? a.coverage === "excerpt"
                           ? "Original excerpt"
                           : "Original"
-                        : stageInfo[stage][0]}
+                        : optionName(stage)}
                   </h2>
                   <span
                     id="stage-source"
@@ -502,11 +550,19 @@ export function Reader({
                       "source-label" + (original ? " author-label" : "")
                     }
                   >
-                    {original ? <Feather /> : <Sparkles />}
+                    {original || (live && !paragraphs) ? (
+                      <Feather />
+                    ) : (
+                      <Sparkles />
+                    )}
                     {live
-                      ? original
+                      ? original || !paragraphs
                         ? "Publisher edition"
-                        : "AI summary · Simulated"
+                        : result &&
+                            "engine" in result &&
+                            result.engine?.startsWith("simulation/")
+                          ? "AI summary · Simulated"
+                          : "AI summary"
                       : original
                         ? "Publisher text"
                         : "AI summary · Demo"}
@@ -545,13 +601,23 @@ export function Reader({
                     <strong>Excerpt only.</strong> {a.reason}
                   </p>
                 )}
-                {live && !original && allowed && a.coverage !== "complete" && (
-                  <p className="notice">
-                    {a.coverage === "excerpt"
-                      ? "Summary of the available excerpt."
-                      : "Summary of available text. Source completeness is unverified."}
-                  </p>
-                )}
+                {live &&
+                  !original &&
+                  allowed &&
+                  a.coverage !== "complete" &&
+                  paragraphs && (
+                    <p className="notice">
+                      {a.coverage === "excerpt"
+                        ? "Summary of the available excerpt."
+                        : "Summary of available text. Source completeness is unverified."}
+                    </p>
+                  )}
+                {live &&
+                  !original &&
+                  allowed &&
+                  (!paragraphs || a.coverage === "complete") && (
+                    <p className="edition-label">{coverageLabel}</p>
+                  )}
                 {!allowed ? (
                   <>
                     <div className="notice">
@@ -621,21 +687,74 @@ export function Reader({
                         <details className="discussion">
                           <summary>Supporting passages</summary>
                           <div>
-                            {[...new Set(result.evidence.flat())].map((id) => (
-                              <p key={id}>
-                                <strong>Passage {id}</strong>{" "}
-                                {bodyText(a.blocks.slice(id - 1, id))}
-                              </p>
+                            {result.evidence.map((ids, index) => (
+                              <div key={index}>
+                                {paragraphs.length > 1 && (
+                                  <strong>Paragraph {index + 1}</strong>
+                                )}
+                                {[...new Set(ids)].map((id) => (
+                                  <p key={id}>
+                                    <strong>Passage {id}</strong>{" "}
+                                    {a.document
+                                      ? originalText(a.document.nodes).split(
+                                          "\n\n",
+                                        )[id - 1]
+                                      : bodyText(a.blocks.slice(id - 1, id))}
+                                  </p>
+                                ))}
+                              </div>
                             ))}
                           </div>
                         </details>
                       )}
                   </div>
-                ) : result && "error" in result ? (
-                  <div className="notice" role="status">
-                    <strong>Summary unavailable</strong>
-                    <p>{result.error}</p>
-                    {a.coverage === "complete" && (
+                ) : publisherMode || (result && "error" in result) ? (
+                  <div
+                    className={publisherMode ? "publisher-passage" : "notice"}
+                    role={publisherMode ? undefined : "status"}
+                  >
+                    {!publisherMode && result && "error" in result && (
+                      <>
+                        <strong>Summary unavailable</strong>
+                        <p>{result.error}</p>
+                      </>
+                    )}
+                    {publisherMode && !passage && (
+                      <p>Open Original to read this edition in context.</p>
+                    )}
+                    {passage && (
+                      <figure className="verbatim">
+                        <figcaption>
+                          From the original · Verbatim passage
+                        </figcaption>
+                        <blockquote>{passage.text}</blockquote>
+                        <p>
+                          <a
+                            href={passage.url}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            {[
+                              ...new Set([
+                                passage.attribution,
+                                passage.publication,
+                              ]),
+                            ].join(" · ")}
+                          </a>
+                          {" · "}
+                          {passage.start === passage.end
+                            ? "Passage " + passage.start
+                            : "Passages " + passage.start + "–" + passage.end}
+                          {passage.license && (
+                            <>
+                              {" · "}
+                              <span>{passage.license}</span>
+                            </>
+                          )}
+                        </p>
+                      </figure>
+                    )}
+                    {!publisherMode && a.coverage === "complete" && (
                       <button
                         className="text-action"
                         onClick={() => {
@@ -646,7 +765,9 @@ export function Reader({
                         Try again <RotateCcw />
                       </button>
                     )}
-                    {a.coverage === "excerpt" && <PublisherLink a={a} />}
+                    {!publisherMode && a.coverage === "excerpt" && (
+                      <PublisherLink a={a} />
+                    )}
                   </div>
                 ) : (
                   <p role="status" className="loading">
@@ -655,7 +776,7 @@ export function Reader({
                 )}
               </section>
               <div className="reading-actions">
-                {!original && (
+                {!original && !publisherMode && (
                   <button
                     className="primary"
                     onClick={() => onStage(stages[index + 1])}
@@ -665,13 +786,13 @@ export function Reader({
                 )}
                 {!original && (
                   <button
-                    className="secondary"
+                    className={publisherMode ? "primary" : "secondary"}
                     onClick={() => onStage("original")}
                   >
                     <BookOpen /> Read original
                   </button>
                 )}
-                {index > 0 && (
+                {!publisherMode && index > 0 && (
                   <button
                     className="plain"
                     onClick={() => onStage(stages[index - 1])}
@@ -679,7 +800,7 @@ export function Reader({
                     <ChevronLeft /> Less detail
                   </button>
                 )}
-                {index > 0 && (
+                {!publisherMode && index > 0 && (
                   <button className="plain" onClick={() => onStage("essence")}>
                     <RotateCcw /> Start again
                   </button>

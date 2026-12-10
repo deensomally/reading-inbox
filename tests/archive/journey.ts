@@ -3,6 +3,12 @@ import { readFile } from "node:fs/promises";
 export async function backupJourney(page: Page, url: string, android = false) {
   await page.goto(url + "/#/inbox");
   await page.locator("#row-night-train").click();
+  await expect(
+    page
+      .getByRole("region", { name: "Brief", exact: true })
+      .locator(".summary-text"),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "1 Essence", exact: true }).click();
   await expect(page.locator(".summary-text")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: "Back to list" }).click();
@@ -57,7 +63,10 @@ export async function backupJourney(page: Page, url: string, android = false) {
   ).toMatchObject({
     state: { archived: true, saved: true },
     body: expect.stringContaining("meet the train after dark."),
-    summaries: [expect.objectContaining({ stage: "essence" })],
+    summaries: expect.arrayContaining([
+      expect.objectContaining({ stage: "essence" }),
+      expect.objectContaining({ stage: "brief" }),
+    ]),
   });
   await restoreFile(page, json);
   await page.getByRole("button", { name: "Close dialog" }).click();

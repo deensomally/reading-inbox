@@ -157,7 +157,9 @@ export class Catalog {
           version !== 3 &&
           version !== 4 &&
           version !== 5 &&
-          version !== 6
+          version !== 6 &&
+          version !== 7 &&
+          version !== 8
         )
           throw new Error("Unsupported Reading Box service database version.");
         if (version < 2)
@@ -206,6 +208,31 @@ export class Catalog {
           UPDATE feeds SET etag=NULL,modified=NULL,next_poll=min(next_poll,not_before);
           UPDATE page_editions SET checked=0;
           PRAGMA user_version=6;`);
+        if (version < 7)
+          this.db.exec(`
+          CREATE TABLE IF NOT EXISTS essence_jobs (
+            article_id TEXT PRIMARY KEY REFERENCES articles(id), owner TEXT NOT NULL, priority INTEGER NOT NULL,
+            due INTEGER NOT NULL DEFAULT 0, lease TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+            reason TEXT, preview TEXT);
+          CREATE INDEX IF NOT EXISTS essence_priority ON essence_jobs(priority DESC,article_id) WHERE preview IS NULL;
+          CREATE INDEX IF NOT EXISTS essence_due ON essence_jobs(due) WHERE preview IS NULL;
+          CREATE TABLE IF NOT EXISTS ai_receipts (
+            usage_id INTEGER PRIMARY KEY REFERENCES ai_usage(id), engine TEXT NOT NULL, location TEXT NOT NULL,
+            started INTEGER NOT NULL, reference TEXT, reconciled INTEGER);
+          INSERT OR IGNORE INTO essence_jobs(article_id,owner,priority)
+            SELECT a.id,f.owner,coalesce(unixepoch(json_extract(a.metadata,'$.published'))*1000,a.first_seen)
+            FROM articles a JOIN feeds f ON f.id=a.feed_id;
+          CREATE TRIGGER IF NOT EXISTS queue_essence AFTER INSERT ON changes BEGIN
+            INSERT OR REPLACE INTO essence_jobs(article_id,owner,priority)
+              SELECT NEW.article_id,owner,NEW.sort_at FROM feeds WHERE id=NEW.feed_id;
+          END;
+          PRAGMA user_version=7;`);
+        if (version < 8)
+          this.db.exec(`CREATE TABLE IF NOT EXISTS ai_validations (
+            usage_id INTEGER PRIMARY KEY REFERENCES ai_usage(id), reason TEXT NOT NULL, depth TEXT NOT NULL,
+            phase TEXT NOT NULL, passage_count INTEGER NOT NULL, paragraph_count INTEGER);
+            CREATE INDEX IF NOT EXISTS ai_key_state ON ai_usage(key,state);
+            PRAGMA user_version=8;`);
       });
       this.key = Buffer.from(
         String(

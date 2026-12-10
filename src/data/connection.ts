@@ -41,7 +41,9 @@ export async function api<T>(
       credentials: "omit",
       redirect: "error",
       cache: "no-store",
-      signal: AbortSignal.timeout(45000),
+      // A cold local model can take longer than a feed request. Let the
+      // service deliver its own timeout or billing outcome first.
+      signal: AbortSignal.timeout(path.endsWith("/summary") ? 190000 : 45000),
     });
   } catch {
     throw new ServiceError(

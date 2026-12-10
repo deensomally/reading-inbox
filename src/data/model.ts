@@ -1,3 +1,5 @@
+import { readableEdition } from "../../shared/edition";
+
 export const stages = [
   "essence",
   "brief",
@@ -79,6 +81,11 @@ export type ArticleListItem = Pick<
   "id" | "title" | "publication" | "author" | "published" | "received"
 > & {
   library: "demo" | "subscriptions";
+  summarySource?: string;
+  summaryRevision?: string;
+  editionCoverage?: Exclude<Article["coverage"], "missing">;
+  passageRevision?: string;
+  subscriberOnly?: boolean;
   newestFirst: number;
   topics: string[];
   wordCount?: number;
@@ -104,7 +111,13 @@ export function articleListItem({
   published,
   received,
   library,
+  bodyHash,
+  sourceKey,
+  permissions,
+  withdrawn,
   topics,
+  coverage,
+  subscriberOnly,
 }: Article): ArticleListItem {
   // An ascending index keeps equal dates in the v1 order (article ID ascending).
   const { timestamp } = articleDate({ published, received });
@@ -116,6 +129,22 @@ export function articleListItem({
     published,
     received,
     library: library ?? "demo",
+    ...(library &&
+    coverage !== "missing" &&
+    readableEdition({ coverage, subscriberOnly, withdrawn, permissions })
+      ? {
+          editionCoverage: coverage,
+          passageRevision: bodyHash,
+          subscriberOnly,
+        }
+      : {}),
+    ...(library &&
+    !withdrawn &&
+    permissions.summarise &&
+    permissions.display &&
+    permissions.retain
+      ? { summarySource: sourceKey, summaryRevision: bodyHash }
+      : {}),
     topics: [...new Set(topics?.map((topic) => topic.trim()).filter(Boolean))],
     // IndexedDB omits NaN index keys. Keep even an undated legacy row visible.
     newestFirst: Number.isFinite(timestamp)

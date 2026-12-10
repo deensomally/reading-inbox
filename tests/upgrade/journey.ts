@@ -56,6 +56,34 @@ export async function waitForNewWorker(page: Page) {
     .toBe("installed");
 }
 
+// Changing to about:blank releases the last controlled document. Installation
+// alone does not guarantee the waiting worker will serve the next navigation.
+// Observe the staged Chromium worker without keeping another client in scope.
+export async function leaveUntilWorkerActivates(page: Page) {
+  const stagedScript = await page.evaluate(
+    async () => (await navigator.serviceWorker.ready).waiting?.scriptURL,
+  );
+  expect(stagedScript).toBeTruthy();
+  const session = await page.context().newCDPSession(page);
+  const states = new Map<string, { scriptURL: string; status: string }>();
+  try {
+    session.on("ServiceWorker.workerVersionUpdated", ({ versions }) => {
+      for (const version of versions) states.set(version.versionId, version);
+    });
+    await session.send("ServiceWorker.enable");
+    const waiting = () =>
+      [...states].find(
+        ([, v]) => v.scriptURL === stagedScript && v.status === "installed",
+      )?.[0];
+    await expect.poll(waiting).toBeTruthy();
+    const id = waiting()!;
+    await page.goto("about:blank");
+    await expect.poll(() => states.get(id)?.status).toBe("activated");
+  } finally {
+    await session.detach();
+  }
+}
+
 export async function verifyUpgrade(
   context: BrowserContext,
   site: Awaited<ReturnType<typeof upgradePreview>>,
@@ -132,7 +160,7 @@ export async function verifyUpgrade(
   });
   expect(before.records.summaries).toHaveLength(3);
   await second.close();
-  await page.goto("about:blank");
+  await leaveUntilWorkerActivates(page);
   await page.goto(collection);
   await expect(page.locator("#row-night-train")).toBeVisible();
   const after = await snapshot(page);
@@ -169,7 +197,7 @@ export async function verifyUpgrade(
   // A rollback of the UI must still use the upgraded database, without a downgrade.
   await site.publish("previous");
   await waitForNewWorker(page);
-  await page.goto("about:blank");
+  await leaveUntilWorkerActivates(page);
   await page.goto(collection);
   await expect(page.locator("#row-night-train")).toContainText(
     "Original opened",

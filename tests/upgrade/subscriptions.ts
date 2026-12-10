@@ -7,7 +7,7 @@ import {
   sourceOrigin,
   sourceUrl,
 } from "../originals/source.ts";
-import { waitForNewWorker } from "./journey.ts";
+import { leaveUntilWorkerActivates, waitForNewWorker } from "./journey.ts";
 import type { subscriptionUpgradePreview } from "./preview.ts";
 
 export async function browserLibrary(page: Page) {
@@ -122,7 +122,7 @@ export async function verifySubscriptionUpgrade(
   const previousBundle = await bundle.getAttribute("src");
   await site.publishCurrent();
   await waitForNewWorker(page);
-  await page.goto("about:blank");
+  await leaveUntilWorkerActivates(page);
   await context.setOffline(true);
   try {
     await page.goto(reader);
