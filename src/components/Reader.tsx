@@ -812,13 +812,7 @@ export function Reader({
                     )}
                     {!publisherMode && result && "error" in result && (
                       <>
-                        <strong>
-                          {result.code === "depth_repeats"
-                            ? "Little to add at this depth"
-                            : result.code === "insufficient_evidence"
-                              ? "Too little supporting detail"
-                              : "Summary unavailable"}
-                        </strong>
+                        <strong>Summary unavailable</strong>
                         <p>{result.error}</p>
                       </>
                     )}
