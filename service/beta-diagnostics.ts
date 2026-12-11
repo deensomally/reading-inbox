@@ -38,6 +38,13 @@ interface Snapshot {
   validator: string;
   input: SummaryInput;
   review?: PreparedReview;
+  recovery?: {
+    generation: number;
+    originalHash: string;
+    derivedHash: string;
+    before: string;
+    after: string;
+  };
 }
 type ResponseRecord = { reported?: UnverifiedReceipt["reported"] } & Pick<
   TerraReply,
@@ -62,6 +69,7 @@ export function beginDiagnostic(
   input: SummaryInput,
   wire: string,
   review?: PreparedReview,
+  recovery?: Snapshot["recovery"],
 ) {
   try {
     const db = c.db,
@@ -87,6 +95,7 @@ export function beginDiagnostic(
       schemaHash: digest(JSON.stringify(packet.text.format)),
       validator,
       input: { ...input, passages: payload.passages },
+      ...(recovery && { recovery }),
       ...(review && { review: { binding: review.binding, packet: payload } }),
     };
     db.prepare("INSERT INTO beta_diagnostics VALUES(?,?,?,?,?,?,?,NULL,?)").run(

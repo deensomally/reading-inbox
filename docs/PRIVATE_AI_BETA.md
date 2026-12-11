@@ -47,7 +47,7 @@ The Windows trial recorded a generation timeout at the old 55-second cutoff, bef
 
 1. Keep the verified backup, your existing service data directory, Brave profile and port 5173. Stop the previous service with **Ctrl+C**, start the updated beta from its own source folder and open the same localhost address. Confirm **Enable paid AI generation** is unchecked. The diagnostic migration keeps existing pairing and caches.
 2. Open the election headline. Check that it opens Essence, the depth bar offers Original, and the book shortcut still reaches the final term date. Open **Previously cached depths** to revisit a Brief or Understanding saved by the earlier beta.
-3. Open **Commons Stories: Part 1**. Check its cached Brief, supporting passages and unverified coverage label. With paid generation still off, choose **More detail**. Understanding should open with the paused message and the publisher reading path. Return to Brief, disconnect Brave and reopen the saved depths. Restore connectivity afterwards.
+3. Open **Commons Stories: Part 1**. Check its cached Brief, supporting passages and unverified coverage label. With paid generation still off, choose **More detail**. A reviewed Understanding opens from cache. An uncached depth shows the paused message and the publisher reading path. Return to Brief, disconnect Brave and reopen the saved depths. Restore connectivity afterwards.
 4. In settings, check that confirmed spend and the outstanding reservation match the paused trial. The read-only command `npm.cmd run ai:billing -- service list` shows recorded phases and diagnostic codes for new transport failures. An older timeout can have empty diagnostic columns. Only reconcile a charge against an attributable provider receipt.
 
 ## 4. Optional live check after separate owner approval
@@ -73,6 +73,12 @@ Pick two already retained articles eligible for external processing, ideally a c
 - Only deliveries or revisions after explicit activation enter the paid queue. A newly subscribed publication's first delivery counts. Earlier editions, including those collected while paused, can be requested individually. One background job runs at a time. Reader requests start during in-flight background work and take precedence over starting another background job. RSS collection and the inbox run independently.
 - The provisional schedule per million tokens is $1 for ordinary input, $0.05 for cached reads, $1.25 for 30-minute cache writes and $5 for output including reasoning. The service reserves each call before dispatch using a conservative input bound and its maximum output. A budget pause can leave a locally checkpointed draft waiting for review. Relaunching or increasing the limit can resume that draft without another generation charge.
 - The service checks model, tier and usage receipts. An ambiguous dispatch holds its maximum reservation, including across month boundaries, and cannot be repeated automatically. A receipt from the project billing view can be reconciled using the existing local ledger tool. Inspect it with `npm.cmd run ai:billing -- service list`. Receipts and billing information stay in the private data directory. [Billing reconciliation](MODEL_EVALUATION.md)
+
+## Accepted Windows example
+
+On 11 December 2026 the owner compared the cached Brief and Understanding for **Commons Stories: Part 1** in Brave and accepted both for the personal beta. Reading quality for this example is settled. Its edition remains **Completeness unverified**. This single example establishes no model-wide factual accuracy and does not change the production quality gate.
+
+The later retained draft had a different outcome from the earlier discarded response described below. Its opening described the edition as an excerpt. Replacing only that opening with a neutral scope preserved the substantive wording, qualifications and citations. Source review supported display. The reader uses the edition metadata for coverage. Service validation and online and offline display check the rest of the prose for unsupported coverage claims.
 
 ## What has been tested
 
@@ -122,3 +128,19 @@ try {
 ```
 
 The first reservation permanently consumes this one-use attempt, including after interruption. The service checks the old hold, edition, permissions, cache and headroom before generation. It reserves each of up to three calls separately. One repair is possible only for eligible formatting failures. A distinct source review is mandatory before a result appears in the reader. On rejection, use the local list, inspect and replay commands for that dispatch. On success, open Understanding for that edition in the paused reader and compare its added detail with Brief and the cited passages.
+
+### Review a retained Understanding without generating again
+
+This option applies only to an unverified edition whose one-use foreground generation was rejected for edition wording. It cannot edit arbitrary prose or run a repair. Leave paid generation paused and both limits at 25 cents. A cached Understanding needs no recovery.
+
+Use the retained generation ID and the original held ledger ID from local diagnostics and billing. The following command needs no key and makes no provider request.
+
+```powershell
+npm.cmd run ai:diagnostics -- review-plan $generation $held
+```
+
+The plan reports the source revision, one review maximum, combined cost bound and original ceiling in USD micros. Its fingerprint binds the retained answer, the exact derivative, source, permissions and approved cost. Only the opening “In the excerpt” before a comma or possessive may become “In the available text”. The original response stays unchanged. Review uses the same quotation, citation, repetition and claim checks as the personal beta.
+
+For a future separately approved review, use the temporary-key handling above and replace the foreground run command with `npm.cmd run ai:diagnostics -- review $generation $held $fingerprint --approve-once`. The first reservation consumes this operation across restarts, even after a rejection or timeout. The existing hold still counts against the cap. Deleting a diagnostic cannot reset the ledger guard.
+
+The private review diagnostic records the generation link, exact change and hashes, review packet, reply and finding under the normal retention rules. No second archive is created. Unsupported or invalid reviews stay out of the cache. An uncertain review retains the reader advisory. Use the existing launcher at `http://localhost:5173/api/open.html` to activate the updated offline reader if an older installed version still rejects the cached wording.

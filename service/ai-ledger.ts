@@ -11,24 +11,22 @@ export interface UsageReceipt {
   micros: number;
 }
 
-// Call inside the same IMMEDIATE transaction as the edition/consent and duplicate checks.
-export function reserveUsage(
-  catalog: Catalog,
-  request: {
-    owner: string;
-    key: string;
-    engine: string;
-    location: "local" | "external";
-    now: number;
-    maximum: number;
-    installationCap: number;
-    personalCap: number;
-    lifetime?: boolean;
-    paidBeta?: boolean;
-  },
-) {
+interface Reservation {
+  owner: string;
+  key: string;
+  engine: string;
+  location: "local" | "external";
+  now: number;
+  maximum: number;
+  installationCap: number;
+  personalCap: number;
+  lifetime?: boolean;
+  paidBeta?: boolean;
+}
+// The keyless preflight and the actual reservation must count the same holds.
+export function checkBudget(catalog: Catalog, request: Reservation) {
   const { db } = catalog;
-  const { owner, key, engine, location, now, maximum } = request;
+  const { owner, now, maximum } = request;
   const month = usageMonth(now);
   const period = request.lifetime
     ? "1"
@@ -54,6 +52,14 @@ export function reserveUsage(
       409,
     );
   }
+  return month;
+}
+
+// Call inside the same IMMEDIATE transaction as the edition/consent and duplicate checks.
+export function reserveUsage(catalog: Catalog, request: Reservation) {
+  const month = checkBudget(catalog, request);
+  const { db } = catalog;
+  const { owner, key, engine, location, now, maximum } = request;
   const id = db
     .prepare(
       "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES(?,?,?,'reserved',?)",

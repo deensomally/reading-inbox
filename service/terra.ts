@@ -1,6 +1,7 @@
 import { betaDeadlines, betaModel, type Depth } from "../shared/summary.ts";
 import {
   groundedInstructions,
+  repairReasons,
   groundedSchema,
   type Diagnostic,
 } from "./grounded-summary.ts";
@@ -67,6 +68,19 @@ export function draftEnvelope(input: SummaryInput) {
     "summary",
     groundedSchema(input),
   );
+}
+// Pricing only. Recovery shares the original foreground ceiling without
+// entering the generation or format-repair loop.
+export function foregroundBounds(input: SummaryInput) {
+  const generate = draftEnvelope(input).maximum;
+  const repair = Math.max(
+    ...repairReasons.map(
+      (repair) => draftEnvelope({ ...input, repair }).maximum,
+    ),
+  );
+  const review = maximumReviewCharge(input.depth);
+  const maximum = generate + repair + review;
+  return { generate, repair, review, maximum };
 }
 export function reviewEnvelope(review: PreparedReview) {
   return envelope(

@@ -22,7 +22,6 @@ import {
   type Draft,
 } from "./claim-review.ts";
 import {
-  repairReasons,
   decodeGrounded,
   InvalidSummary,
   repairInstruction,
@@ -36,10 +35,16 @@ import {
   RejectedBeforeInference,
   IncompleteDispatch,
   UnverifiedReceipt,
-  maximumReviewCharge,
+  foregroundBounds,
   type TerraReply,
 } from "./terra.ts";
-import { reserveUsage, settleUsage, usageMonth } from "./ai-ledger.ts";
+import { retainedReview } from "./retained-review.ts";
+import {
+  checkBudget,
+  reserveUsage,
+  settleUsage,
+  usageMonth,
+} from "./ai-ledger.ts";
 import {
   beginDiagnostic,
   recordResponse,
@@ -379,14 +384,7 @@ export class PrivateBeta {
       ...summaryInput(a.paragraphs, depth, a.coverage),
       personalBeta: true,
     };
-    const generate = draftEnvelope(input).maximum;
-    const repair = Math.max(
-      ...repairReasons.map(
-        (repair) => draftEnvelope({ ...input, repair }).maximum,
-      ),
-    );
-    const review = maximumReviewCharge(depth);
-    const maximum = generate + repair + review;
+    const { generate, repair, review, maximum } = foregroundBounds(input);
     const settings = this.settings(owner);
     if (
       settings.estimatedMicros + settings.reservedMicros + maximum >
@@ -428,6 +426,186 @@ export class PrivateBeta {
       plan.generation,
       plan,
     );
+  }
+  private recovery(owner: string, generation: number, held: number) {
+    return retainedReview(
+      this.catalog,
+      owner,
+      generation,
+      held,
+      this.options.bases ?? [],
+      this.now(),
+      this.maxCap,
+    );
+  }
+  private pendingReview(owner: string, generation: number, held: number) {
+    const step = this.recovery(owner, generation, held);
+    // Even a released or reconciled review permanently consumes the attempt.
+    if (
+      this.catalog.db
+        .prepare("SELECT 1 FROM ai_usage WHERE key IN (?,?)")
+        .get(step.reservation.key, step.attempt + "/repair")
+    )
+      throw Error("The retained attempt was already consumed.");
+    checkBudget(this.catalog, step.reservation);
+    return step;
+  }
+  reviewPlan(owner: string, generation: number, held: number) {
+    return this.catalog.transaction(
+      () => this.pendingReview(owner, generation, held).plan,
+    );
+  }
+  // CLI only. No queue, generation loop, repair fallback or retry.
+  async reviewRetained(
+    owner: string,
+    generation: number,
+    held: number,
+    fingerprint: string,
+  ) {
+    const c = this.catalog;
+    const step = c.transaction(() => {
+      const pending = this.pendingReview(owner, generation, held);
+      if (pending.plan.fingerprint !== fingerprint)
+        throw Error("The approved review plan changed.");
+      const credential = this.key();
+      if (!credential) throw failure("key_missing");
+      const usage = reserveUsage(c, pending.reservation);
+      beginDiagnostic(
+        c,
+        usage,
+        pending.plan.article,
+        pending.plan.revision,
+        "review",
+        pending.input,
+        pending.packet.wire,
+        pending.review,
+        pending.recovery,
+      );
+      // Capacity eviction must never remove the original to make room for its review.
+      if (
+        !c.db
+          .prepare("SELECT 1 FROM beta_diagnostics WHERE usage_id=?")
+          .get(generation)
+      )
+        throw Error("No room to retain both private diagnostics.");
+      return { ...pending, usage, credential, phase: "review" as const };
+    });
+    const { article, revision } = step.plan;
+    const reply = await this.dispatch(step, () =>
+      checkSummarySource(
+        c.article(owner, article),
+        revision,
+        processor,
+        this.options.bases ?? [],
+        this.now(),
+        true,
+      ),
+    );
+    return c.transaction(() => {
+      const current = this.recovery(owner, generation, held);
+      if (current.plan.fingerprint !== fingerprint)
+        throw Error("Review inputs changed during dispatch.");
+      const verdict = reply.diagnostic
+        ? "invalid"
+        : assessClaims(current.review, step.review.binding, reply.value);
+      recordOutcome(c, step.usage, {
+        status: "source_review",
+        reason: verdict,
+      });
+      if (verdict === "supported" || verdict === "uncertain") {
+        const summary = {
+          ...current.summary,
+          ...(verdict === "uncertain" && { advisory: true }),
+        };
+        c.db
+          .prepare("INSERT INTO ai_cache VALUES(?,?,?,?)")
+          .run(current.key, article, revision, JSON.stringify(summary));
+      }
+      return {
+        usage: Number(step.usage),
+        verdict,
+        micros: reply.receipt.micros,
+      };
+    });
+  }
+  // Both paths persist the receipt and raw response before assessing any claim.
+  private async dispatch(
+    step: {
+      usage: number | bigint;
+      packet: ReturnType<typeof reviewEnvelope>;
+      credential: string;
+      phase: Phase;
+      input: SummaryInput;
+    },
+    source: () => void,
+  ) {
+    const db = this.catalog.db,
+      depth = step.input.depth;
+    let reply: TerraReply;
+    try {
+      reply = await dispatchTerra(
+        step.packet,
+        step.credential,
+        this.options.transport ?? fetch,
+      );
+    } catch (error) {
+      if (error instanceof IncompleteDispatch) {
+        db.prepare("INSERT INTO ai_validations VALUES(?,?,?,?,?,NULL)").run(
+          step.usage,
+          error.diagnostic,
+          depth,
+          step.phase,
+          step.input.passages.length,
+        );
+        recordOutcome(this.catalog, step.usage, {
+          status: "no_final_response",
+          reason: error.diagnostic,
+        });
+      }
+      if (error instanceof UnverifiedReceipt) {
+        this.catalog.transaction(() => {
+          source();
+          recordResponse(this.catalog, step.usage, {
+            final: error.final,
+            reported: error.reported,
+          });
+          recordOutcome(this.catalog, step.usage, {
+            status: "unverified_receipt",
+            reason: error.code,
+          });
+        });
+      }
+      if (error instanceof RejectedBeforeInference) {
+        this.catalog.transaction(() => {
+          recordOutcome(this.catalog, step.usage, {
+            status: "not_dispatched",
+            reason: error.code,
+          });
+          db.prepare(
+            "UPDATE ai_usage SET state='released',micros=0 WHERE id=?",
+          ).run(step.usage);
+        });
+        if (error.code === "provider_setup") this.setupRejected = true;
+        else this.resumeAt = error.retryAt!;
+      }
+      throw error;
+    }
+    // Commit the receipt even when the draft is unusable, consent changed,
+    // or the source was withdrawn in flight. Never return a partial draft.
+    this.catalog.transaction(() =>
+      settleUsage(this.catalog, step.usage, reply.receipt),
+    );
+    // First commit the exact final output independently of its validation.
+    this.catalog.transaction(() => {
+      source();
+      recordResponse(this.catalog, step.usage, {
+        final: reply.final,
+        receipt: reply.receipt,
+        metering: reply.metering,
+        diagnostic: reply.diagnostic,
+      });
+    });
+    return reply;
   }
   private async generate(
     owner: string,
@@ -548,70 +726,7 @@ export class PrivateBeta {
         };
       });
       if (step.kind === "cached") return step.summary;
-      let reply: TerraReply;
-      try {
-        reply = await dispatchTerra(
-          step.packet,
-          step.credential,
-          this.options.transport ?? fetch,
-        );
-      } catch (error) {
-        if (error instanceof IncompleteDispatch) {
-          db.prepare("INSERT INTO ai_validations VALUES(?,?,?,?,?,NULL)").run(
-            step.usage,
-            error.diagnostic,
-            depth,
-            step.phase,
-            step.input.passages.length,
-          );
-          recordOutcome(this.catalog, step.usage, {
-            status: "no_final_response",
-            reason: error.diagnostic,
-          });
-        }
-        if (error instanceof UnverifiedReceipt) {
-          this.catalog.transaction(() => {
-            source();
-            recordResponse(this.catalog, step.usage, {
-              final: error.final,
-              reported: error.reported,
-            });
-            recordOutcome(this.catalog, step.usage, {
-              status: "unverified_receipt",
-              reason: error.code,
-            });
-          });
-        }
-        if (error instanceof RejectedBeforeInference) {
-          this.catalog.transaction(() => {
-            recordOutcome(this.catalog, step.usage, {
-              status: "not_dispatched",
-              reason: error.code,
-            });
-            db.prepare(
-              "UPDATE ai_usage SET state='released',micros=0 WHERE id=?",
-            ).run(step.usage);
-          });
-          if (error.code === "provider_setup") this.setupRejected = true;
-          else this.resumeAt = error.retryAt!;
-        }
-        throw error;
-      }
-      // Commit the receipt even when the draft is unusable, consent changed,
-      // or the source was withdrawn in flight. Never return a partial draft.
-      this.catalog.transaction(() =>
-        settleUsage(this.catalog, step.usage, reply.receipt),
-      );
-      // First commit the exact final output independently of its validation.
-      this.catalog.transaction(() => {
-        source();
-        recordResponse(this.catalog, step.usage, {
-          final: reply.final,
-          receipt: reply.receipt,
-          metering: reply.metering,
-          diagnostic: reply.diagnostic,
-        });
-      });
+      const reply = await this.dispatch(step, source);
       const outcome = this.catalog.transaction(() => {
         let a: ReturnType<typeof source>;
         try {

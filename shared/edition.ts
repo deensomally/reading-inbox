@@ -60,7 +60,13 @@ const editionClaims = [
 ];
 
 export function describesEdition(text: string): boolean {
-  return editionClaims.some((rule) => rule.test(text));
+  // A leading scope says where the claim applies, not how much was collected.
+  // Check the rest, including any explicit coverage claim. Never edit the prose.
+  const rest = text.replace(
+    /^In the available text(?:,\s+|['’]s\s+)(?=\S)/iu,
+    "",
+  );
+  return editionClaims.some((rule) => rule.test(rest));
 }
 
 export function displayableSummary(

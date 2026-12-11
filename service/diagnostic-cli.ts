@@ -43,13 +43,33 @@ try {
           : { stored: record.outcome, replayed: replayDiagnostic(record) };
     }
   } else if (
+    (action === "review-plan" && args.length === 2) ||
+    (action === "review" &&
+      args.length === 4 &&
+      /^[0-9a-f]{64}$/.test(args[2]) &&
+      args[3] === "--approve-once")
+  ) {
+    const [generation, held] = args.slice(0, 2).map(Number);
+    if (![generation, held].every((id) => Number.isSafeInteger(id) && id > 0))
+      throw Error(
+        "Supply the retained generation ID and original held ledger ID.",
+      );
+    const beta = new PrivateBeta(catalog, {
+      bases: readProcessingBases(config.directory),
+      key: () => (action === "review" ? process.env.OPENAI_API_KEY : undefined),
+    });
+    output =
+      action === "review-plan"
+        ? beta.reviewPlan("local", generation, held)
+        : await beta.reviewRetained("local", generation, held, args[2]);
+  } else if (
     (action === "plan" && args.length === 3) ||
     (action === "run" && args.length === 5 && args[4] === "--approve-once")
   ) {
     const [article, revision, held, ceiling] = args;
     if (!/^[0-9a-f]{64}$/.test(revision) || !/^[1-9]\d*$/.test(held))
       throw Error("Supply the exact revision and original held ledger ID.");
-    // Only the explicit run action may obtain a credential or dispatch.
+    // Planning never reads a credential or dispatches.
     const beta = new PrivateBeta(catalog, {
       bases: readProcessingBases(config.directory),
       key: () => (action === "run" ? process.env.OPENAI_API_KEY : undefined),
@@ -71,7 +91,7 @@ try {
     }
   } else
     throw Error(
-      "Use list, inspect|replay|delete LEDGER_ID, plan ARTICLE REVISION HELD_ID, or run ARTICLE REVISION HELD_ID MAX_USD_MICROS --approve-once.",
+      "Use list, inspect|replay|delete LEDGER_ID, plan ARTICLE REVISION HELD_ID, run ARTICLE REVISION HELD_ID MAX_USD_MICROS --approve-once, review-plan GENERATION HELD_ID, or review GENERATION HELD_ID FINGERPRINT --approve-once.",
     );
   console.log(JSON.stringify(output, null, 2));
 } catch (error) {

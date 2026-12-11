@@ -110,6 +110,7 @@ export async function ownerPreview(
     port,
     url: "http://localhost:" + port,
     testSource,
+    catalog: () => db,
     publisher: publisherSite,
     start,
     stop,
