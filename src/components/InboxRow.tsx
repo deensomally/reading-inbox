@@ -1,3 +1,4 @@
+import { betaEngine } from "../../shared/summary";
 import { memo, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useLibrary } from "../data/library-context";
@@ -55,7 +56,12 @@ export const InboxRow = memo(function InboxRow({
   showLength,
 }: {
   row: Row;
-  essence?: { coverage: string; paragraphs: readonly string[] };
+  essence?: {
+    coverage: string;
+    paragraphs: readonly string[];
+    engine?: string;
+    advisory?: boolean;
+  };
   selected: boolean;
   live: boolean;
   collection: Collection;
@@ -89,7 +95,15 @@ export const InboxRow = memo(function InboxRow({
         <h2>{a.title}</h2>
         {essence && (
           <p className="inbox-essence">
-            <small>Essence · </small>
+            <small>
+              {essence.engine === betaEngine
+                ? "AI Essence · Personal beta"
+                : live && essence.engine?.startsWith("simulation/")
+                  ? "Simulated Essence"
+                  : "Essence"}{" "}
+              ·{" "}
+            </small>
+            {essence.advisory && <small>Uncertain source review · </small>}
             {label && <small>{label} · </small>}
             {essence.paragraphs[0]}
           </p>

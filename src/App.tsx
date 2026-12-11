@@ -1,3 +1,6 @@
+import { betaEngine, summaryDepths, type DepthIntent } from "../shared/summary";
+import { readableEdition } from "../shared/edition";
+import { usefulDepth } from "../shared/reading-depth";
 import {
   useEffect,
   useLayoutEffect,
@@ -139,7 +142,14 @@ function LiveWorkspace({ hash }: { hash: string }) {
     [pairing?.libraryId],
   );
   const collector = useCollector(library, session);
-  if (pairing === undefined)
+  const personalBeta = useLiveQuery(async () => {
+    const [mode, previous] = await library.summaryConfig.bulkGet([
+      "reader",
+      "active",
+    ]);
+    return (mode ?? previous)?.engine === betaEngine;
+  }, [library]);
+  if (pairing === undefined || personalBeta === undefined)
     return (
       <main className="fallback" role="status">
         Opening your subscriptions…
@@ -150,7 +160,7 @@ function LiveWorkspace({ hash }: { hash: string }) {
       key={library.name}
       hash={hash}
       library={library}
-      feeds={{ collector, library, paired: !!pairing }}
+      feeds={{ collector, library, paired: !!pairing, personalBeta }}
     />
   );
 }
@@ -161,10 +171,22 @@ function Workspace({
 }: {
   hash: string;
   library: Library;
-  feeds?: { collector: Collector; library: LiveLibrary; paired: boolean };
+  feeds?: {
+    collector: Collector;
+    library: LiveLibrary;
+    paired: boolean;
+    personalBeta: boolean;
+  };
 }) {
   const live = !!feeds;
-  const { collection, id, stage, publisher, discussion } = route(hash);
+  const {
+    collection,
+    id,
+    stage: requested,
+    intent,
+    publisher,
+    discussion,
+  } = route(hash);
   // A browser may discard the reader tab on mobile. Keep its return context
   // in this history entry, scoped to the local library and outside the URL.
   const remembered: ListContext | undefined = history.state?.listContext;
@@ -299,6 +321,38 @@ function Workspace({
     selected && article?.id === selected.a.id
       ? { a: article, s: selected.s }
       : undefined;
+  const adaptive = !!feeds?.personalBeta && !publisherPassagesOnly;
+  const limitDepth = useMemo(
+    () =>
+      adaptive &&
+      article?.id === id &&
+      article?.permissions.summarise &&
+      readableEdition(article) &&
+      article.blocks.length
+        ? usefulDepth(
+            article.blocks.flatMap((b) =>
+              b.kind === "paragraph" ? [b.text] : [],
+            ),
+          )
+        : undefined,
+    [adaptive, article, id],
+  );
+  const stage =
+    !intent &&
+    limitDepth &&
+    requested !== "original" &&
+    summaryDepths.indexOf(requested) > summaryDepths.indexOf(limitDepth)
+      ? limitDepth
+      : requested;
+  useEffect(() => {
+    if (id && stage !== requested)
+      navigate(
+        readerUrl(collection, id, stage, live),
+        true,
+        !!history.state?.fromList,
+        history.state?.listContext,
+      );
+  }, [collection, id, stage, requested, live]);
   const ready = loaded && !!page;
   useEffect(() => {
     const pane = list.current;
@@ -338,7 +392,7 @@ function Workspace({
     clearTimeout(noticeTimer.current);
     noticeTimer.current = window.setTimeout(() => setMessage(""), 2700);
   }
-  function open(articleId: string, s: Stage) {
+  function open(articleId: string, s: Stage, intent?: DepthIntent) {
     if (articleId !== id) {
       origin.current = articleId;
       if (list.current)
@@ -348,7 +402,7 @@ function Workspace({
         );
     }
     navigate(
-      readerUrl(collection, articleId, s, live),
+      readerUrl(collection, articleId, s, live, intent),
       !!id,
       !id || !!history.state?.fromList,
       { library: library.name, collection, options, limit, groupLimits },
@@ -642,6 +696,8 @@ function Workspace({
             {current ? (
               <Reader
                 key={current.a.id + "/" + (id ? stage : "preview")}
+                limitDepth={limitDepth}
+                intent={intent}
                 liveSummary={feeds?.collector.summary}
                 checkOriginal={feeds?.collector.checkOriginal}
                 offline={offline}
@@ -649,7 +705,7 @@ function Workspace({
                 state={current.s}
                 stage={id ? stage : undefined}
                 onBack={back}
-                onStage={(s) => open(current.a.id, s)}
+                onStage={(s, choice) => open(current.a.id, s, choice)}
                 notify={notify}
               />
             ) : (

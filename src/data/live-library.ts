@@ -1,4 +1,5 @@
 import { type Table } from "dexie";
+import { betaEngine } from "../../shared/summary";
 import { debianReview } from "../../shared/reviewed-article";
 import { Library } from "./store";
 import type { Article } from "./model";
@@ -231,13 +232,23 @@ export async function collect(library: LiveLibrary, client: Client) {
         await library.outbox.update(op.seq!, { error: err.message });
       }
     }
-    const subscriptions = await client.request<{ items: Subscription[] }>(
-      "subscriptions",
+    const subscriptions = await client.request<{
+      items: Subscription[];
+      personalBeta?: boolean;
+    }>("subscriptions");
+    await library.transaction(
+      "rw",
+      library.subscriptions,
+      library.summaryConfig,
+      async () => {
+        await library.summaryConfig.put({
+          id: "reader",
+          engine: subscriptions.personalBeta ? betaEngine : "standard",
+        });
+        await library.subscriptions.clear();
+        await library.subscriptions.bulkPut(subscriptions.items);
+      },
     );
-    await library.transaction("rw", library.subscriptions, async () => {
-      await library.subscriptions.clear();
-      await library.subscriptions.bulkPut(subscriptions.items);
-    });
     let reset = false;
     while (true) {
       const prior = await library.checkpoint.get("delivery");

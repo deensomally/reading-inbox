@@ -1,25 +1,16 @@
-import { depthKey } from "./inbox-essences";
+import { depthKey, rememberSummary, engineKey } from "./summary-cache";
 import { displayableSummary, readableEdition } from "../../shared/edition";
 import { ServiceError, type BrowserSession } from "./connection";
 import type { LiveLibrary } from "./live-library";
 import type { Article } from "./model";
-import type { StageSummary, Depth } from "../../shared/summary";
-const keyFor = (a: Article, depth: Depth, engine: string) =>
-  JSON.stringify([
-    "subscription-summary",
-    a.id,
-    a.bodyHash,
-    a.coverage,
-    depth,
-    engine,
-  ]);
-
+import type { StageSummary, Depth, DepthIntent } from "../../shared/summary";
 export async function liveStageSummary(
   db: LiveLibrary,
   session: Pick<BrowserSession, "request">,
   a: Article,
   depth: Depth,
   offline: boolean,
+  intent?: DepthIntent,
 ): Promise<StageSummary> {
   async function permitted() {
     const current = await db.articles.get(a.id);
@@ -37,12 +28,18 @@ export async function liveStageSummary(
       );
   }
   await permitted();
+  let unavailable: ServiceError | undefined;
   if (!offline) {
     try {
       const result = await session.request<StageSummary>(
         "articles/" + encodeURIComponent(a.sourceKey) + "/summary",
         "POST",
-        { revision: a.bodyHash, depth },
+        {
+          revision: a.bodyHash,
+          depth,
+          ...(intent === "cached" && { cachedOnly: true }),
+          ...(intent === "detail" && { moreDetail: true }),
+        },
       );
       if (
         !displayableSummary(
@@ -62,17 +59,24 @@ export async function liveStageSummary(
         async () => {
           await permitted();
           await db.summaryConfig.put({ id: "active", engine: result.engine });
-          await db.summaries.put({
-            key: depthKey(a.id, depth),
-            articleId: a.id,
-            paragraphs: result.paragraphs,
-            summary: result,
-          });
+          await rememberSummary(db, a.id, result);
         },
       );
       return result;
     } catch (e) {
-      if (!(e instanceof ServiceError && e.status === 0)) {
+      if (
+        e instanceof ServiceError &&
+        (e.status === 0 ||
+          [
+            "disabled",
+            "budget",
+            "key_missing",
+            "local_only",
+            "cache_miss",
+          ].includes(e.code))
+      ) {
+        if (e.status !== 0) unavailable = e;
+      } else {
         if (
           e instanceof ServiceError &&
           ["ineligible", "edition_changed", "not_found"].includes(e.code)
@@ -91,14 +95,23 @@ export async function liveStageSummary(
       await permitted();
       const config = await db.summaryConfig.get("active");
       const recent = await db.summaries.get(depthKey(a.id, depth));
-      const hit = displayableSummary(
+      let hit = displayableSummary(
         recent?.summary,
         a.bodyHash,
         a.coverage,
         depth,
       )
         ? recent
-        : config && (await db.summaries.get(keyFor(a, depth, config.engine)));
+        : config && a.coverage !== "missing"
+          ? await db.summaries.get(
+              engineKey(a.id, {
+                revision: a.bodyHash,
+                coverage: a.coverage,
+                depth,
+                engine: config.engine,
+              }),
+            )
+          : undefined;
       if (
         !displayableSummary(
           hit?.summary,
@@ -108,8 +121,33 @@ export async function liveStageSummary(
           a.blocks.length,
         )
       )
-        throw Error(
-          "This depth is not cached. Reconnect to the feed service, or read the retained Original.",
+        hit = await db.summaries
+          .where("articleId")
+          .equals(a.id)
+          .filter((row) =>
+            displayableSummary(
+              row.summary,
+              a.bodyHash,
+              a.coverage,
+              depth,
+              a.blocks.length,
+            ),
+          )
+          .first();
+      if (
+        !displayableSummary(
+          hit?.summary,
+          a.bodyHash,
+          a.coverage,
+          depth,
+          a.blocks.length,
+        )
+      )
+        throw (
+          unavailable ??
+          Error(
+            "This depth is not cached. Reconnect to the feed service, or read the retained Original.",
+          )
         );
       return hit.summary;
     },

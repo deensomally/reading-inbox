@@ -1,3 +1,4 @@
+import type { DepthIntent } from "../shared/summary";
 import type { SearchOptions } from "./data/search";
 import { useSyncExternalStore } from "react";
 import { collections, stages, type Stage, type Collection } from "./data/model";
@@ -13,19 +14,29 @@ export function route(hash: string) {
   const [section, id, depth] = live ? parts.slice(1) : parts;
   const collection =
     collections.find((c) => c.toLowerCase() === section) ?? "Inbox";
+  const intent: DepthIntent | undefined =
+    live && (parts[4] === "cached" || parts[4] === "detail")
+      ? parts[4]
+      : undefined;
   return {
     collection,
     live,
     id,
     stage: stages.find((s) => s === depth) ?? "essence",
+    intent,
     publisher: section === "publisher",
     discussion: depth === "discussion",
   };
 }
 export const listUrl = (collection: Collection, live = false) =>
   (live ? "#/subscriptions/" : "#/") + collection.toLowerCase();
-export const readerUrl = (c: Collection, id: string, s: Stage, live = false) =>
-  listUrl(c, live) + "/" + id + "/" + s;
+export const readerUrl = (
+  c: Collection,
+  id: string,
+  s: Stage,
+  live = false,
+  intent?: DepthIntent,
+) => listUrl(c, live) + "/" + id + "/" + s + (intent ? "/" + intent : "");
 export interface ListContext {
   library: string;
   collection: Collection;

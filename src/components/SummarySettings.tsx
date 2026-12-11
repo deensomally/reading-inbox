@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AISettings } from "../../shared/summary";
+import { betaModel, betaPolicy, type AISettings } from "../../shared/summary";
 import type { BrowserSession } from "../data/connection";
 import type { LiveLibrary } from "../data/live-library";
 export function SummarySettings({
@@ -12,6 +12,7 @@ export function SummarySettings({
   const [settings, setSettings] = useState<AISettings>();
   const [enabled, setEnabled] = useState(true),
     [limit, setLimit] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -42,9 +43,19 @@ export function SummarySettings({
       const s = await session.request<AISettings>("ai", "POST", {
         enabled,
         capCents: Math.round(Number(limit) * 100),
+        ...(settings?.beta &&
+          enabled &&
+          (agreed || settings.enabled) && { approval: betaPolicy }),
       });
       setSettings(s);
-      setMessage("Summary settings saved.");
+      setAgreed(false);
+      setMessage(
+        s.beta
+          ? s.enabled
+            ? "Paid personal beta enabled."
+            : "Paid generation is off."
+          : "Summary settings saved.",
+      );
     } catch (e) {
       setMessage(
         e instanceof Error ? e.message : "Settings could not be saved.",
@@ -57,10 +68,39 @@ export function SummarySettings({
     <details className="discussion">
       <summary>AI summary settings</summary>
       <div>
-        <p>
-          The running feed service prepares inbox Essences, newest articles
-          first. Opening a headline requests Brief.
-        </p>
+        {settings?.beta ? (
+          <>
+            <h3>Experimental personal AI beta</h3>
+            <p>
+              OpenAI · {betaModel} · medium reasoning. Generated answers can be
+              wrong. Compare the supporting passages with Original.
+            </p>
+            <p>
+              The service sends permitted article passages for generation. A
+              second request sends the passages, headline, author, publication
+              and draft for source review. Local-only articles keep their
+              publisher passage or Original.
+            </p>
+            <p>
+              With paid AI on, new deliveries and revisions get an Essence while
+              the service runs. A new subscription’s first delivery counts too.
+              Older editions stay on demand. Brief and Understanding run when
+              selected on editions with enough distinct detail.
+            </p>
+            <p>
+              Standard API pricing used here is $1 per million input tokens and
+              $5 per million output tokens including reasoning. A depth with
+              3,000 input and 1,200 output tokens across both calls costs about
+              $0.009. A formatting repair costs extra. All calls share your
+              monthly cap.
+            </p>
+          </>
+        ) : (
+          <p>
+            The running feed service prepares inbox Essences, newest articles
+            first. Opening a headline requests Brief.
+          </p>
+        )}
         {settings && (
           <form
             onSubmit={(e) => {
@@ -71,17 +111,31 @@ export function SummarySettings({
             <label>
               <input
                 type="checkbox"
+                disabled={
+                  !!settings.beta && !settings.beta.keyPresent && !enabled
+                }
                 checked={enabled}
                 onChange={(e) => setEnabled(e.target.checked)}
               />{" "}
-              Enable new summaries
+              {settings.beta
+                ? "Enable paid AI generation"
+                : "Enable new summaries"}
             </label>
+            {settings.beta && !settings.beta.keyPresent && (
+              <p>
+                Set OPENAI_API_KEY on the feed service and restart it to enable
+                paid generation.
+              </p>
+            )}
             <p>Cached depths remain available when generation is off.</p>
             <label>
               Monthly limit (USD){" "}
               <input
                 type="number"
                 min="0"
+                max={
+                  settings.beta ? settings.beta.maxCapCents / 100 : undefined
+                }
                 step="0.01"
                 required
                 value={limit}
@@ -97,6 +151,49 @@ export function SummarySettings({
                 ? "Simulation charges are $0."
                 : "Usage reflects the configured providers."}
             </p>
+            {settings.beta && (
+              <>
+                <p>
+                  {settings.beta.historical} older{" "}
+                  {settings.beta.historical === 1 ? "edition" : "editions"} on
+                  demand · {settings.beta.pending} queued or in progress ·{" "}
+                  {settings.beta.budgetDeferred} waiting for budget ·{" "}
+                  {settings.beta.unavailable} other deferred or unavailable.
+                </p>
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={async () => {
+                    try {
+                      const current = await session.request<AISettings>("ai");
+                      setSettings(current);
+                      setEnabled(current.enabled);
+                      setLimit((current.capCents / 100).toFixed(2));
+                      setAgreed(false);
+                      setMessage("Usage refreshed.");
+                    } catch {
+                      setMessage("Reconnect to refresh usage.");
+                    }
+                  }}
+                >
+                  Refresh usage
+                </button>
+                {enabled && !settings.enabled && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      required
+                      checked={agreed}
+                      onChange={(e) => setAgreed(e.target.checked)}
+                    />{" "}
+                    I approve paid OpenAI requests up to this monthly cap and
+                    confirm that API data sharing for training is off. OpenAI
+                    response storage is off. Standard abuse-monitoring retention
+                    can be up to 30 days.
+                  </label>
+                )}
+              </>
+            )}
             {settings.capCents > 0 &&
               settings.estimatedMicros + settings.reservedMicros >=
                 settings.capCents * 8000 && (
@@ -104,8 +201,17 @@ export function SummarySettings({
                   At least 80% of this month’s budget is used or reserved.
                 </p>
               )}
-            <button type="submit" className="secondary" disabled={busy}>
-              Save summary settings
+            <button
+              type="submit"
+              className="secondary"
+              disabled={
+                busy ||
+                (!!settings.beta && enabled && !settings.enabled && !agreed)
+              }
+            >
+              {settings.beta && enabled && !settings.enabled
+                ? "Activate paid personal beta"
+                : "Save summary settings"}
             </button>
           </form>
         )}

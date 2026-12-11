@@ -159,7 +159,9 @@ export class Catalog {
           version !== 5 &&
           version !== 6 &&
           version !== 7 &&
-          version !== 8
+          version !== 8 &&
+          version !== 9 &&
+          version !== 10
         )
           throw new Error("Unsupported Reading Box service database version.");
         if (version < 2)
@@ -233,6 +235,48 @@ export class Catalog {
             phase TEXT NOT NULL, passage_count INTEGER NOT NULL, paragraph_count INTEGER);
             CREATE INDEX IF NOT EXISTS ai_key_state ON ai_usage(key,state);
             PRAGMA user_version=8;`);
+        if (version < 9) {
+          if (
+            !this.db
+              .prepare("PRAGMA table_info(essence_jobs)")
+              .all()
+              .some((c) => c.name === "change_seq")
+          )
+            this.db.exec(
+              "ALTER TABLE essence_jobs ADD COLUMN change_seq INTEGER NOT NULL DEFAULT 0",
+            );
+          this.db.exec(`
+            CREATE TABLE IF NOT EXISTS beta_preferences(owner TEXT PRIMARY KEY, enabled INTEGER NOT NULL, cap_cents INTEGER NOT NULL, after_seq INTEGER NOT NULL, policy TEXT NOT NULL, generation INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS beta_work(key TEXT PRIMARY KEY, article_id TEXT NOT NULL REFERENCES articles(id), revision TEXT NOT NULL, phase TEXT NOT NULL, detail TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS beta_work_article ON beta_work(article_id);
+            CREATE INDEX IF NOT EXISTS beta_essence_changes ON essence_jobs(owner,change_seq) WHERE preview IS NULL;
+            DROP TRIGGER IF EXISTS queue_essence;
+            CREATE TRIGGER queue_essence AFTER INSERT ON changes
+              WHEN json_extract(NEW.metadata,'$.revision') IS NOT (
+                SELECT json_extract(metadata,'$.revision') FROM changes
+                WHERE article_id=NEW.article_id AND seq<NEW.seq ORDER BY seq DESC LIMIT 1)
+              BEGIN
+              INSERT OR REPLACE INTO essence_jobs(article_id,owner,priority,change_seq)
+                SELECT NEW.article_id,owner,NEW.sort_at,NEW.seq FROM feeds WHERE id=NEW.feed_id;
+              DELETE FROM beta_work WHERE article_id=NEW.article_id AND revision!=json_extract(NEW.metadata,'$.revision');
+            END;
+            PRAGMA user_version=9;`);
+        }
+        if (version < 10)
+          this.db.exec(`
+          CREATE TABLE IF NOT EXISTS beta_diagnostics(
+            usage_id INTEGER PRIMARY KEY REFERENCES ai_usage(id), article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            revision TEXT NOT NULL, created INTEGER NOT NULL, depth TEXT NOT NULL, phase TEXT NOT NULL,
+            request TEXT NOT NULL, response TEXT, outcome TEXT NOT NULL);
+          CREATE TRIGGER IF NOT EXISTS purge_beta_diagnostics AFTER INSERT ON changes BEGIN
+            DELETE FROM beta_diagnostics WHERE article_id=NEW.article_id AND
+              (revision IS NOT json_extract(NEW.metadata,'$.revision') OR json_extract(NEW.metadata,'$.withdrawn') OR
+              json_extract(NEW.metadata,'$.permissions.retain') IS NOT 1 OR json_extract(NEW.metadata,'$.permissions.display') IS NOT 1);
+          END;
+          PRAGMA user_version=10;`);
+        this.db
+          .prepare("DELETE FROM beta_diagnostics WHERE created < ?")
+          .run(Date.now() - 7 * 86400000);
       });
       this.key = Buffer.from(
         String(

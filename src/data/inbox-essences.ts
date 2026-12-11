@@ -7,8 +7,8 @@ import type { StageSummary } from "../../shared/summary";
 import { displayableSummary } from "../../shared/edition";
 import type { Coverage } from "../../shared/summary";
 
-export const depthKey = (id: string, depth: string) =>
-  JSON.stringify(["last-summary", id, depth]);
+import { depthKey, rememberSummary } from "./summary-cache";
+export { depthKey } from "./summary-cache";
 
 // Only fetch completed summaries for the displayed result page. A slow service
 // never holds up the metadata query, first paint, keyboard navigation or Back.
@@ -92,12 +92,7 @@ export function useInboxEssences(
                   current.editionCoverage === summary.coverage &&
                   current.summarySource === id
                 )
-                  await library.summaries.put({
-                    key,
-                    articleId: ref[0],
-                    summary,
-                    paragraphs: summary.paragraphs,
-                  });
+                  await rememberSummary(library, ref[0], summary);
               }
             },
           );

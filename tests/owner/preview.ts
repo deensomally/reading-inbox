@@ -1,3 +1,4 @@
+import type { BetaOptions } from "../../service/private-beta.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,6 +17,7 @@ export async function ownerPreview(
   usePublicNetwork = false,
   readerDirectory = "dist",
   releasedService?: string,
+  releasedPassages = false,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "reading-box-owner-"));
   const publisherSite = await publisher();
@@ -60,7 +62,8 @@ export async function ownerPreview(
   if (!address || typeof address === "string") throw Error("No reader port");
   const port = address.port;
   let now = Date.now(),
-    passagesOnly = false,
+    passagesOnly = releasedPassages,
+    privateBeta: BetaOptions | undefined,
     db: Catalog,
     service: ReturnType<typeof feedApp> | undefined;
   async function start() {
@@ -84,6 +87,7 @@ export async function ownerPreview(
     service = makeApp(db, {
       readerPort: port,
       passagesOnly,
+      privateBeta,
       proofs,
       ...(!usePublicNetwork && {
         proofs: new Map([...proofs, riverProof]),
@@ -106,14 +110,20 @@ export async function ownerPreview(
     port,
     url: "http://localhost:" + port,
     testSource,
+    catalog: () => db,
     publisher: publisherSite,
     start,
     stop,
-    async upgradeService(advanceClock = false, usePassages = false) {
+    async upgradeService(
+      advanceClock = false,
+      usePassages = false,
+      beta?: BetaOptions,
+    ) {
       await stop();
       if (advanceClock) now += INTERVAL + 1;
       releasedService = undefined;
       passagesOnly = usePassages;
+      privateBeta = beta;
       await start();
     },
     setNotebookPageStatus(status: 200 | 403 | 503) {

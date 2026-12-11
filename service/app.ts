@@ -1,3 +1,4 @@
+import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
 import { EssenceQueue } from "./essence-queue.ts";
 import { Summaries, type AIOptions } from "./summaries.ts";
 import { summaryDepths, type Depth } from "../shared/summary.ts";
@@ -32,6 +33,7 @@ export function feedApp(
     readerPort?: number;
     ai?: AIOptions;
     passagesOnly?: boolean;
+    privateBeta?: BetaOptions;
   } = {},
 ) {
   const app = Fastify({
@@ -43,7 +45,10 @@ export function feedApp(
   });
   catalog.applyPublisherTerms(options.terms ?? new Map());
   const poller = new Poller(catalog, options);
-  const summaries = new Summaries(catalog, { now: options.now, ...options.ai });
+  const summaries =
+    options.privateBeta && !options.passagesOnly
+      ? new PrivateBeta(catalog, { now: options.now, ...options.privateBeta })
+      : new Summaries(catalog, { now: options.now, ...options.ai });
   const essences = options.passagesOnly
     ? undefined
     : new EssenceQueue(catalog, summaries, options.now);
@@ -246,7 +251,7 @@ export function feedApp(
     const settings = summaries.settings(req.installation);
     return options.passagesOnly ? { ...settings, enabled: false } : settings;
   });
-  app.post<{ Body: { enabled: boolean; capCents: number } }>(
+  app.post<{ Body: { enabled: boolean; capCents: number; approval?: string } }>(
     "/api/ai",
     {
       schema: {
@@ -256,6 +261,7 @@ export function feedApp(
           required: ["enabled", "capCents"],
           properties: {
             enabled: { type: "boolean" },
+            approval: { type: "string", maxLength: 64 },
             capCents: { type: "integer", minimum: 0, maximum: 1000000 },
           },
         },
@@ -267,6 +273,7 @@ export function feedApp(
         req.installation,
         req.body.enabled,
         req.body.capCents,
+        req.body.approval,
       );
     },
   );
@@ -290,7 +297,15 @@ export function feedApp(
     },
     async (req) => essences?.previews(req.installation, req.body.ids) ?? [],
   );
-  app.post<{ Params: Id; Body: { revision: string; depth: Depth } }>(
+  app.post<{
+    Params: Id;
+    Body: {
+      revision: string;
+      depth: Depth;
+      cachedOnly?: boolean;
+      moreDetail?: boolean;
+    };
+  }>(
     "/api/articles/:id/summary",
     {
       schema: {
@@ -301,12 +316,33 @@ export function feedApp(
           properties: {
             revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
             depth: { enum: summaryDepths },
+            cachedOnly: { type: "boolean" },
+            moreDetail: { type: "boolean" },
           },
         },
       },
     },
     async (req) => {
       requireSummaries();
+      if (
+        req.body.cachedOnly ||
+        (req.body.moreDetail && summaries instanceof PrivateBeta)
+      ) {
+        if (!(summaries instanceof PrivateBeta))
+          throw new FeedError(
+            "cache_miss",
+            "Cached personal beta summaries require the personal beta service.",
+            409,
+          );
+        return summaries.request(
+          req.installation,
+          req.params.id,
+          req.body.revision,
+          req.body.depth,
+          false,
+          req.body.cachedOnly ? "cached" : "detail",
+        );
+      }
       return summaries.request(
         req.installation,
         req.params.id,
@@ -342,6 +378,7 @@ export function feedApp(
   );
   app.get("/api/subscriptions", async (req) => ({
     items: catalog.subscriptions(req.installation),
+    personalBeta: summaries instanceof PrivateBeta,
   }));
   app.post<{ Body: { url: string } }>(
     "/api/subscriptions",

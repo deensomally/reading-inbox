@@ -174,6 +174,40 @@ describe("edition metadata and independent claim review", () => {
       }),
     ).toBe("Publisher only");
   });
+  it.each([
+    ["In the available text, the wait may vary by season.", true],
+    ["In the available text’s account, the wait may vary by season.", true],
+    ["In the available text's account, the wait may vary by season.", true],
+    ["In the excerpt’s account, the wait may vary by season.", false],
+    ["In the available text, this article is complete.", false],
+    ["In the available text, only part of the source is available.", false],
+    ["In the available text’s account, this text is an excerpt.", false],
+    ["The available text is incomplete.", false],
+    ["In the available text, the full article gives the reason.", false],
+  ] as const)(
+    "applies the same source scope during validation and offline display: %s",
+    (text, allowed) => {
+      const scoped = { ...edition, coverage: "unverified" as const };
+      const candidate = { ...draft, paragraphs: [text] };
+      const check = () =>
+        prepareClaimReview(scoped, "essence", candidate, true);
+      if (allowed) expect(check()!.packet.units[0].text).toBe(text);
+      else expect(check).toThrow(/edition_narration/);
+      const cached: StageSummary = {
+        ...candidate,
+        coverage: scoped.coverage,
+        revision: scoped.revision,
+        depth: "essence",
+        engine: "simulation/test",
+      };
+      expect(
+        displayableSummary(cached, "one", "unverified", "essence", 2),
+      ).toBe(allowed);
+      expect(displayableSummary(cached, "one", "complete", "essence", 2)).toBe(
+        false,
+      );
+    },
+  );
   it("rejects prose that declares edition coverage and honours the application revision on cached hits", () => {
     for (const p of [
       "The excerpt satirically argues for early closing.",

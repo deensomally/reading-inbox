@@ -1,3 +1,4 @@
+import { verifyPrivateBeta } from "./upgrade/private-beta.ts";
 import {
   verifySummaryUpgrade,
   verifyInboxUpgrade,
@@ -239,6 +240,15 @@ try {
     );
   } finally {
     await passagePage.close();
+  }
+  const betaPage = await context.newPage();
+  try {
+    await verifyPrivateBeta(betaPage, forward);
+    console.log(
+      "Android personal beta activation, background Essence and offline depths passed",
+    );
+  } finally {
+    await betaPage.close();
   }
   await context.close();
 } finally {

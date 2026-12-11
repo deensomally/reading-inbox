@@ -1,6 +1,16 @@
 export const summaryDepths = ["essence", "brief", "understanding"] as const;
+export type DepthIntent = "detail" | "cached";
 export type Depth = (typeof summaryDepths)[number];
 export type Coverage = "complete" | "excerpt" | "unverified";
+export const betaModel = "gpt-6.1-terra";
+// Each metered phase has both an inactivity limit and an absolute deadline.
+export const betaDeadlines = {
+  essence: { idle: 55000, total: 75000 },
+  brief: { idle: 55000, total: 90000 },
+  understanding: { idle: 90000, total: 120000 },
+} as const;
+export const betaPolicy = "personal-beta-1";
+export const betaEngine = "openai/" + betaModel + "/medium/" + betaPolicy;
 export interface StageSummary {
   depth: Depth;
   revision: string;
@@ -8,6 +18,7 @@ export interface StageSummary {
   engine: string;
   paragraphs: string[];
   evidence: number[][];
+  advisory?: boolean;
 }
 export interface AISettings {
   enabled: boolean;
@@ -18,4 +29,12 @@ export interface AISettings {
   outputTokens: number;
   estimatedMicros: number;
   reservedMicros: number;
+  beta?: {
+    keyPresent: boolean;
+    maxCapCents: number;
+    historical: number;
+    pending: number;
+    budgetDeferred: number;
+    unavailable: number;
+  };
 }

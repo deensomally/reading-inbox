@@ -85,7 +85,7 @@ if (
       console.table(
         db.db
           .prepare(
-            "SELECT u.id,u.month,r.engine,u.state,u.micros,u.input_tokens,u.output_tokens,r.reference,r.started,r.reconciled FROM ai_usage u JOIN ai_receipts r ON r.usage_id=u.id ORDER BY u.id DESC LIMIT 100",
+            "SELECT u.id,u.month,r.engine,u.state,u.micros,u.input_tokens,u.output_tokens,r.reference,r.started,r.reconciled,v.depth,v.phase,v.reason FROM ai_usage u JOIN ai_receipts r ON r.usage_id=u.id LEFT JOIN ai_validations v ON v.usage_id=u.id ORDER BY u.id DESC LIMIT 100",
           )
           .all(),
       );

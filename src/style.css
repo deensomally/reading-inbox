@@ -1518,3 +1518,18 @@ textarea {
   padding-inline-start: 1rem;
   border-inline-start: 2px solid currentColor;
 }
+
+.depth-note {
+  margin: 0.75rem 0 1.5rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.depth-note p {
+  margin: 0 0 0.4rem;
+}
+.depth-note summary {
+  cursor: pointer;
+}
+.depth-note button {
+  margin-right: 1rem;
+}

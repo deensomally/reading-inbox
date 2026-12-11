@@ -8,6 +8,8 @@ Jump to [delivery milestones](#delivery-milestones), [operating costs](#operatin
 
 Milestone 7B revises the original pilot policy for the owner’s private, single-user build. Ordinary retrieval no longer needs individual publisher approvals or an origin list. Explicit source restrictions still apply. [Current private reading policy](PRIVATE_CONTENT.md)
 
+After milestone 9, the owner authorised an explicitly experimental private beta. It uses Terra medium, a separate paid activation, a delivery cutoff for background Essence, and advisory handling of verifier uncertainty. Its quality and cost can be assessed during private reading. The failed independent production gate remains recorded. [Personal beta scope and Windows check](PRIVATE_AI_BETA.md) · [Independent production result](FINAL_BLOCK_A.md)
+
 ## What carries forward
 
 | Merged implementation                                                                                                                                                                                                                                                                                                                                                                                     | Phase 2 change                                                                                                                                                                                                                                                                                              |

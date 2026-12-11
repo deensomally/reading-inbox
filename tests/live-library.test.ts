@@ -16,7 +16,8 @@ import { fixture } from "./feeds/publisher.ts";
 import { liveStageSummary } from "../src/data/live-summaries";
 import { depthKey } from "../src/data/inbox-essences";
 import { verbatimPassage } from "../src/data/verbatim";
-import type { StageSummary } from "../shared/summary";
+import { betaEngine, type StageSummary } from "../shared/summary";
+import { engineKey } from "../src/data/summary-cache";
 
 const xml = fixture("debian-election.atom");
 const entry = parseFeed(xml, debianReview.feed).entries[0];
@@ -350,3 +351,53 @@ it.each(["changes", "snapshot"] as const)(
     }
   },
 );
+
+it("retains a previous simulated depth when a paid beta result takes its place", async () => {
+  const db = new LiveLibrary(crypto.randomUUID());
+  const a = adaptDelivery(original);
+  const previous: StageSummary = {
+    depth: "brief",
+    revision: a.bodyHash,
+    coverage: "complete",
+    engine: "simulation/previous",
+    paragraphs: ["Earlier cached reading."],
+    evidence: [[1]],
+  };
+  const beta = {
+    ...previous,
+    engine: betaEngine,
+    paragraphs: ["New cached reading."],
+  };
+  const read = {
+    async request<T>() {
+      return beta as T;
+    },
+  };
+  const disabled = {
+    async request<T>(): Promise<T> {
+      throw new ServiceError(409, "disabled", "Paid AI is off.");
+    },
+  };
+  const key = depthKey(a.id, "brief");
+  try {
+    await db.articles.put(a);
+    await db.summaries.put({
+      key,
+      articleId: a.id,
+      paragraphs: previous.paragraphs,
+      summary: previous,
+    });
+    expect(await liveStageSummary(db, disabled, a, "brief", false)).toEqual(
+      previous,
+    );
+    expect(await liveStageSummary(db, read, a, "brief", false)).toEqual(beta);
+    expect(
+      (await db.summaries.get(engineKey(a.id, previous)))?.summary,
+    ).toEqual(previous);
+    expect(await liveStageSummary(db, disabled, a, "brief", true)).toEqual(
+      beta,
+    );
+  } finally {
+    await db.delete();
+  }
+});

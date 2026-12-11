@@ -1,3 +1,4 @@
+import type { DepthIntent } from "../../shared/summary";
 import { SummarySettings } from "./SummarySettings";
 import { publisherPassagesOnly } from "../data/verbatim";
 import { liveStageSummary } from "../data/live-summaries";
@@ -82,14 +83,26 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     await syncAfterChanges();
   }
   const summary = useCallback(
-    async (a: Article, stage: SummaryStage, offline: boolean) => {
+    async (
+      a: Article,
+      stage: SummaryStage,
+      offline: boolean,
+      intent?: DepthIntent,
+    ) => {
       if (!session)
         return Promise.reject(
           Error("Pair this browser to read live summaries."),
         );
       if (a.needsInferenceCheck && !offline) await checkOriginal(a.sourceKey);
       try {
-        return await liveStageSummary(library, session, a, stage, offline);
+        return await liveStageSummary(
+          library,
+          session,
+          a,
+          stage,
+          offline,
+          intent,
+        );
       } catch (error) {
         // A poll can publish a new edition between delivery and opening a depth.
         // Deliver it first. Reader will request again with the new revision and grants.
