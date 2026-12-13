@@ -34,12 +34,6 @@ async function main() {
       "revoke-browsers",
     ].includes(cmd) ||
     ([
-      "hybrid-offer",
-      "hybrid-join",
-      "hybrid-status",
-      "hybrid-sync",
-      "hybrid-rescan",
-      "hybrid-revoke",
       "subscribe",
       "refresh",
       "unsubscribe",

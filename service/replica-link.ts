@@ -48,7 +48,7 @@ function protect(value: string, encrypt: boolean) {
   const mode = encrypt ? "Protect" : "Unprotect";
   const script = `$ErrorActionPreference='Stop'
   Add-Type -AssemblyName System.Security
-  $key = [Convert]::FromBase64String([Console]::ReadToEnd())
+  $key = [Convert]::FromBase64String([Console]::In.ReadToEnd())
   $out = [Security.Cryptography.ProtectedData]::${mode}($key,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
   [Console]::Write([Convert]::ToBase64String($out))`;
   return execFileSync(

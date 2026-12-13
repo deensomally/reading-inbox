@@ -1,5 +1,6 @@
 import { it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -80,7 +81,8 @@ function machine(role: "home" | "laptop") {
       bytes: Buffer.from(content),
     };
   };
-  const db = new Catalog(join(dir, role + ".sqlite"));
+  mkdirSync(join(dir, role), { recursive: true });
+  const db = new Catalog(join(dir, role, "feeds.sqlite"));
   const mock = localFixture();
   const app = feedApp(db, {
     download,
@@ -165,6 +167,35 @@ afterEach(async () => {
   await home.app.close();
   rmSync(dir, { recursive: true, force: true });
 });
+it("pairs via the documented CLI commands and code prompt with separate data directories", async () => {
+  const listen = (service: typeof home) =>
+    service.app.listen({ port: 0, host: "127.0.0.1" });
+  const addresses = { home: await listen(home), laptop: await listen(laptop) };
+  const run = (role: keyof typeof addresses, cmd: string, input = "") =>
+    new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        ["service/cli.ts", cmd],
+        {
+          env: {
+            ...process.env,
+            READING_BOX_DATA_DIR: join(dir, role),
+            READING_BOX_PROFILE: owner,
+            READING_BOX_PORT: new URL(addresses[role]).port,
+          },
+          timeout: 20000,
+        },
+        (err, out) => (err ? reject(err) : resolve(out)),
+      );
+      child.stdin?.end(input);
+    });
+  const { code } = JSON.parse(await run("home", "hybrid-offer"));
+  await run("laptop", "hybrid-join", code + "\n");
+  await sync();
+  expect(JSON.parse(await run("laptop", "hybrid-status")).paired).toBe(true);
+  expect(JSON.parse(await run("home", "hybrid-revoke")).paired).toBe(false);
+}, 30000);
+
 it("keeps private credentials, pairing, accounting and scheduler roles isolated through a two-way exchange", async () => {
   home.enable();
   home.db.db.exec(
