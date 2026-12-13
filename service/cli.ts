@@ -1,9 +1,10 @@
+import { createInterface } from "node:readline/promises";
 import { existsSync } from "node:fs";
 import { settings } from "./config.ts";
 import { localCredential } from "./catalog.ts";
 
 const help =
-  "Commands: pair [profile], pair-laptop [profile], browsers [profile], revoke-browser <device ID>, revoke-browsers [profile], subscribe <public URL>, list, refresh <feed ID>, unsubscribe <feed ID>, articles [cursor], article <article ID>, changes [cursor].";
+  "Commands: hybrid-offer, hybrid-join, hybrid-status, hybrid-sync, hybrid-rescan, hybrid-revoke, pair [profile], pair-laptop [profile], browsers [profile], revoke-browser <device ID>, revoke-browsers [profile], subscribe <public URL>, list, refresh <feed ID>, unsubscribe <feed ID>, articles [cursor], article <article ID>, changes [cursor].";
 async function main() {
   const [cmd, arg, ...extra] = process.argv.slice(2);
   if (!cmd || cmd === "help") {
@@ -13,6 +14,12 @@ async function main() {
   if (
     extra.length ||
     ![
+      "hybrid-offer",
+      "hybrid-join",
+      "hybrid-status",
+      "hybrid-sync",
+      "hybrid-rescan",
+      "hybrid-revoke",
       "subscribe",
       "list",
       "refresh",
@@ -27,6 +34,12 @@ async function main() {
       "revoke-browsers",
     ].includes(cmd) ||
     ([
+      "hybrid-offer",
+      "hybrid-join",
+      "hybrid-status",
+      "hybrid-sync",
+      "hybrid-rescan",
+      "hybrid-revoke",
       "subscribe",
       "refresh",
       "unsubscribe",
@@ -52,6 +65,26 @@ async function main() {
   let path = "subscriptions",
     method = "GET",
     body: string | undefined;
+  if (cmd.startsWith("hybrid-")) {
+    if (arg) throw Error("Enter the code only when prompted.");
+    path = "browser/hybrid";
+    method = "POST";
+    let code: string | undefined;
+    if (cmd === "hybrid-join") {
+      const input = createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      });
+      try {
+        code = (
+          await input.question("Private one-time service code from home: ")
+        ).trim();
+      } finally {
+        input.close();
+      }
+    }
+    body = JSON.stringify({ action: cmd.slice(7), code });
+  }
   if (cmd === "browsers") path = "browser/devices";
   if (cmd === "revoke-browser") {
     path = "browser/devices/" + encodeURIComponent(arg);

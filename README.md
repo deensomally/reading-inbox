@@ -4,7 +4,9 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
-**One home PC and a Windows laptop** can share a private library using [Tailscale Serve and separate browser pairings](docs/PRIVATE_DEVICES.md). The PC runs the only collector, database and local model. The optional private reader synchronises reading status, bookmarks, archives and per-depth positions. No public listener is required.
+**Two Windows installations and a Pixel** can use the [hybrid library handover](docs/HYBRID_PLAN.md). Keep the existing home collector and use a second local database and Qwen on the laptop. The two services exchange permitted data privately. The Pixel uses the home reader with cached offline access. See the [sync rules and optional hosting assessment](docs/HYBRID_ARCHITECTURE.md).
+
+**Remote browser only.** A home PC and a Windows laptop can share a private library using [Tailscale Serve and separate browser pairings](docs/PRIVATE_DEVICES.md). The PC runs the only collector, database and local model. The optional private reader synchronises reading status, bookmarks, archives and per-depth positions. No public listener is required.
 
 The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). Local summaries start paused. After opt-in, new eligible deliveries can get an Essence in the background. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
 

@@ -9,9 +9,11 @@ import type { BrowserSession } from "../data/connection";
 import type { LiveLibrary } from "../data/live-library";
 export function SummarySettings({
   session,
+  laptop,
   library,
 }: {
   session: BrowserSession;
+  laptop?: boolean;
   library: LiveLibrary;
 }) {
   const [settings, setSettings] = useState<AISettings>();
@@ -81,14 +83,17 @@ export function SummarySettings({
         <div>
           <h3>Local Qwen · Experimental</h3>
           <p>
-            Reading Box uses Ollama on this PC for both writing and checking.
-            The same model can miss its own errors. Compare the supporting
-            passages with Original.
+            Reading Box uses Ollama on{" "}
+            {location.protocol === "https:" ? "your home PC" : "this PC"} for
+            both writing and checking. The same model can miss its own errors.
+            Compare the supporting passages with Original.
           </p>
           <p>
-            New permitted deliveries get an Essence in the background. Open a
-            headline for Brief or choose Understanding for more detail. Earlier
-            deliveries stay on demand.
+            {laptop
+              ? "This laptop generates only when you request a reading."
+              : "New permitted deliveries get an Essence in the background."}{" "}
+            Open a headline for Brief or choose Understanding for more detail.
+            Earlier deliveries stay on demand.
           </p>
           <p>
             No paid requests. Pausing local generation keeps saved readings

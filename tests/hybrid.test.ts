@@ -1,0 +1,544 @@
+import { it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { Catalog } from "../service/catalog.ts";
+import { feedApp } from "../service/app.ts";
+import {
+  notebook,
+  river,
+  riverProof,
+  sourceUrl,
+  diagram,
+  lastPassage,
+} from "./originals/source.ts";
+import { ReadingSync } from "../service/reading-sync.ts";
+import { LocalQwen } from "../service/local-qwen.ts";
+import { qwenEngine } from "../shared/summary.ts";
+import { type Wire } from "../service/replica-link.ts";
+import { localFixture } from "./ai/qwen-fixture.ts";
+import { fixtureFeed, source } from "./ai/terra-fixture.ts";
+import { example, rss, item } from "./feeds/publisher.ts";
+import type { ReadingEdit } from "../shared/reading-sync.ts";
+import type { Download } from "../service/types.ts";
+
+const host = "computer.example.ts.net",
+  login = "owner@example.org",
+  owner = "local";
+const headers = {
+  host,
+  "x-forwarded-host": host,
+  "x-forwarded-proto": "https",
+  "tailscale-user-login": login,
+};
+let dir: string,
+  home: ReturnType<typeof machine>,
+  laptop: ReturnType<typeof machine>,
+  now: number;
+let content: string, store: boolean, offline: boolean;
+let interrupt: ((wire: Wire) => boolean) | undefined;
+let packets: string[];
+async function transmit(wire: Wire) {
+  if (offline) throw Error("Disconnected");
+  const res = await home.app.inject({
+    method: "POST",
+    url: "/api/peer",
+    headers,
+    payload: wire,
+  });
+  packets.push(JSON.stringify(wire) + res.body);
+  if (res.statusCode !== 200)
+    throw Error("Refused " + res.statusCode + " " + res.body);
+  if (interrupt?.(wire)) throw Error("Interrupted after server commit");
+  return res.json();
+}
+function machine(role: "home" | "laptop") {
+  const calls: string[] = [];
+  const download: Download = async (url) => {
+    calls.push(url);
+    if (url.endsWith("/river") || url.endsWith("/gauge.png")) {
+      const image = url.endsWith(".png");
+      return {
+        url,
+        aliases: [url],
+        status: 200,
+        headers: new Headers({
+          "content-type": image ? "image/png" : "text/html",
+        }),
+        bytes: image ? diagram : Buffer.from(river),
+      };
+    }
+    return {
+      url,
+      aliases: [url],
+      status: 200,
+      headers: new Headers({
+        "content-type": "application/rss+xml",
+        ...(!store && { "cache-control": "no-store" }),
+      }),
+      bytes: Buffer.from(content),
+    };
+  };
+  const db = new Catalog(join(dir, role + ".sqlite"));
+  const mock = localFixture();
+  const app = feedApp(db, {
+    download,
+    proofs: new Map([riverProof]),
+    readerPort: 5173,
+    localQwen: { transport: mock.transport },
+    now: () => now,
+    jitter: () => 0,
+    ...(role === "home"
+      ? { tailnet: { host, login } }
+      : { peerTransport: transmit }),
+    hybrid: { host, owner, role },
+  });
+  const ai = new LocalQwen(db, mock.transport);
+  const state = new ReadingSync(db);
+  const admin = { authorization: "Bearer " + db.credential(owner) };
+  const cmd = (action: string, code?: string) =>
+    app.app.inject({
+      url: "/api/browser/hybrid",
+      method: "POST",
+      headers: admin,
+      payload: { action, code },
+    });
+  const a = () => db.article(owner, db.articles(owner, 1).items[0].id);
+  const edit = (...edits: ReadingEdit[]) =>
+    state.exchange(owner, {
+      cursor: 0,
+      updates: edits.map((edit) => ({ articleId: a().id, edit })),
+    });
+  const reads = () => edit().items.map((i) => i.edit);
+  const enable = () => ai.configure(owner, true, 0, qwenEngine);
+  const req = (
+    depth: "brief" | "essence" | "understanding",
+    cachedOnly = false,
+  ) =>
+    app.app.inject({
+      method: "POST",
+      url: "/api/articles/" + a().id + "/summary",
+      headers: admin,
+      payload: { depth, revision: a().revision, cachedOnly, moreDetail: true },
+    });
+  return {
+    ...app,
+    rep: app.replica!,
+    db,
+    calls,
+    mock,
+    ai,
+    admin,
+    cmd,
+    a,
+    edit,
+    reads,
+    enable,
+    req,
+  };
+}
+async function pair() {
+  const res = await home.cmd("offer");
+  expect(res.statusCode).toBe(200);
+  await laptop.rep.link.join(res.json().code);
+}
+async function sync() {
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeUndefined();
+  expect(laptop.rep.pending()).toBe(0);
+}
+const stamp = (clock = 1) => ({ op: randomUUID(), clock, at: now });
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "rb-three-"));
+  now = Date.UTC(2026, 11, 13);
+  packets = [];
+  interrupt = undefined;
+  offline = false;
+  content = fixtureFeed();
+  store = true;
+  home = machine("home");
+  laptop = machine("laptop");
+});
+afterEach(async () => {
+  await laptop.app.close();
+  await home.app.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+it("keeps private credentials, pairing, accounting and scheduler roles isolated through a two-way exchange", async () => {
+  home.enable();
+  home.db.db.exec(
+    "INSERT INTO ai_usage(key,owner,month,state,micros) VALUES ('private-hold','local','2026-11','reserved',1234)",
+  );
+  await home.poller.subscribe(owner, example, {
+    folders: ["海外", "Topics"],
+    title: "Inlet",
+    xmlUrl: example,
+  });
+  await home.poller.subscribe("other", "https://other.example.org/private");
+  home.edit({ ...stamp(), field: "saved", value: true });
+  expect((await home.req("essence")).statusCode).toBe(200);
+  await pair();
+  await sync();
+  expect(laptop.db.exportOutlines(owner)).toEqual(
+    home.db.exportOutlines(owner),
+  );
+  expect(laptop.db.subscriptions("other")).toHaveLength(0);
+  expect(laptop.a()).toEqual(home.a());
+  expect(laptop.reads()).toEqual(home.reads());
+  expect(laptop.db.credential(owner)).not.toBe(home.db.credential(owner));
+  expect(laptop.ai.settings(owner).enabled).toBe(false);
+  expect((await laptop.req("essence", true)).json().evidence).toEqual([[1, 2]]);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(laptop.calls).toEqual([]);
+  expect(laptop.db.db.prepare("SELECT * FROM ai_usage").all()).toHaveLength(0);
+  for (const key of [
+    home.db.credential(owner),
+    laptop.db.credential(owner),
+    "private-hold",
+    "signing-key",
+    "other.example.org",
+    "beta_preferences",
+    "browser_devices",
+    "ai_usage",
+  ])
+    expect(packets.join("")).not.toContain(key);
+  offline = true;
+  laptop.enable();
+  expect((await laptop.req("brief")).statusCode).toBe(200);
+  expect(laptop.mock.calls).toEqual(["brief", "review"]);
+  laptop.edit(
+    { ...stamp(), field: "archived", value: true },
+    {
+      ...stamp(),
+      field: "progress",
+      opened: true,
+      deepest: "brief",
+      publisherOpened: false,
+    },
+    {
+      ...stamp(),
+      field: "position",
+      stage: "brief",
+      top: 72,
+      fraction: 0.5,
+      revision: laptop.a().revision,
+    },
+  );
+  home.edit({ ...stamp(2), field: "saved", value: false });
+  offline = false;
+  await sync();
+  await sync();
+  expect(home.reads()).toEqual(expect.arrayContaining(laptop.reads()));
+  expect(home.reads()).toHaveLength(4);
+  expect(home.reads()).toContainEqual(
+    expect.objectContaining({ field: "saved", value: false }),
+  );
+  expect((await home.req("brief", true)).json().evidence).toEqual([[1, 2, 3]]);
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  expect(home.db.db.prepare("SELECT micros FROM ai_usage").get()!.micros).toBe(
+    1234,
+  );
+}, 30000);
+it("resumes a paged bootstrap and a lost push acknowledgement after restarting both installations", async () => {
+  content = rss(
+    Array.from({ length: 95 }, (_, i) =>
+      item("post" + i, "/p" + i, "Title " + i),
+    ).join(""),
+  );
+  await home.poller.subscribe(owner, example);
+  await pair();
+  interrupt = (w) =>
+    w.action === "exchange" &&
+    w.op.action === "pull" &&
+    w.op.topic === "deny" &&
+    w.op.cursor > 0;
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeDefined();
+  expect(laptop.db.articles(owner, 100).items).toHaveLength(40);
+  await laptop.app.close();
+  laptop = machine("laptop");
+  interrupt = undefined;
+  await sync();
+  expect(laptop.db.articles(owner, 100).items).toHaveLength(95);
+  laptop.edit({ ...stamp(), field: "saved", value: true });
+  interrupt = (w) => w.action === "exchange" && w.op.action === "push";
+  await laptop.rep.sync();
+  expect(laptop.rep.pending()).toBe(1);
+  const high = home.rep.head();
+  await laptop.app.close();
+  await home.app.close();
+  home = machine("home");
+  laptop = machine("laptop");
+  interrupt = undefined;
+  await sync();
+  await sync();
+  expect(home.rep.head()).toBe(high);
+  expect(home.reads()).toEqual(laptop.reads());
+  expect(home.db.articles(owner, 100).items).toHaveLength(95);
+}, 30000);
+it("maps simultaneous feed discoveries, unions folders and resolves stale re-subscription and conflicting flags", async () => {
+  await pair();
+  for (const [i, m] of [home, laptop].entries()) {
+    now += 1000;
+    await m.poller.subscribe(owner, example, {
+      title: "Shared",
+      folders: ["Folder " + i],
+      xmlUrl: example,
+    });
+    m.edit({ ...stamp(), field: "saved", value: !i });
+    m.enable();
+    await m.req("brief");
+  }
+  expect(home.a().id).not.toEqual(laptop.a().id);
+  await sync();
+  await sync();
+  for (const m of [home, laptop]) {
+    expect(m.db.exportOutlines(owner)).toHaveLength(2);
+    expect(m.db.articles(owner, 10).items).toHaveLength(1);
+    expect(m.reads()[0]).toMatchObject({ value: false });
+    expect((await m.req("brief", true)).statusCode).toBe(200);
+    expect(m.mock.calls).toEqual(["brief", "review"]);
+  }
+  home.db.unsubscribe(owner, home.a().feedId);
+  await laptop.poller.subscribe(owner, example, {
+    title: "Extra",
+    folders: ["Extra"],
+    xmlUrl: example,
+  });
+  await sync();
+  expect(laptop.db.subscriptions(owner)[0].active).toBe(false);
+  now += 3600000;
+  await laptop.poller.subscribe(owner, example);
+  await sync();
+  expect(home.db.subscriptions(owner)[0].active).toBe(true);
+}, 30000);
+it("allows disconnected refresh, keeps rolled-off articles and applies revision and no-store restrictions before stale caches", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  laptop.enable();
+  offline = true;
+  now += 3600000;
+  content = fixtureFeed("Revised", source).replace(
+    "</channel>",
+    item("solo", "/solo", "Only seen away") + "</channel>",
+  );
+  await laptop.rep.refresh(laptop.a().feedId);
+  expect(laptop.calls).toHaveLength(1);
+  offline = false;
+  await sync();
+  expect(home.db.articles(owner, 100).items.map((a) => a.title)).toContain(
+    "Only seen away",
+  );
+  const a = home.db
+    .articles(owner, 100)
+    .items.find((a) => a.title === "Revised")!;
+  expect(a).toBeDefined();
+  const result = await laptop.ai.request(owner, a.id, a.revision, "brief");
+  expect(result.evidence.length).toBe(1);
+  now += 3600000;
+  store = false;
+  content = fixtureFeed("Revised");
+  await home.poller.refresh(owner, a.feedId);
+  await sync();
+  for (const m of [home, laptop]) {
+    expect(m.db.article(owner, a.id).paragraphs).toEqual([]);
+    expect(m.db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
+  }
+}, 30000);
+it("rejects the wrong user, local peer calls, replayed pairing and revoked credentials", async () => {
+  const code = (await home.cmd("offer")).json().code;
+  const request = (h: Record<string, string>) =>
+    home.app.inject({
+      method: "POST",
+      url: "/api/peer",
+      headers: h,
+      payload: { action: "challenge", client: laptop.rep.config.id },
+    });
+  expect(
+    (await request({ ...headers, "tailscale-user-login": "outsider" }))
+      .statusCode,
+  ).toBe(403);
+  expect((await request({ host: "localhost:5173" })).statusCode).toBe(403);
+  await laptop.rep.link.join(code);
+  await expect(laptop.rep.link.join(code)).rejects.toThrow();
+  await sync();
+  await home.cmd("revoke");
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeDefined();
+  expect(
+    (
+      await home.app.inject({
+        method: "POST",
+        url: "/api/browser/hybrid",
+        headers,
+        payload: { action: "offer" },
+      })
+    ).statusCode,
+  ).toBe(401);
+}, 30000);
+it("does not allow a populated catalog to be silently made a laptop", async () => {
+  const existing = new Catalog(":memory:");
+  const ordinary = feedApp(existing, {
+    localQwen: {},
+    download: async (url) => ({
+      url,
+      aliases: [url],
+      status: 200,
+      headers: new Headers(),
+      bytes: Buffer.from(fixtureFeed()),
+    }),
+  });
+  await ordinary.poller.subscribe(owner, example);
+  expect(() =>
+    feedApp(existing, {
+      localQwen: {},
+      hybrid: { owner, host, role: "laptop" },
+    }),
+  ).toThrow("empty library");
+  expect(existing.articles(owner, 5).items).toHaveLength(1);
+  await ordinary.app.close();
+});
+it("retains the reviewed formatted final passage, then purges it after a publisher withdrawal even across a restart", async () => {
+  content = notebook;
+  await home.poller.subscribe(owner, sourceUrl);
+  await home.poller.original(owner, home.a().id);
+  expect(home.a().paragraphs.at(-1)).toContain(lastPassage);
+  await pair();
+  await sync();
+  expect(laptop.a().document).toEqual(home.a().document);
+  expect(laptop.a().paragraphs.at(-1)).toContain(lastPassage);
+  laptop.edit({ ...stamp(), field: "saved", value: true });
+  now += 3600000;
+  content =
+    '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:at="http://purl.org/atompub/tombstones/1.0"><title>River Notebook</title><at:deleted-entry ref="urn:notebook:river"/></feed>';
+  await home.poller.refresh(owner, home.a().feedId);
+  await sync();
+  await laptop.app.close();
+  laptop = machine("laptop");
+  now += 3600000;
+  content = notebook;
+  await laptop.poller.refresh(owner, laptop.a().feedId);
+  await sync();
+  for (const m of [home, laptop]) {
+    expect(m.a().withdrawn).toBe(true);
+    expect(m.a().paragraphs).toEqual([]);
+    expect(m.a().document).toBeUndefined();
+    expect(m.reads()[0]).toMatchObject({ field: "saved", value: true });
+  }
+}, 30000);
+it("joins connected cache misses and keeps one elected result for different accepted offline drafts", async () => {
+  home.enable();
+  laptop.enable();
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  expect((await home.req("brief")).statusCode).toBe(200);
+  expect((await laptop.req("brief")).statusCode).toBe(200);
+  expect(laptop.mock.calls).toHaveLength(0);
+  offline = true;
+  laptop.mock.data.point.text = "The wind could explain higher inlet readings.";
+  expect((await laptop.req("essence")).statusCode).toBe(200);
+  expect((await home.req("essence")).statusCode).toBe(200);
+  offline = false;
+  await sync();
+  await sync();
+  expect((await laptop.req("essence", true)).json()).toEqual(
+    (await home.req("essence", true)).json(),
+  );
+  expect(laptop.rep.status().alternates).toBe(1);
+  expect(home.rep.status().alternates).toBe(1);
+  expect(laptop.mock.calls).toEqual(["essence", "review"]);
+}, 30000);
+it("preserves 71 existing feeds and their history, keeps inactive subscriptions inactive and never backfills from a sync", async () => {
+  for (let i = 0; i < 73; i++) {
+    const f = await home.poller.subscribe(owner, example + "/" + i);
+    if (i >= 71) home.db.unsubscribe(owner, f.subscription.id);
+  }
+  await pair();
+  await sync();
+  expect(laptop.db.subscriptions(owner).filter((f) => f.active)).toHaveLength(
+    71,
+  );
+  expect(laptop.db.articles(owner, 100).items).toHaveLength(73);
+  expect(laptop.calls).toHaveLength(0);
+  expect(
+    laptop.db.db.prepare("SELECT 1 FROM essence_jobs WHERE change_seq>0").get(),
+  ).toBeUndefined();
+  const a = laptop.a();
+  const feed = home.db.subscriptions(owner).find((f) => f.active)!;
+  const prior = home.calls.length;
+  now += 3600000;
+  await laptop.rep.refresh(feed.id);
+  expect(home.calls).toHaveLength(prior + 1);
+  expect(laptop.calls).toHaveLength(0);
+  expect(laptop.db.article(owner, a.id).title).toBe(a.title);
+}, 30000);
+it("preserves an in-flight laptop edit, drains it on retry and replays a snapshot without resetting state or caches", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.edit({ ...stamp(), field: "archived", value: true });
+  interrupt = (w) => {
+    if (
+      w.action === "exchange" &&
+      w.op.action === "pull" &&
+      w.op.topic === "extra"
+    ) {
+      interrupt = undefined;
+      laptop.edit({ ...stamp(), field: "saved", value: true });
+    }
+    return false;
+  };
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toContain("newer edit");
+  expect(laptop.rep.pending()).toBe(1);
+  await sync();
+  laptop.enable();
+  await laptop.req("brief");
+  laptop.rep.rescan();
+  await sync();
+  await sync();
+  expect(home.reads()).toHaveLength(2);
+  expect(laptop.reads()).toHaveLength(2);
+  expect((await home.req("brief", true)).statusCode).toBe(200);
+  expect(laptop.db.articles(owner, 100).items).toHaveLength(1);
+  expect(laptop.mock.calls).toEqual(["brief", "review"]);
+}, 30000);
+it("does not allow an offline revision to undo a storage ban and keeps browser pairing separate from service revocation", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  const pairings = await home.app.inject({
+    method: "POST",
+    url: "/api/browser/laptop-code",
+    headers: home.admin,
+  });
+  expect(pairings.statusCode).toBe(200);
+  now += 3600000;
+  content = fixtureFeed("Unseen edit");
+  await laptop.poller.refresh(owner, laptop.a().feedId);
+  laptop.enable();
+  await laptop.req("brief");
+  store = false;
+  content = fixtureFeed("Restricted");
+  await home.poller.refresh(owner, home.a().feedId);
+  await sync();
+  await sync();
+  for (const m of [laptop, home]) {
+    expect(m.a().permissions.retain).toBe(false);
+    expect(m.a().paragraphs).toEqual([]);
+    expect(m.db.db.prepare("SELECT * FROM ai_cache").all()).toEqual([]);
+  }
+  await home.cmd("revoke");
+  expect(
+    (
+      await home.app.inject({
+        method: "POST",
+        url: "/api/browser/laptop-code",
+        headers: home.admin,
+      })
+    ).statusCode,
+  ).toBe(200);
+}, 30000);

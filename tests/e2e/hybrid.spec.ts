@@ -1,0 +1,65 @@
+import { test, expect } from "@playwright/test";
+import { machines, verifyPixel } from "../owner/hybrid.ts";
+import { manage, pairPage } from "../owner/journey.ts";
+import { draft } from "../ai/qwen-fixture.ts";
+import { LocalQwen } from "../../service/local-qwen.ts";
+import { qwenEngine } from "../../shared/summary.ts";
+
+test("Pixel reader reopens the personal AI beta offline and shares changes with both installations", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  await verifyPixel(page);
+});
+test("laptop uses loopback Qwen with no internet, then returns a cached depth to home", async ({
+  page,
+}) => {
+  test.setTimeout(90000);
+  const m = await machines();
+  try {
+    m.connect(false);
+    new LocalQwen(m.laptop.catalog(), m.laptopModel.transport).configure(
+      "local",
+      true,
+      0,
+      qwenEngine,
+    );
+    await pairPage(page, m.laptop);
+    const dialog = await manage(page);
+    await expect(dialog).toContainText("Local Reading Box · Laptop");
+    await dialog.getByRole("button", { name: "Close dialog" }).click();
+    // The laptop retains loopback access when Windows reports no internet.
+    await page.route("**/*", (route) =>
+      new URL(route.request().url()).hostname === "localhost"
+        ? route.continue()
+        : route.abort(),
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { get: () => false });
+      window.dispatchEvent(new Event("offline"));
+    });
+    await page.locator(".row-link").click();
+    await expect(page.locator(".summary-text")).toContainText(
+      draft.meaning.text,
+    );
+    expect(m.laptopModel.calls).toEqual([]);
+    await page
+      .getByRole("button", { name: "3 Understanding", exact: true })
+      .click();
+    await expect(page.locator(".summary-text")).toContainText(
+      draft.explanation.text,
+    );
+    expect(m.laptopModel.calls).toEqual(["understanding", "review"]);
+    m.connect(true);
+    await m.rep.sync();
+    const a = m.home.catalog().article("local", m.id);
+    const summary = await new LocalQwen(
+      m.home.catalog(),
+      m.homeModel.transport,
+    ).request("local", m.id, a.revision, "understanding", false, "cached");
+    expect(summary.evidence).toHaveLength(3);
+    expect(m.homeModel.calls).toEqual(["brief", "review"]);
+  } finally {
+    await m.close();
+  }
+});

@@ -19,7 +19,12 @@ export async function ownerPreview(
   readerDirectory = "dist",
   releasedService?: string,
   releasedPassages = false,
-  devices?: { tailnet: Tailnet; transport: typeof fetch },
+  devices?: {
+    tailnet: Tailnet;
+    transport: typeof fetch;
+    role?: "home" | "laptop";
+    peerTransport?: import("../../service/replica-link.ts").Send;
+  },
 ) {
   const directory = mkdtempSync(join(tmpdir(), "reading-box-owner-"));
   const publisherSite = await publisher();
@@ -91,7 +96,11 @@ export async function ownerPreview(
     db.reconcileProofs(proofs);
     service = makeApp(db, {
       readerPort: port,
-      tailnet: devices?.tailnet,
+      tailnet: devices?.role === "laptop" ? undefined : devices?.tailnet,
+      hybrid: devices?.role
+        ? { owner: "local", host: devices.tailnet.host, role: devices.role }
+        : undefined,
+      peerTransport: devices?.peerTransport,
       passagesOnly,
       privateBeta,
       localQwen,
@@ -104,7 +113,7 @@ export async function ownerPreview(
       }),
     });
     await service.app.listen({ port: apiPort, host: "127.0.0.1" });
-    service.poller.start();
+    if (!service.replica?.laptop) service.poller.start();
   }
   const stop = async () => {
     if (service) {
@@ -118,6 +127,7 @@ export async function ownerPreview(
     url: "http://localhost:" + port,
     testSource,
     catalog: () => db,
+    backend: () => service!,
     publisher: publisherSite,
     start,
     stop,

@@ -29,6 +29,26 @@ const tailnet = tailnetConfig(
   process.env,
   localQwen && process.argv.includes("--reader"),
 );
+const role = process.env.READING_BOX_HYBRID;
+if (role !== undefined && role !== "home" && role !== "laptop")
+  throw Error("Choose home or laptop.");
+const host =
+  role === "laptop" ? process.env.READING_BOX_HOME_HOST : tailnet?.host;
+if (
+  role &&
+  (!localQwen ||
+    !host ||
+    !process.argv.includes("--reader") ||
+    (role === "laptop" && tailnet))
+)
+  throw Error(
+    "Use the local Qwen reader, private Serve on home only, and the exact home hostname.",
+  );
+if (role === "laptop")
+  tailnetConfig(
+    { READING_BOX_TAILNET_HOST: host, READING_BOX_TAILNET_LOGIN: "check" },
+    true,
+  );
 const config = settings();
 process.umask(0o077);
 mkdirSync(config.directory, { recursive: true, mode: 0o700 });
@@ -37,6 +57,9 @@ const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const { app, poller } = feedApp(catalog, {
   proofs,
+  hybrid: role
+    ? { role, host: host!, owner: process.env.READING_BOX_PROFILE ?? "local" }
+    : undefined,
   tailnet,
   passagesOnly,
   localQwen: localQwen ? {} : undefined,
@@ -58,7 +81,7 @@ app.addHook("onClose", async () => {
 });
 try {
   await app.listen({ host: "127.0.0.1", port: config.port });
-  poller.start();
+  if (role !== "laptop") poller.start();
   console.log(
     "Reading Box feed service is running at http://127.0.0.1:" + config.port,
   );
@@ -74,7 +97,9 @@ try {
   if (passagesOnly)
     console.log("Reading mode: attributed publisher passages and Original.");
   console.log(
-    "Keep this terminal running to poll while the reader is closed. Press Ctrl+C to stop.",
+    role === "laptop"
+      ? "Laptop reader. Local generation and refresh on demand. Keep running to sync. Press Ctrl+C to stop."
+      : "Keep this terminal running to poll while the reader is closed. Press Ctrl+C to stop.",
   );
   if (process.argv.includes("--reader")) {
     const port = Number(process.env.READING_BOX_READER_PORT ?? 4173);

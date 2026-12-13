@@ -15,7 +15,12 @@ import {
   waitingPrefix,
 } from "../data/reading-sync";
 import { BrowserSession, pairBrowser, ServiceError } from "../data/connection";
-import { collect, LiveLibrary, type ChangeRequest } from "../data/live-library";
+import {
+  collect,
+  LiveLibrary,
+  type HybridStatus,
+  type ChangeRequest,
+} from "../data/live-library";
 import { debianReview } from "../../shared/reviewed-article";
 import type { OriginalCheck } from "../../shared/original";
 export function useCollector(library: LiveLibrary, session?: BrowserSession) {
@@ -28,6 +33,14 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       (await library.summaryConfig.get("reading-sync"))?.engine === "enabled",
     [library],
   );
+  const hybrid = useLiveQuery(
+    async () =>
+      JSON.parse(
+        (await library.summaryConfig.get("hybrid"))?.engine ?? "null",
+      ) as HybridStatus | null,
+    [library],
+  );
+  const onLaptop = hybrid?.role === "laptop" && location.protocol === "http:";
   const pendingReading = useLiveQuery(
     async () =>
       sharing &&
@@ -95,7 +108,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
         running ||
         active.current ||
         document.visibilityState !== "visible" ||
-        !navigator.onLine
+        (!navigator.onLine && !onLaptop)
       )
         return;
       running = true;
@@ -116,7 +129,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [library, session, sharing, pendingReading, needsCode]);
+  }, [library, session, sharing, pendingReading, needsCode, onLaptop]);
   // A collection already in progress may have read its snapshot before the change.
   const syncAfterChanges = useCallback(async () => {
     if (active.current) await active.current;
@@ -156,7 +169,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
           session,
           a,
           stage,
-          offline,
+          offline && (!onLaptop || !!a.needsInferenceCheck),
           intent,
         );
       } catch (error) {
@@ -167,10 +180,12 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
         throw error;
       }
     },
-    [library, session, checkOriginal, syncAfterChanges],
+    [library, session, checkOriginal, syncAfterChanges, onLaptop],
   );
   return {
     sharing,
+    hybrid,
+    onLaptop,
     pendingReading,
     waitingForArticle,
     readingIssue,
@@ -254,7 +269,9 @@ export function Subscriptions({
           }}
         >
           <p>
-            On your home PC, run{" "}
+            On{" "}
+            {location.protocol === "https:" ? "your home PC" : "this computer"},
+            run{" "}
             <code>
               {location.protocol === "https:"
                 ? "npm.cmd run feeds -- pair-laptop"
@@ -477,17 +494,70 @@ export function Subscriptions({
       </p>
       {paired && !connect && collector.session && (
         <>
+          {collector.hybrid && (
+            <div className="discussion">
+              <strong>
+                {collector.onLaptop
+                  ? "Local Reading Box · Laptop"
+                  : location.protocol === "https:"
+                    ? "Remote Reading Box · Home PC"
+                    : "Local Reading Box · Home PC"}
+              </strong>
+              <p role="status">
+                {!collector.hybrid.paired
+                  ? "Laptop service not linked."
+                  : collector.hybrid.issue ||
+                    (collector.hybrid.syncing
+                      ? "Sync in progress…"
+                      : collector.hybrid.updated
+                        ? "Last library exchange · " +
+                          localTime(collector.hybrid.updated)
+                        : "Waiting for the first library exchange.")}
+              </p>
+              {collector.onLaptop && (
+                <>
+                  <p>
+                    {collector.hybrid.pending} pending library changes. Feed
+                    refresh and local generation are on demand.
+                  </p>
+                  <button
+                    className="secondary"
+                    disabled={working || !collector.hybrid.paired}
+                    onClick={() =>
+                      void work(async () => {
+                        await collector.syncAfterChanges();
+                        await collector.session!.request("sync", "POST");
+                        await collector.syncAfterChanges();
+                      })
+                    }
+                  >
+                    Sync with home
+                  </button>
+                </>
+              )}
+              {!!collector.hybrid.alternates && (
+                <p>
+                  {collector.hybrid.alternates} different offline readings
+                  retained separately. The home copy is shown.
+                </p>
+              )}
+            </div>
+          )}
           {collector.sharing && (
             <details className="discussion">
               <summary>Private devices</summary>
               <p role="status">
-                {collector.readingIssue || collector.status || !navigator.onLine
-                  ? "Waiting to reconnect. Changes stay on this device until the home PC is available."
+                {collector.readingIssue ||
+                collector.status ||
+                (!navigator.onLine && !collector.onLaptop)
+                  ? "Waiting to reconnect. Changes stay on this device until its service is available."
                   : collector.pendingReading
                     ? "Reading changes waiting to sync."
                     : collector.waitingForArticle
                       ? "Some changes are stored on this device until the collector rediscovers the matching articles."
-                      : "Reading changes synced with your home PC."}
+                      : collector.onLaptop
+                        ? "Reading changes saved on this laptop."
+                        : "Reading changes synced with your home PC."}
               </p>
               <p>
                 Saved, Archive, reading depth and positions are shared.
@@ -502,13 +572,19 @@ export function Subscriptions({
           {publisherPassagesOnly ? (
             <p>Reading mode · Publisher passages and Original</p>
           ) : (
-            <SummarySettings session={collector.session} library={library} />
+            <SummarySettings
+              laptop={collector.onLaptop}
+              session={collector.session}
+              library={library}
+            />
           )}
-          <ContentRecovery
-            library={library}
-            session={collector.session}
-            sync={collector.sync}
-          />
+          {!collector.onLaptop && (
+            <ContentRecovery
+              library={library}
+              session={collector.session}
+              sync={collector.sync}
+            />
+          )}
         </>
       )}
       {paired && (

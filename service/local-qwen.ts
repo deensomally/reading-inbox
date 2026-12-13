@@ -132,6 +132,27 @@ export class LocalQwen {
         return s;
     }
   }
+  coordinate?: (
+    owner: string,
+    id: string,
+    revision: string,
+    depth: Depth,
+  ) => Promise<void>;
+  hasSaved(owner: string, id: string, revision: string, depth: Depth) {
+    return !!this.saved(owner, id, revision, depth);
+  }
+  inUse(owner: string, id: string, revision: string, depth: Depth) {
+    return this.pending.has(
+      summaryCacheKey(
+        owner,
+        id,
+        revision,
+        this.catalog.article(owner, id),
+        depth,
+        engineFor(depth),
+      ),
+    );
+  }
   async request(
     owner: string,
     id: string,
@@ -248,13 +269,25 @@ export class LocalQwen {
     const cancellation = Promise.withResolvers<never>();
     const cancel = () => cancellation.reject(interrupted());
     signal.addEventListener("abort", cancel, { once: true });
-    const promise = Promise.race([
-      cancellation.promise,
-      localReading(a, depth, { guard, transport: this.transport, signal }),
-    ])
+    const generate = async () => {
+      if (this.coordinate) {
+        await this.coordinate(owner, id, revision, depth);
+        guard();
+        const delivered = this.saved(owner, id, revision, depth);
+        if (delivered) return delivered;
+      }
+      return localReading(a, depth, {
+        guard,
+        transport: this.transport,
+        signal,
+      });
+    };
+    const promise = Promise.race([cancellation.promise, generate()])
       .then((draft) =>
         this.catalog.transaction(() => {
           guard();
+          const existing = this.saved(owner, id, revision, depth);
+          if (existing) return existing;
           const summary: StageSummary = {
             depth,
             revision,
