@@ -440,7 +440,13 @@ export class Records extends Journal {
       this.linkId("feed", id, data.id, data.active ? "on" : "off");
     return id;
   }
-  private article(data: ArticleRecord, base: string | null) {
+  private article(
+    data: ArticleRecord,
+    base: string | null,
+    seq: number,
+    client?: string,
+  ) {
+    requirePeer(base === null || hash(base));
     const db = this.db;
     const feedId = this.local("feed", data.feed);
     const feed = this.catalog.get(this.owner, feedId);
@@ -520,9 +526,20 @@ export class Records extends Journal {
     )
       return id;
     if (old && !this.laptop && !losesRights(old, next)) {
-      // An unseen home edit wins a concurrent content conflict. Only a
-      // publisher recheck at home can release a known restriction.
-      if (old.revision !== base || restrictive(old)) return id;
+      // A lost response can leave several successive uploads based on the
+      // same older edition. Only the client that installed the current change
+      // may continue that chain. A home edit, even a revert, breaks it.
+      if (restrictive(old)) return id;
+      if (old.revision !== base) {
+        const continuation = db
+          .prepare(
+            `SELECT 1 FROM replica_article_origin
+             WHERE article_id=? AND client=? AND upload_seq<? AND base IS ?
+               AND change_seq=(SELECT max(seq) FROM changes WHERE article_id=?)`,
+          )
+          .get(id, client ?? null, seq, base, id);
+        if (!continuation) return id;
+      }
     }
     if (old && old.revision === next.revision) return id;
     const firstSeen = Date.parse(old?.received ?? next.received);
@@ -577,21 +594,29 @@ export class Records extends Journal {
         feedId,
         next.sourceId,
       );
-    db.prepare(
-      "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
-    ).run(
-      feedId,
-      id,
-      Date.parse(next.published ?? next.received) || firstSeen,
-      next.withdrawn ? "withdrawal" : "upsert",
-      JSON.stringify(next),
-    );
+    const change = db
+      .prepare(
+        "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
+      )
+      .run(
+        feedId,
+        id,
+        Date.parse(next.published ?? next.received) || firstSeen,
+        next.withdrawn ? "withdrawal" : "upsert",
+        JSON.stringify(next),
+      );
     if (this.laptop) {
       // Seeding or rescanning the laptop must never backfill old articles.
       db.prepare(
         "UPDATE essence_jobs SET change_seq=0,lease=NULL WHERE article_id=?",
       ).run(id);
     } else {
+      // Write origin only when this upload actually installed an edition.
+      // The idempotency receipt also covers conflicts, so it cannot prove this.
+      requirePeer(client);
+      db.prepare(
+        "INSERT OR REPLACE INTO replica_article_origin VALUES(?,?,?,?,?)",
+      ).run(id, client, seq, base, change.lastInsertRowid);
       // Only new or revised editions reach here. Keep the home queue's normal
       // activation cutoff. Allow the following cache pages to arrive before
       // the worker checks for a saved Essence, even across a short reconnect.
@@ -732,11 +757,12 @@ export class Records extends Journal {
       }
     return id;
   }
-  apply(item: Item) {
+  apply(item: Item, client?: string) {
     const d = item.data;
     requirePeer(uuid(d.id) && Number.isSafeInteger(item.seq) && item.seq > 0);
     if (d.kind === "feed") return this.feed(d, item.base);
-    if (d.kind === "article") return this.article(d, item.base);
+    if (d.kind === "article")
+      return this.article(d, item.base, item.seq, client);
     requirePeer(d.kind === "extra");
     return this.extras(d);
   }

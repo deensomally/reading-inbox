@@ -309,6 +309,85 @@ it("resumes a paged bootstrap and a lost push acknowledgement after restarting b
   expect(home.reads()).toEqual(laptop.reads());
   expect(home.db.articles(owner, 100).items).toHaveLength(95);
 }, 30000);
+it.each([
+  "no competing edit",
+  "rejected first upload",
+  "home revision",
+  "home revert",
+  "no-store",
+] as const)(
+  "reconciles a newer offline edition after a lost article acknowledgement with %s",
+  async (scenario) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    const r0 = laptop.a();
+    const refresh = async (machine: typeof home, text: string) => {
+      now += 3600000;
+      content = fixtureFeed(r0.title, [text, ...source.slice(1)]);
+      if (machine === laptop) await laptop.rep.refresh(r0.feedId);
+      else await home.poller.refresh(owner, r0.feedId);
+    };
+    offline = true;
+    const first = "Three gauges recorded higher water on Monday.";
+    await refresh(laptop, first);
+    const r1 = laptop.a();
+    expect(r1.paragraphs[0]).toBe(first);
+    if (scenario === "rejected first upload")
+      await refresh(
+        home,
+        "The home collector edited this before the first upload.",
+      );
+    const winner = scenario === "rejected first upload" ? home.a() : r1;
+    offline = false;
+    interrupt = (w) =>
+      w.action === "exchange" &&
+      w.op.action === "push" &&
+      w.op.topic === "article";
+    await laptop.rep.sync();
+    expect(laptop.rep.status().issue).toBeDefined();
+    expect(home.a().revision).toBe(winner.revision);
+    expect(laptop.rep.pending()).toBe(1);
+    interrupt = undefined;
+    offline = true;
+    if (scenario === "no competing edit") {
+      await laptop.app.close();
+      await home.app.close();
+      home = machine("home");
+      laptop = machine("laptop");
+    }
+    const second = "Four gauges recorded higher water on Monday.";
+    await refresh(laptop, second);
+    const r2 = laptop.a();
+    expect(r2.paragraphs[0]).toBe(second);
+    expect(laptop.rep.remote("article", r0.id).base).toBe(r0.revision);
+    if (
+      scenario !== "no competing edit" &&
+      scenario !== "rejected first upload"
+    ) {
+      store = scenario !== "no-store";
+      await refresh(home, "A correction from the home collector.");
+      if (scenario === "home revert") {
+        await refresh(home, first);
+        expect(home.a().revision).toBe(r1.revision);
+      }
+    }
+    const expected = scenario === "no competing edit" ? r2 : home.a();
+    if (scenario === "no-store")
+      expect(expected.permissions.retain).toBe(false);
+    offline = false;
+    await sync();
+    const head = home.rep.head();
+    await sync();
+    expect(home.rep.head()).toBe(head);
+    for (const m of [home, laptop]) {
+      expect(m.a().paragraphs).toEqual(expected.paragraphs);
+      expect(m.a().revision).toBe(expected.revision);
+      expect(m.db.articles(owner, 10).items).toHaveLength(1);
+    }
+  },
+  30000,
+);
 it("maps simultaneous feed discoveries, unions folders and resolves stale re-subscription and conflicting flags", async () => {
   await pair();
   for (const [i, m] of [home, laptop].entries()) {

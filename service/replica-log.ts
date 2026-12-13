@@ -52,6 +52,9 @@ export function setup(catalog: Catalog, config: Config) {
     CREATE INDEX IF NOT EXISTS replica_pages ON replica_log(topic,seq);
     CREATE TABLE IF NOT EXISTS replica_ids(kind TEXT,local TEXT,remote TEXT,base TEXT,PRIMARY KEY(kind,local),UNIQUE(kind,remote));
     CREATE TABLE IF NOT EXISTS replica_receipts(client TEXT,resource TEXT,seq INTEGER,remote TEXT,PRIMARY KEY(client,resource));
+    CREATE TABLE IF NOT EXISTS replica_article_origin(
+      article_id TEXT PRIMARY KEY REFERENCES articles(id), client TEXT NOT NULL,
+      upload_seq INTEGER NOT NULL, base TEXT, change_seq INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS replica_choices(article_id TEXT REFERENCES articles(id) ON DELETE CASCADE,revision TEXT,engine TEXT,depth TEXT,result TEXT,UNIQUE(article_id,revision,engine,depth,result));
     CREATE TRIGGER IF NOT EXISTS replica_clear AFTER INSERT ON changes BEGIN
       DELETE FROM replica_choices WHERE article_id=NEW.article_id AND revision!=json_extract(NEW.metadata,'$.revision');

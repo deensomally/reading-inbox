@@ -118,7 +118,7 @@ export class Replica extends Records {
       requirePeer(prior.seq === seq);
       return { id: String(prior.remote), seq };
     }
-    const id = this.apply(item);
+    const id = this.apply(item, client);
     this.db
       .prepare("INSERT OR REPLACE INTO replica_receipts VALUES(?,?,?,?)")
       .run(client, key, seq, id);
