@@ -459,8 +459,10 @@ export function feedApp(
       return page;
     },
   );
-  app.addHook("onClose", async () => {
+  app.addHook("preClose", async () => {
     await essences?.stop();
+  });
+  app.addHook("onClose", async () => {
     await poller.stop();
     catalog.close();
   });

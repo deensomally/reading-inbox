@@ -58,6 +58,7 @@ export class EssenceQueue {
   async stop() {
     clearInterval(this.timer);
     this.timer = undefined;
+    if (this.summaries instanceof LocalQwen) this.summaries.cancel();
     await this.active;
   }
   tick() {
@@ -121,8 +122,9 @@ export class EssenceQueue {
       ).run(JSON.stringify(summary), id, lease);
     } catch (e) {
       const code = e instanceof FeedError ? e.code : "provider_failure";
+      // A local timeout can outlast the retry delay. Let other jobs run first.
       let due =
-        now +
+        (local ? this.now() : now) +
         Math.min(3600000, 30000 * 2 ** Math.min(7, Number(job.attempts) - 1));
       if (
         [

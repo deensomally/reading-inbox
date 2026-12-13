@@ -39,9 +39,14 @@ export const localTransport: typeof fetch = async (input, init = {}) => {
         });
         res.on("end", () =>
           resolve(
-            new Response(Buffer.concat(chunks).toString("utf8"), {
-              status: res.statusCode ?? 502,
-            }),
+            new Response(
+              [204, 205, 304].includes(res.statusCode ?? 0)
+                ? null
+                : Buffer.concat(chunks).toString("utf8"),
+              {
+                status: res.statusCode ?? 502,
+              },
+            ),
           ),
         );
       },

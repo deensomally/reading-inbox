@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -375,3 +375,259 @@ it.each(["pause", "change"])(
     expect(db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
   },
 );
+
+it("resumes a local delivery after an Ollama outage and restart, without backfilling paused items", async () => {
+  const { service, queue } = setup();
+  service.configure(owner, true, 0, qwenEngine);
+  const old = deliver("existing");
+  service.configure(owner, false, 0, qwenEngine);
+  const paused = deliver("while paused");
+  service.configure(owner, true, 0, qwenEngine);
+  await queue.tick();
+  expect(queue.previews(owner, [old.id, paused.id])).toEqual([]);
+  const revised = deliver(
+    "existing",
+    [...source, "This is the revised station report."],
+    "No external AI",
+  );
+  expect(db.article(owner, revised.id).permissions).toMatchObject({
+    externalAI: false,
+    summarise: true,
+  });
+  let contacts = 0;
+  const offline = new LocalQwen(db, async () => {
+    contacts++;
+    throw Error("Ollama offline");
+  });
+  const disconnected = new EssenceQueue(db, offline, () => now);
+  await disconnected.tick();
+  await disconnected.tick();
+  expect(contacts).toBe(1);
+  expect(
+    db.db
+      .prepare("SELECT lease FROM essence_jobs WHERE article_id=?")
+      .get(revised.id)?.lease,
+  ).toBeNull();
+  restart();
+  now += 31000;
+  const resumed = setup();
+  await resumed.queue.tick();
+  await resumed.queue.tick();
+  expect(resumed.calls).toEqual(["essence", "review"]);
+  expect(resumed.queue.previews(owner, [paused.id, revised.id])).toMatchObject([
+    { id: revised.id, summary: { revision: revised.revision } },
+  ]);
+});
+
+it("discards a late review after the operation deadline and lets the next queued delivery progress", async () => {
+  const deadline = new AbortController();
+  const timer = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValueOnce(deadline.signal);
+  const fixture = localFixture();
+  const service = new LocalQwen(db, async (url, init) => {
+    const res = await fixture.transport(url, init);
+    if (fixture.calls.length === 2)
+      deadline.abort(new DOMException("Timed out", "TimeoutError"));
+    return res;
+  });
+  const queue = new EssenceQueue(db, service, () => now);
+  service.configure(owner, true, 0, qwenEngine);
+  const first = deliver("first");
+  const latest = deliver("latest");
+  try {
+    await queue.tick();
+    expect(timer).toHaveBeenCalledWith(180000);
+  } finally {
+    timer.mockRestore();
+  }
+  expect(queue.previews(owner, [latest.id])).toEqual([]);
+  expect(db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
+  await queue.tick();
+  expect(queue.previews(owner, [first.id])).toHaveLength(1);
+  now += 31000;
+  await queue.tick();
+  expect(queue.previews(owner, [latest.id])).toHaveLength(1);
+});
+
+it("gives the foreground priority, drops a late background draft and resumes the interrupted job", async () => {
+  const fixture = localFixture();
+  let unblock!: () => void;
+  const stalled = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  let started!: (signal: AbortSignal) => void;
+  const entered = new Promise<AbortSignal>((resolve) => {
+    started = resolve;
+  });
+  const service = new LocalQwen(db, async (url, init) => {
+    const response = await fixture.transport(url, init);
+    if (fixture.calls.length === 1) {
+      started(init!.signal!);
+      await stalled;
+    }
+    return response;
+  });
+  const queue = new EssenceQueue(db, service, () => now);
+  const old = deliver("reader");
+  service.configure(owner, true, 0, qwenEngine);
+  const incoming = deliver("new");
+  const work = queue.tick();
+  const signal = await entered;
+  const brief = service.request(owner, old.id, old.revision, "brief");
+  expect(signal.aborted).toBe(true);
+  await work;
+  expect(queue.previews(owner, [incoming.id])).toEqual([]);
+  unblock();
+  expect((await brief).depth).toBe("brief");
+  expect(fixture.calls).toEqual(["essence", "brief", "review"]);
+  now += 31000;
+  await queue.tick();
+  expect(queue.previews(owner, [incoming.id])).toHaveLength(1);
+  expect(fixture.calls).toEqual([
+    "essence",
+    "brief",
+    "review",
+    "essence",
+    "review",
+  ]);
+});
+
+it("shares an in-flight Essence with the reader and keeps the other delivery queued while a reader waits", async () => {
+  const { service, calls, queue } = setup();
+  service.configure(owner, true, 0, qwenEngine);
+  deliver("first");
+  const a = deliver("second");
+  const work = queue.tick();
+  const reading = service.request(owner, a.id, a.revision, "essence");
+  const brief = service.request(owner, a.id, a.revision, "brief");
+  await Promise.all([work, reading, brief]);
+  expect(calls.filter((c) => c === "essence")).toHaveLength(1);
+  expect(queue.previews(owner, [a.id])).toHaveLength(1);
+  const deeper = service.request(
+    owner,
+    a.id,
+    a.revision,
+    "understanding",
+    false,
+    "detail",
+  );
+  await queue.tick();
+  await deeper;
+  expect(calls.filter((c) => c === "essence")).toHaveLength(1);
+  await queue.tick();
+  expect(calls.filter((c) => c === "essence")).toHaveLength(2);
+});
+
+it("rejects an over-limit source intact, then continues with a smaller delivery", async () => {
+  const { service, queue, calls, packets } = setup();
+  service.configure(owner, true, 0, qwenEngine);
+  const smaller = deliver("small");
+  const huge = deliver("large", [
+    ...source,
+    "A measurement of water level. ".repeat(1600),
+  ]);
+  expect(
+    db.article(owner, huge.id).paragraphs.join(" ").length,
+  ).toBeGreaterThan(40000);
+  await queue.tick();
+  expect(calls).toEqual([]);
+  expect(
+    db.db
+      .prepare("SELECT reason,lease FROM essence_jobs WHERE article_id=?")
+      .get(huge.id),
+  ).toMatchObject({ reason: "source_limit", lease: null });
+  await queue.tick();
+  expect(queue.previews(owner, [smaller.id, huge.id]).map((r) => r.id)).toEqual(
+    [smaller.id],
+  );
+  expect(packets[0]).toMatchObject({
+    passages: source.map((text, i) => ({ text, id: i + 1 })),
+  });
+});
+it.each([
+  { truncated: true },
+  { prompt_eval_count: 16384 - 420 },
+  { done: false },
+  { done_reason: "length" },
+])(
+  "never stores a draft after an incomplete or over-context final review %#",
+  async (change) => {
+    const fixture = localFixture();
+    const service = new LocalQwen(db, async (url, init) => {
+      const reply = await fixture.transport(url, init);
+      return fixture.calls.length === 2
+        ? Response.json({ ...(await reply.json()), ...change })
+        : reply;
+    });
+    const a = deliver("review");
+    service.configure(owner, true, 0, qwenEngine);
+    await expect(
+      service.request(owner, a.id, a.revision, "essence"),
+    ).rejects.toThrow();
+    expect(fixture.calls).toEqual(["essence", "review"]);
+    expect(db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
+  },
+);
+
+it("drops a returned review when local processing permission is withdrawn in flight", async () => {
+  const fixture = localFixture();
+  const service = new LocalQwen(db, async (url, init) => {
+    const reply = await fixture.transport(url, init);
+    if (fixture.calls.length === 2)
+      deliver("permission", source, "No AI inference");
+    return reply;
+  });
+  service.configure(owner, true, 0, qwenEngine);
+  const a = deliver("permission");
+  await expect(
+    service.request(owner, a.id, a.revision, "brief"),
+  ).rejects.toMatchObject({ code: "edition_changed" });
+  expect(fixture.calls).toEqual(["brief", "review"]);
+  expect(db.db.prepare("SELECT * FROM ai_cache").all()).toHaveLength(0);
+});
+
+it("releases the lease on shutdown even if the local transport stalls", async () => {
+  const service = new LocalQwen(db, async () => new Promise<never>(() => {}));
+  const queue = new EssenceQueue(db, service, () => now);
+  service.configure(owner, true, 0, qwenEngine);
+  const a = deliver("shutdown");
+  const started = queue.tick();
+  await queue.stop();
+  await started;
+  expect(service.availableForBackground).toBe(true);
+  expect(
+    db.db
+      .prepare("SELECT lease,reason FROM essence_jobs WHERE article_id=?")
+      .get(a.id),
+  ).toMatchObject({ lease: null, reason: "cancelled" });
+  restart();
+  now += 31000;
+  const after = setup();
+  await after.queue.tick();
+  expect(after.queue.previews(owner, [a.id])).toHaveLength(1);
+});
+
+it("rechecks model identity before sending the review and never routes local-only text externally", async () => {
+  const fixture = localFixture();
+  const urls: string[] = [];
+  const service = new LocalQwen(db, async (url, init) => {
+    urls.push(String(url));
+    return fixture.transport(url, init);
+  });
+  service.configure(owner, true, 0, qwenEngine);
+  const a = deliver("local only", source, "Local processing only");
+  fixture.data.change = () => {
+    fixture.data.digest = "replaced";
+  };
+  await expect(
+    service.request(owner, a.id, a.revision, "brief"),
+  ).rejects.toMatchObject({ code: "provider_setup" });
+  expect(urls).toEqual(
+    ["tags", "show", "chat", "tags"].map(
+      (path) => "http://127.0.0.1:11434/api/" + path,
+    ),
+  );
+  expect(db.db.prepare("SELECT * FROM ai_cache").all()).toEqual([]);
+  expect(db.db.prepare("SELECT * FROM ai_usage").all()).toEqual([]);
+});

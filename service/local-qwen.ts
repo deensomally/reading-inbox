@@ -31,7 +31,12 @@ export class LocalQwen {
   private readonly transport?: typeof fetch;
   private readonly pending = new Map<
     string,
-    { owner: string; abort: AbortController; promise: Promise<StageSummary> }
+    {
+      owner: string;
+      background: boolean;
+      abort: AbortController;
+      promise: Promise<StageSummary>;
+    }
   >();
   constructor(catalog: Catalog, transport?: typeof fetch) {
     this.catalog = catalog;
@@ -39,6 +44,9 @@ export class LocalQwen {
   }
   get availableForBackground() {
     return this.pending.size === 0;
+  }
+  cancel() {
+    for (const task of this.pending.values()) task.abort.abort();
   }
   private preference(owner: string) {
     const row = this.catalog.db
@@ -188,9 +196,27 @@ export class LocalQwen {
     const engine = engineFor(depth);
     const key = summaryCacheKey(owner, id, revision, a, depth, engine);
     const active = this.pending.get(key);
-    if (active) return active.promise;
+    if (active) {
+      // A reader joining the same Essence now depends on this work too.
+      if (!background) active.background = false;
+      return active.promise;
+    }
+    if (!background) {
+      for (const task of this.pending.values())
+        if (task.background) task.abort.abort();
+    }
     const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(180000)]);
+    const interrupted = () =>
+      abort.signal.aborted
+        ? new FeedError("cancelled", "Local generation was interrupted.", 409)
+        : new FeedError(
+            "provider_timeout",
+            "Local Qwen timed out. Try again or read Original.",
+            503,
+          );
     const guard = () => {
+      if (signal.aborted) throw interrupted();
       const latest = current();
       const p = this.preference(owner);
       if (
@@ -218,11 +244,14 @@ export class LocalQwen {
           422,
         );
     };
-    const promise = localReading(a, depth, {
-      guard,
-      transport: this.transport,
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180000)]),
-    })
+    // Release the queue even if the transport is still draining a reply.
+    const cancellation = Promise.withResolvers<never>();
+    const cancel = () => cancellation.reject(interrupted());
+    signal.addEventListener("abort", cancel, { once: true });
+    const promise = Promise.race([
+      cancellation.promise,
+      localReading(a, depth, { guard, transport: this.transport, signal }),
+    ])
       .then((draft) =>
         this.catalog.transaction(() => {
           guard();
@@ -251,8 +280,11 @@ export class LocalQwen {
           return summary;
         }),
       )
-      .finally(() => this.pending.delete(key));
-    this.pending.set(key, { owner, abort, promise });
+      .finally(() => {
+        signal.removeEventListener("abort", cancel);
+        this.pending.delete(key);
+      });
+    this.pending.set(key, { owner, background, abort, promise });
     return promise;
   }
 }

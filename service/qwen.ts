@@ -170,7 +170,6 @@ async function call(
   route: "tags" | "show" | "chat",
   body?: object,
 ) {
-  session.signal.throwIfAborted();
   session.guard();
   try {
     const response = await (session.transport ?? localTransport)(
@@ -184,10 +183,27 @@ async function call(
       },
     );
     if (response.ok) return await response.json();
-  } catch {
-    /* Never expose provider responses or request bodies. */
+    if (response.status === 413) throw tooLong();
+    if (response.status === 400) {
+      const problem = await response.json();
+      if (
+        /context length|input (?:is )?too long|exceeds.*context/i.test(
+          problem?.error,
+        )
+      )
+        throw tooLong();
+      throw unavailable();
+    }
+  } catch (error) {
+    if (error instanceof FeedError) throw error;
   }
-  throw unavailable();
+  // An interrupted connection or a busy daemon can recover. Never forward
+  // Ollama's response body or mistake a transient failure for a bad pin.
+  throw new FeedError(
+    "provider_unavailable",
+    "Local Qwen could not finish the request. Check Ollama or try again later.",
+    503,
+  );
 }
 
 async function chat(
@@ -231,6 +247,7 @@ async function chat(
   )
     throw new InvalidSummary("incomplete");
   if (
+    answer.truncated === true ||
     !Number.isSafeInteger(answer.prompt_eval_count) ||
     answer.prompt_eval_count < 1 ||
     answer.prompt_eval_count + limit >= context

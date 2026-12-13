@@ -43,3 +43,9 @@ Ollama orders response properties alphabetically, so the schema prefixes sentenc
 ## Verification
 
 Run `npm run test:unit` and `npm run test:e2e -- --project=desktop tests/e2e/local-qwen.spec.ts`. These tests use synthetic replies and a disposable library. Browser tests cover opt-in, background and foreground requests, restart, offline access and supporting passages. Reports from private libraries stay outside this checkout.
+
+### Queue recovery and shutdown
+
+A reader requesting the same Essence shares the running job. An uncached foreground request for a different reading interrupts background generation. The queue defers the interrupted delivery and gives the reader priority. Stopping the service cancels active local inference. Pausing and enabling again keeps the existing rule that only later deliveries and revisions are eligible for automatic processing.
+
+Connection failures, busy responses and the 180-second deadline release the job for retry. Backoff starts at 30 seconds after the interruption and grows to one hour. A model identity mismatch, unsupported review or oversized edition cannot supply a preview. The reader keeps the publisher passage and Original path. A late reply cannot populate the cache after cancellation.
