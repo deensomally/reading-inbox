@@ -52,6 +52,7 @@ import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 interface Props {
   a: Article;
   limitDepth?: Depth;
+  sharedReadings?: boolean;
   intent?: DepthIntent;
   liveSummary?: (
     article: Article,
@@ -94,6 +95,7 @@ export function DepthMark({ n }: { n: number }) {
 }
 export function Reader({
   a: current,
+  sharedReadings,
   limitDepth,
   intent,
   liveSummary,
@@ -144,6 +146,7 @@ export function Reader({
   const pane = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const restored = useRef(false);
+  const restoredTop = useRef<number | undefined>(undefined);
   const original = stage === "original";
   const allowed = live
     ? readableEdition(a)
@@ -198,6 +201,29 @@ export function Reader({
             s === stage,
         )
       : stages;
+  // A fresh laptop does not know about cached depths beyond this edition's
+  // recommended path. The cache-only intent cannot dispatch generation.
+  useEffect(() => {
+    if (
+      !stage ||
+      !sharedReadings ||
+      offline ||
+      !liveSummary ||
+      !allowed ||
+      !a.permissions.summarise ||
+      !limitDepth ||
+      a.needsInferenceCheck
+    )
+      return;
+    for (const d of summaryDepths.slice(
+      summaryDepths.indexOf(limitDepth) + 1,
+    )) {
+      if (d !== stage)
+        void liveSummary(a, d, false, "cached").catch(() => {
+          /* No prior reading for this depth. */
+        });
+    }
+  }, [sharedReadings, liveSummary, a, limitDepth, stage, offline, allowed]);
   const olderDepths = useLiveQuery(async () => {
     if (
       !stage ||
@@ -310,7 +336,16 @@ export function Reader({
       document.fonts.ready,
     ]).then(([position]) => {
       if (active && pane.current) {
-        pane.current.scrollTop = position?.top ?? 0;
+        const remote = position?.remote;
+        const paper = pane.current;
+        const transferred = remote?.revision === a.bodyHash;
+        paper.scrollTop = transferred
+          ? remote.fraction === undefined
+            ? remote.top
+            : remote.fraction * (paper.scrollHeight - paper.clientHeight)
+          : (position?.top ?? 0);
+        // A programmatic restore must not echo a second device's position.
+        restoredTop.current = paper.scrollTop;
         restored.current = true;
       }
     });
@@ -318,7 +353,7 @@ export function Reader({
       active = false;
       restored.current = false;
     };
-  }, [a.id, stage, ready, db]);
+  }, [a.id, a.bodyHash, stage, ready, db]);
   async function copy(text: string, label: string, revision?: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -478,11 +513,22 @@ export function Reader({
         className="paper-scroll"
         ref={pane}
         onScroll={(e) => {
-          if (stage && restored.current)
-            void db.rememberPosition(
-              a.id + "/" + stage,
-              e.currentTarget.scrollTop,
-            );
+          const paper = e.currentTarget;
+          if (
+            !stage ||
+            !restored.current ||
+            restoredTop.current === paper.scrollTop
+          )
+            return;
+          restoredTop.current = undefined;
+          const height = paper.scrollHeight - paper.clientHeight;
+          const top = Math.min(height, Math.max(0, paper.scrollTop));
+          void db.rememberPosition(
+            a.id + "/" + stage,
+            top,
+            live ? a.bodyHash : undefined,
+            live && height > 0 ? top / height : undefined,
+          );
         }}
       >
         <article className="paper">

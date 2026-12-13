@@ -710,6 +710,7 @@ function Workspace({
                 limitDepth={limitDepth}
                 intent={intent}
                 liveSummary={feeds?.collector.summary}
+                sharedReadings={feeds?.collector.sharing}
                 checkOriginal={feeds?.collector.checkOriginal}
                 offline={offline}
                 a={current.a}

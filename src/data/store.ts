@@ -1,3 +1,4 @@
+import { notePosition, noteState, type Marker } from "./reading-sync";
 import Dexie, { type Table } from "dexie";
 import { indexEdition, tokens, buildCatalog } from "./search";
 import { adapt, fixtures } from "./fixtures";
@@ -26,11 +27,23 @@ export class Library extends Dexie {
     string
   >;
   // The database belongs to this browser profile, which defines the device and reader scope in Phase 1.
-  positions!: Table<{ id: string; top: number; changedAt?: number }, string>;
+  positions!: Table<
+    {
+      id: string;
+      top: number;
+      changedAt?: number;
+      revision?: string;
+      fraction?: number;
+      remote?: { top: number; fraction?: number; revision: string };
+    },
+    string
+  >;
   archiveUndo!: Table<{ id: string; operation: string; ids: string[] }, string>;
-  meta!: Table<{ id: string; value: number }, string>;
-  constructor(name = "reading-inbox") {
+  meta!: Table<Marker, string>;
+  readonly live: boolean;
+  constructor(name = "reading-inbox", live = false) {
     super(name);
+    this.live = live;
     this.version(1).stores({
       articles: "id",
       states: "id",
@@ -204,52 +217,69 @@ export class Library extends Dexie {
       },
     );
   }
+  private editState(
+    id: string,
+    field: "progress" | "saved" | "archived",
+    update: (s: ReadingState) => boolean,
+  ) {
+    return this.transaction("rw", this.states, this.meta, async () => {
+      const state = await this.states.get(id);
+      if (!state || !update(state)) return;
+      state.modified = { ...state.modified, [field]: Date.now() };
+      await this.states.put(state);
+      await noteState(this, state, field);
+    });
+  }
   changeFlag(id: string, field: "saved" | "archived") {
-    return this.states
-      .where("id")
-      .equals(id)
-      .modify((s) => {
-        s[field] = !s[field];
-        s.modified = { ...s.modified, [field]: Date.now() };
-        if (field === "archived") delete s.archiveOperation;
-      });
+    return this.editState(id, field, (s) => {
+      s[field] = !s[field];
+      if (field === "archived") delete s.archiveOperation;
+      return true;
+    });
   }
   markRead(id: string, field: "opened" | "publisherOpened") {
-    return this.states
-      .where("id")
-      .equals(id)
-      .modify((s) => {
-        if (!s[field]) {
-          s[field] = true;
-          s.modified = { ...s.modified, progress: Date.now() };
-        }
-      });
+    return this.editState(id, "progress", (s) => {
+      if (s[field]) return false;
+      s[field] = true;
+      return true;
+    });
   }
-  rememberPosition(id: string, top: number) {
-    return this.transaction("rw", this.positions, async () => {
-      if ((await this.positions.get(id))?.top !== top)
-        await this.positions.put({ id, top, changedAt: Date.now() });
+  rememberPosition(
+    id: string,
+    top: number,
+    revision?: string,
+    fraction?: number,
+  ) {
+    return this.transaction("rw", this.positions, this.meta, async () => {
+      const old = await this.positions.get(id);
+      if (old?.top === top && !old.remote && old.revision === revision) return;
+      const changedAt = Date.now();
+      await this.positions.put({ id, top, changedAt, revision, fraction });
+      if (revision) {
+        const [articleId, stage] = id.split("/");
+        await notePosition(
+          this,
+          articleId,
+          stage as Stage,
+          top,
+          changedAt,
+          revision,
+          fraction,
+        );
+      }
     });
   }
   viewed(id: string, stage: Stage, reached: boolean) {
-    return this.states
-      .where("id")
-      .equals(id)
-      .modify((s) => {
-        if (
-          !s.opened ||
-          s.lastStage !== stage ||
-          (reached && stages.indexOf(stage) > stages.indexOf(s.deepest!))
-        )
-          s.modified = { ...s.modified, progress: Date.now() };
-        s.opened = true;
-        s.lastStage = stage;
-        if (
-          reached &&
-          (!s.deepest || stages.indexOf(s.deepest) < stages.indexOf(stage))
-        )
-          s.deepest = stage;
-      });
+    return this.editState(id, "progress", (s) => {
+      const deeper =
+        reached &&
+        (!s.deepest || stages.indexOf(s.deepest) < stages.indexOf(stage));
+      if (s.opened && s.lastStage === stage && !deeper) return false;
+      s.opened = true;
+      s.lastStage = stage;
+      if (deeper) s.deepest = stage;
+      return true;
+    });
   }
 }
 export const db = new Library();

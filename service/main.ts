@@ -9,6 +9,7 @@ import {
 } from "./config.ts";
 
 import { operatingProviders } from "./model-providers.ts";
+import { privateReader, tailnetConfig } from "./tailnet.ts";
 import { readerLaunchPath } from "../shared/reader-launch.ts";
 
 // The normal reader and its standalone collector share the same local route.
@@ -24,6 +25,10 @@ const mode = modes[0] ?? "--local-qwen";
 const localQwen = mode === "--local-qwen";
 const passagesOnly = mode === "--passages";
 const beta = mode === "--private-beta";
+const tailnet = tailnetConfig(
+  process.env,
+  localQwen && process.argv.includes("--reader"),
+);
 const config = settings();
 process.umask(0o077);
 mkdirSync(config.directory, { recursive: true, mode: 0o700 });
@@ -32,6 +37,7 @@ const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const { app, poller } = feedApp(catalog, {
   proofs,
+  tailnet,
   passagesOnly,
   localQwen: localQwen ? {} : undefined,
   privateBeta: beta
@@ -74,7 +80,19 @@ try {
     const port = Number(process.env.READING_BOX_READER_PORT ?? 4173);
     reader = await (
       await import("vite")
-    ).preview({ preview: { host: "127.0.0.1", port, strictPort: true } });
+    ).preview({
+      plugins: tailnet ? [privateReader(tailnet)] : [],
+      preview: {
+        host: "127.0.0.1",
+        port,
+        strictPort: true,
+        ...(tailnet && { allowedHosts: [tailnet.host], cors: false }),
+      },
+    });
+    if (tailnet)
+      console.log(
+        "Private access configured. Serve only the reader port through Tailscale Serve. Use npm.cmd run feeds -- pair-laptop for the HTTPS browser.",
+      );
     console.log(
       "Open Reading Box at http://localhost:" + port + readerLaunchPath,
     );

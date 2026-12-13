@@ -1,13 +1,13 @@
 # Try the real RSS reader on Windows
 
-Reading Box collects public feeds on your PC. The Subscriptions inbox opens its local library immediately and checks the running service for new deliveries. Saved, Archive and reading positions belong to this browser. Use **Fictional demo** to return to the eight authored articles and their cached summary depths.
+Reading Box collects public feeds on your PC. The Subscriptions inbox opens its local library immediately and checks the running service for new deliveries. Saved, Archive and reading positions remain local unless you enable [private device access](PRIVATE_DEVICES.md). Use **Fictional demo** to return to the eight authored articles and their cached summary depths.
 
 ## Start and pair
 
 1. Install Git for Windows and Node.js 24 LTS. In PowerShell, download the review branch and start both the production reader and the feed service.
 
    ```powershell
-   git clone --branch feature/phase-2-real-rss-preview https://github.com/deensomally/reading-inbox.git reading-box-preview
+   git clone https://github.com/deensomally/reading-inbox.git reading-box-preview
    cd reading-box-preview
    npm.cmd ci
    npm.cmd run reading-box
@@ -20,7 +20,7 @@ Reading Box collects public feeds on your PC. The Subscriptions inbox opens its 
    npm.cmd run feeds -- pair
    ```
 
-4. Choose **Connect browser**, enter the one-time code and confirm. The default profile opens your existing Milestone 2 subscriptions. Pairing another browser to that same profile replaces the previous browser’s service access. Use a separate profile name for another installation, such as `npm.cmd run feeds -- pair android`. Treat the code as private. It expires in five minutes.
+4. Choose **Connect browser**, enter the one-time code and confirm. The default profile opens your existing Milestone 2 subscriptions. Pairing another browser to that same profile preserves access for existing browsers. Use a separate profile name only for a different library, such as `npm.cmd run feeds -- pair android`. Treat the code as private. It expires in five minutes.
 5. Leave the first window running. **Automatic polling requires the backend on an awake, connected PC, even when every browser or installed reader window is closed.** The normal interval is about 30 minutes. Publisher freshness and retry instructions can extend it. Press **Ctrl+C** to stop both processes. Run `npm.cmd run reading-box` again to resume.
 
 ## Read a verified original
@@ -71,10 +71,10 @@ Open `http://localhost:4173/api/open.html` in **Chrome on the phone** and enter 
 
 ## Browser security and local storage
 
-- The service’s SQLite signing key stays in its private data directory. The Windows CLI uses local file access to issue a random, single-use pairing code with 60 bits of entropy. A new code invalidates the previous code for that profile. Sign-in endpoints limit attempts. Codes travel in request bodies and are excluded from URLs, browser storage and application logs.
-- The browser creates a non-extractable P-256 signing key using Web Crypto. IndexedDB stores that key with the public device and library IDs. The service pins its public key to the exact loopback reader origin and profile for 30 days. At sign-in the browser signs an origin- and device-bound, single-use challenge valid for one minute. A successful proof gives the tab a ten-minute access token held in memory. Service restarts discard tokens and challenges. Enrolled keys survive restart.
+- The service’s SQLite signing key stays in its private data directory. The Windows CLI uses local file access to issue a random, single-use pairing code with 60 bits of entropy. A new code invalidates the previous code for that profile and pairing route. Sign-in endpoints limit attempts. Codes travel in request bodies and are excluded from URLs, browser storage and application logs.
+- The browser creates a non-extractable P-256 signing key using Web Crypto. IndexedDB stores that key with the public device and library IDs. The service pins its public key to the exact reader origin and profile for 30 days. At sign-in the browser signs an origin- and device-bound, single-use challenge valid for one minute. A successful proof gives the tab a ten-minute access token held in memory. Service restarts discard tokens and challenges. Enrolled keys survive restart.
 - Browser requests require an explicit client header and the configured reader host and port. Mutations require the matching Origin. The service rejects cross-origin browser requests and keeps CLI administration separate from browser sessions. Every delivery and subscription query uses the authenticated profile. API responses specify `no-store`, and the service worker excludes API routes. Publisher content is rendered as text and safe links.
-- Run `npm.cmd run feeds -- revoke-browsers` for the default profile or `npm.cmd run feeds -- revoke-browsers android` for the named profile. Revoke or re-pair after losing a device. Revocation stops future service access. An offline copy already delivered to a trusted device remains readable there. New withdrawals or rights changes apply on the next successful collection.
+- Run `npm.cmd run feeds -- revoke-browsers` for the default profile or `npm.cmd run feeds -- revoke-browsers android` for the named profile. To revoke one lost device, use `npm.cmd run feeds -- browsers` and `npm.cmd run feeds -- revoke-browser DEVICE-ID`. Pairing again leaves the old device authorised. Revocation stops future service access. An offline copy already delivered to a trusted device remains readable there. New withdrawals or rights changes apply on the next successful collection.
 - Each library has a separate browser database for its permitted articles, independent flags, positions, subscription mirror, pending commands and delivery cursor. A delivery page and its cursor commit together. The historical demo database and appearance key keep their original names. The security boundary assumes a trusted OS account, browser profile and reader origin. Code executing on that origin can act as the reader while it is open. Protect the SQLite directory and its backups. [Collector storage and recovery](DURABLE_FEED_SERVICE.md)
 
 This preview runs locally with no paid hosting or AI account. For the Milestone 4 reader and its reviewed publisher-page examples, follow the [faithful originals walkthrough](FAITHFUL_ORIGINALS.md).
