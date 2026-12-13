@@ -34,8 +34,9 @@ export class Replica extends Records {
     poller: Poller,
     send?: Send,
     terms?: ReadonlyMap<string, string>,
+    now?: () => number,
   ) {
-    super(catalog, config, terms);
+    super(catalog, config, terms, now);
     this.link = new Link(this, send);
     this.poller = poller;
     this.ai = ai;

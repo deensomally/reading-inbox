@@ -96,6 +96,7 @@ export function feedApp(
           poller,
           options.peerTransport,
           options.terms,
+          options.now,
         )
       : undefined;
   app.addHook("onListen", async () => {

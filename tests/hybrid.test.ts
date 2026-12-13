@@ -15,6 +15,7 @@ import {
   lastPassage,
 } from "./originals/source.ts";
 import { ReadingSync } from "../service/reading-sync.ts";
+import { EssenceQueue } from "../service/essence-queue.ts";
 import { LocalQwen } from "../service/local-qwen.ts";
 import { qwenEngine } from "../shared/summary.ts";
 import { type Wire } from "../service/replica-link.ts";
@@ -481,6 +482,39 @@ it("joins connected cache misses and keeps one elected result for different acce
   expect(laptop.rep.status().alternates).toBe(1);
   expect(home.rep.status().alternates).toBe(1);
   expect(laptop.mock.calls).toEqual(["essence", "review"]);
+}, 30000);
+it("queues genuine offline discoveries at home after cache exchange and never regenerates a laptop Essence", async () => {
+  home.enable();
+  await pair();
+  const queue = new EssenceQueue(home.db, home.ai, () => now);
+  offline = true;
+  await laptop.poller.subscribe(owner, example);
+  offline = false;
+  await sync();
+  await queue.tick();
+  expect(home.mock.calls).toEqual([]);
+  now += 120001;
+  await queue.tick();
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  await sync();
+  expect((await laptop.req("essence", true)).statusCode).toBe(200);
+  laptop.enable();
+  offline = true;
+  now += 3600000;
+  content = fixtureFeed("Latest inlet report");
+  await laptop.rep.refresh(laptop.a().feedId);
+  expect((await laptop.req("essence")).statusCode).toBe(200);
+  expect(laptop.mock.calls).toEqual(["essence", "review"]);
+  offline = false;
+  await sync();
+  expect(home.a().title).toBe("Latest inlet report");
+  now += 120001;
+  await queue.tick();
+  expect(queue.previews(owner, [home.a().id])).toHaveLength(1);
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  await sync();
+  await queue.tick();
+  expect(home.mock.calls).toHaveLength(2);
 }, 30000);
 it("preserves 71 existing feeds and their history, keeps inactive subscriptions inactive and never backfills from a sync", async () => {
   for (let i = 0; i < 73; i++) {

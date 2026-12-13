@@ -225,13 +225,16 @@ function losesRights(old: Metadata, next: Metadata) {
 
 export class Records extends Journal {
   readonly terms: ReadonlyMap<string, string>;
+  private readonly now: () => number;
   constructor(
     catalog: Catalog,
     config: ConstructorParameters<typeof Journal>[1],
     terms: ReadonlyMap<string, string> = new Map(),
+    now: () => number = Date.now,
   ) {
     super(catalog, config);
     this.terms = terms;
+    this.now = now;
   }
   pack(topic: Topic, id: string): RecordData {
     const db = this.db;
@@ -383,7 +386,7 @@ export class Records extends Journal {
         data.title,
         active,
         data.url,
-        Date.now() + 1800000,
+        this.now() + 1800000,
         data.until,
       );
       db.prepare("INSERT INTO portable_sources VALUES(?,?)").run(
@@ -583,13 +586,33 @@ export class Records extends Journal {
       next.withdrawn ? "withdrawal" : "upsert",
       JSON.stringify(next),
     );
-    // Snapshot and replay are never a historical Essence backfill.
-    db.prepare(
-      "UPDATE essence_jobs SET change_seq=0,lease=NULL WHERE article_id=?",
-    ).run(id);
-    db.prepare(
-      "UPDATE recovery SET status='restricted',lease=NULL WHERE article_id=?",
-    ).run(id);
+    if (this.laptop) {
+      // Seeding or rescanning the laptop must never backfill old articles.
+      db.prepare(
+        "UPDATE essence_jobs SET change_seq=0,lease=NULL WHERE article_id=?",
+      ).run(id);
+    } else {
+      // Only new or revised editions reach here. Keep the home queue's normal
+      // activation cutoff. Allow the following cache pages to arrive before
+      // the worker checks for a saved Essence, even across a short reconnect.
+      db.prepare(
+        "UPDATE essence_jobs SET due=max(due,?) WHERE article_id=?",
+      ).run(this.now() + 120000, id);
+    }
+    if (!this.laptop && !data.page && !next.withdrawn) {
+      this.catalog.trackArticle(
+        this.owner,
+        id,
+        m.revision,
+        m,
+        Date.parse(m.published ?? m.received),
+        this.now(),
+      );
+    } else {
+      db.prepare(
+        "UPDATE recovery SET status='restricted',lease=NULL WHERE article_id=?",
+      ).run(id);
+    }
     if (
       old &&
       fingerprint(old) === fingerprint(this.catalog.article(this.owner, id))

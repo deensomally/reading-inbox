@@ -1027,7 +1027,7 @@ export class Catalog {
     if (!row) throw notFound();
     return { ...JSON.parse(row.metadata), checked: row.checked };
   }
-  private trackArticle(
+  trackArticle(
     owner: string,
     id: string,
     revision: string,
