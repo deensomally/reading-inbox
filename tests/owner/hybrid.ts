@@ -23,19 +23,17 @@ export async function machines() {
     transport: laptopModel.transport,
     async peerTransport(msg) {
       if (!connected) throw Error("Simulated outage");
-      const res = await home
-        .backend()
-        .app.inject({
-          url: "/api/peer",
-          method: "POST",
-          headers: {
-            host: tailnet.host,
-            "x-forwarded-host": tailnet.host,
-            "x-forwarded-proto": "https",
-            "tailscale-user-login": tailnet.login,
-          },
-          payload: msg,
-        });
+      const res = await home.backend().app.inject({
+        url: "/api/peer",
+        method: "POST",
+        headers: {
+          host: tailnet.host,
+          "x-forwarded-host": tailnet.host,
+          "x-forwarded-proto": "https",
+          "tailscale-user-login": tailnet.login,
+        },
+        payload: msg,
+      });
       if (res.statusCode !== 200) throw Error(res.body);
       return res.json();
     },
