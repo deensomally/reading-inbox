@@ -1,4 +1,10 @@
-import { betaEngine, summaryDepths, type DepthIntent } from "../shared/summary";
+import {
+  betaEngine,
+  qwenEngine,
+  qwenEssenceEngine,
+  summaryDepths,
+  type DepthIntent,
+} from "../shared/summary";
 import { readableEdition } from "../shared/edition";
 import { usefulDepth } from "../shared/reading-depth";
 import {
@@ -147,7 +153,12 @@ function LiveWorkspace({ hash }: { hash: string }) {
       "reader",
       "active",
     ]);
-    return (mode ?? previous)?.engine === betaEngine;
+    const engine = (mode ?? previous)?.engine;
+    return (
+      engine === betaEngine ||
+      engine === qwenEngine ||
+      engine === qwenEssenceEngine
+    );
   }, [library]);
   if (pairing === undefined || personalBeta === undefined)
     return (

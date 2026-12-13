@@ -1,7 +1,8 @@
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
 import { EssenceQueue } from "./essence-queue.ts";
 import { Summaries, type AIOptions } from "./summaries.ts";
-import { summaryDepths, type Depth } from "../shared/summary.ts";
+import { LocalQwen } from "./local-qwen.ts";
+import { qwenEngine, summaryDepths, type Depth } from "../shared/summary.ts";
 import { previewOpml, validateOutline, exportOpml } from "./opml.ts";
 import { opmlByteLimit, type Outline } from "../shared/opml.ts";
 import Fastify from "fastify";
@@ -34,6 +35,7 @@ export function feedApp(
     ai?: AIOptions;
     passagesOnly?: boolean;
     privateBeta?: BetaOptions;
+    localQwen?: { transport?: typeof fetch };
   } = {},
 ) {
   const app = Fastify({
@@ -45,8 +47,14 @@ export function feedApp(
   });
   catalog.applyPublisherTerms(options.terms ?? new Map());
   const poller = new Poller(catalog, options);
-  const summaries =
-    options.privateBeta && !options.passagesOnly
+  if (
+    options.localQwen &&
+    (options.ai || options.privateBeta || options.passagesOnly)
+  )
+    throw Error("Select one reading mode.");
+  const summaries = options.localQwen
+    ? new LocalQwen(catalog, options.localQwen.transport)
+    : options.privateBeta && !options.passagesOnly
       ? new PrivateBeta(catalog, { now: options.now, ...options.privateBeta })
       : new Summaries(catalog, { now: options.now, ...options.ai });
   const essences = options.passagesOnly
@@ -269,6 +277,12 @@ export function feedApp(
     },
     async (req) => {
       requireSummaries();
+      if (req.body.approval === qwenEngine && !(summaries instanceof LocalQwen))
+        throw new FeedError(
+          "settings_changed",
+          "The service mode changed. Reopen summary settings.",
+          409,
+        );
       return summaries.configure(
         req.installation,
         req.body.enabled,
@@ -326,9 +340,9 @@ export function feedApp(
       requireSummaries();
       if (
         req.body.cachedOnly ||
-        (req.body.moreDetail && summaries instanceof PrivateBeta)
+        (req.body.moreDetail && !(summaries instanceof Summaries))
       ) {
-        if (!(summaries instanceof PrivateBeta))
+        if (summaries instanceof Summaries)
           throw new FeedError(
             "cache_miss",
             "Cached personal beta summaries require the personal beta service.",
@@ -379,6 +393,7 @@ export function feedApp(
   app.get("/api/subscriptions", async (req) => ({
     items: catalog.subscriptions(req.installation),
     personalBeta: summaries instanceof PrivateBeta,
+    ...(summaries instanceof LocalQwen && { localQwen: true }),
   }));
   app.post<{ Body: { url: string } }>(
     "/api/subscriptions",

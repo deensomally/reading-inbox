@@ -96,11 +96,13 @@ export const InboxRow = memo(function InboxRow({
         {essence && (
           <p className="inbox-essence">
             <small>
-              {essence.engine === betaEngine
-                ? "AI Essence · Personal beta"
-                : live && essence.engine?.startsWith("simulation/")
-                  ? "Simulated Essence"
-                  : "Essence"}{" "}
+              {essence.engine?.startsWith("ollama/qwen35-4b/")
+                ? "AI Essence · Local Qwen"
+                : essence.engine === betaEngine
+                  ? "AI Essence · Personal beta"
+                  : live && essence.engine?.startsWith("simulation/")
+                    ? "Simulated Essence"
+                    : "Essence"}{" "}
               ·{" "}
             </small>
             {essence.advisory && <small>Uncertain source review · </small>}

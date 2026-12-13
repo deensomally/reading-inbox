@@ -4,11 +4,13 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
-The **experimental personal AI beta** can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief. Choose **More detail** to request the next depth. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
+The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). Local summaries start paused. After opt-in, new eligible deliveries can get an Essence in the background. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
+
+The separate **paid personal AI beta** (`npm run reading-box:beta`) can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief. Choose **More detail** to request the next depth. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
 
 For **publisher-passage reading**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
 
-Milestone 9 shows cached Essence in the subscriptions inbox, opens Brief on a headline tap and prepares new Essences while the feed service runs. Simulation is enabled by default. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
+Milestone 9 shows cached Essence in the subscriptions inbox, opens Brief on a headline tap and prepares new Essences while the feed service runs. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
 
 Milestone 7B adds feed-first private originals, public-page fallback, partial word counts and resumable recovery for collected articles. [Windows walkthrough and availability evidence](docs/PRIVATE_CONTENT.md)
 

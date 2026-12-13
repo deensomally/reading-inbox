@@ -9,6 +9,8 @@ export const betaDeadlines = {
   brief: { idle: 55000, total: 90000 },
   understanding: { idle: 90000, total: 120000 },
 } as const;
+export const qwenEngine = "ollama/qwen35-4b/4310275f6cc7/local-review-1";
+export const qwenEssenceEngine = qwenEngine + "/essence-2";
 export const betaPolicy = "personal-beta-1";
 export const betaEngine = "openai/" + betaModel + "/medium/" + betaPolicy;
 export interface StageSummary {
@@ -21,6 +23,7 @@ export interface StageSummary {
   advisory?: boolean;
 }
 export interface AISettings {
+  localQwen?: true;
   enabled: boolean;
   capCents: number;
   engine: string;

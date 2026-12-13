@@ -1,5 +1,5 @@
 import { type Table } from "dexie";
-import { betaEngine } from "../../shared/summary";
+import { betaEngine, qwenEngine } from "../../shared/summary";
 import { debianReview } from "../../shared/reviewed-article";
 import { Library } from "./store";
 import type { Article } from "./model";
@@ -235,6 +235,7 @@ export async function collect(library: LiveLibrary, client: Client) {
     const subscriptions = await client.request<{
       items: Subscription[];
       personalBeta?: boolean;
+      localQwen?: boolean;
     }>("subscriptions");
     await library.transaction(
       "rw",
@@ -243,7 +244,11 @@ export async function collect(library: LiveLibrary, client: Client) {
       async () => {
         await library.summaryConfig.put({
           id: "reader",
-          engine: subscriptions.personalBeta ? betaEngine : "standard",
+          engine: subscriptions.localQwen
+            ? qwenEngine
+            : subscriptions.personalBeta
+              ? betaEngine
+              : "standard",
         });
         await library.subscriptions.clear();
         await library.subscriptions.bulkPut(subscriptions.items);

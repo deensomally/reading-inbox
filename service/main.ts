@@ -11,22 +11,34 @@ import {
 import { operatingProviders } from "./model-providers.ts";
 import { readerLaunchPath } from "../shared/reader-launch.ts";
 
+// The normal reader and its standalone collector share the same local route.
+// Previously configured providers require an explicit, separate launch.
+const modes = [
+  "--local-qwen",
+  "--private-beta",
+  "--passages",
+  "--configured-models",
+].filter((flag) => process.argv.includes(flag));
+if (modes.length > 1) throw Error("Select one reading mode.");
+const mode = modes[0] ?? "--local-qwen";
+const localQwen = mode === "--local-qwen";
+const passagesOnly = mode === "--passages";
+const beta = mode === "--private-beta";
 const config = settings();
 process.umask(0o077);
 mkdirSync(config.directory, { recursive: true, mode: 0o700 });
 const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
-const passagesOnly = process.argv.includes("--passages");
-const beta = process.argv.includes("--private-beta") && !passagesOnly;
 const { app, poller } = feedApp(catalog, {
   proofs,
   passagesOnly,
+  localQwen: localQwen ? {} : undefined,
   privateBeta: beta
     ? { bases: readProcessingBases(config.directory) }
     : undefined,
   ai:
-    passagesOnly || beta
+    mode !== "--configured-models"
       ? undefined
       : {
           ...(await operatingProviders(config.directory)),
@@ -45,6 +57,10 @@ try {
     "Reading Box feed service is running at http://127.0.0.1:" + config.port,
   );
   console.log("Database: " + config.database);
+  if (localQwen)
+    console.log(
+      "Reading mode: experimental local Qwen. No paid providers. Manage local previews in the paired reader.",
+    );
   if (beta)
     console.log(
       "Reading mode: personal AI beta. Manage paid activation in the paired reader.",
