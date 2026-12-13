@@ -34,11 +34,19 @@ export interface ReadingUpdate {
   articleId: string;
   edit: ReadingEdit;
 }
+// An anchor binds the numeric cursor to the history in which it was issued.
+// It confers no access and is scoped to the authenticated profile.
 export interface ReadingBatch {
+  anchor?: string;
   cursor: number;
   updates: ReadingUpdate[];
 }
 export interface ReadingPage {
+  anchor?: string;
+  reset?: boolean;
+  // Accepted writes and resolved conflicts both include the authoritative row.
+  // An unknown UUID has no acknowledgement.
+  acknowledged?: string[];
   cursor: number;
   more: boolean;
   items: (ReadingUpdate & { seq: number })[];

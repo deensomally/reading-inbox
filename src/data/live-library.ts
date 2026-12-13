@@ -157,6 +157,7 @@ export class LiveLibrary extends Library {
         this.searchTerms,
         this.summaries,
         this.states,
+        this.meta,
         this.checkpoint,
       ],
       async () => {

@@ -1,4 +1,8 @@
 import "fake-indexeddb/auto";
+import { backup } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, beforeEach, afterEach } from "vitest";
 import { Catalog } from "../service/catalog.ts";
 import { ReadingSync } from "../service/reading-sync.ts";
@@ -13,6 +17,7 @@ import { archiveBatch, undoArchive } from "../src/data/archive";
 import { parseFeed } from "../service/parser.ts";
 import { example, rss, item } from "./feeds/publisher.ts";
 
+let restoredDirectory: string | undefined;
 let db: Catalog,
   service: ReadingSync,
   pc: LiveLibrary,
@@ -67,6 +72,10 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   db.close();
+  if (restoredDirectory) {
+    rmSync(restoredDirectory, { recursive: true, force: true });
+    restoredDirectory = undefined;
+  }
   await Promise.all([pc.delete(), laptop.delete()]);
 });
 
@@ -229,4 +238,126 @@ it("paginates the first sync and persists updates across a failed archive transa
     (await laptop.states.toArray()).filter((s) => s.archived),
   ).toHaveLength(67);
   expect(await pc.meta.where("id").startsWith(pendingPrefix).count()).toBe(0);
+});
+
+it.each([1, 6, 7])(
+  "replays a restored reading stream at sequence %i even if it caught up, without swallowing unsent edits",
+  async (restoredHead) => {
+    // Same collector identities and articles, before the first reading update.
+    restoredDirectory = mkdtempSync(join(tmpdir(), "reading-rollback-"));
+    const path = join(restoredDirectory, "older.sqlite");
+    await backup(db.db, path);
+    for (let i = 0; i < 6; i++) {
+      await pc.changeFlag(id, "archived");
+      await sync(pc);
+    }
+    expect((await pc.meta.get("reading/cursor"))?.value).toBe(6);
+    expect((await pc.states.get(id))?.archived).toBe(false);
+    await pc.changeFlag(id, "saved");
+    db.close();
+    db = new Catalog(path);
+    service = new ReadingSync(db);
+    await laptop.changeFlag(id, "archived");
+    await sync(laptop);
+    for (let i = 1; i < restoredHead; i++) {
+      await laptop.rememberPosition(id + "/brief", i * 20, revision);
+      await sync(laptop);
+    }
+    expect(service.exchange("local", { cursor: 0, updates: [] }).cursor).toBe(
+      restoredHead,
+    );
+    await syncReadings(pc, {
+      async request<T>(path: string, method?: string, body?: unknown) {
+        const reply = await client.request<T>(path, method, body);
+        await pc.viewed(id, "original", true);
+        return reply;
+      },
+    });
+    expect(await pc.states.get(id)).toMatchObject({
+      archived: true,
+      saved: true,
+      opened: true,
+    });
+    expect(await pc.meta.where("id").startsWith(pendingPrefix).count()).toBe(1);
+    await sync(pc);
+    await sync(laptop);
+    await sync(pc);
+    for (const lib of [pc, laptop]) {
+      expect(await lib.states.get(id)).toMatchObject({
+        archived: true,
+        saved: true,
+        deepest: "original",
+      });
+      expect(await lib.meta.where("id").startsWith(pendingPrefix).count()).toBe(
+        0,
+      );
+    }
+    await laptop.changeFlag(id, "archived");
+    await sync(laptop);
+    await sync(pc);
+    expect((await pc.states.get(id))?.archived).toBe(false);
+  },
+);
+
+it("does not trust a field beyond a page held for a missing delivery after a service rollback", async () => {
+  db.close();
+  db = new Catalog(":memory:");
+  service = new ReadingSync(db);
+  const [a, b] = seed(2);
+  await Promise.all([pc.delete(), laptop.delete()]);
+  pc = new LiveLibrary(crypto.randomUUID());
+  laptop = new LiveLibrary(crypto.randomUUID());
+  await pc.deliver([a]);
+  await laptop.deliver([a, b]);
+  await laptop.changeFlag(a.id, "saved");
+  await sync(laptop);
+  await sync(pc);
+  restoredDirectory = mkdtempSync(join(tmpdir(), "reading-partial-"));
+  const path = join(restoredDirectory, "older.sqlite");
+  await backup(db.db, path);
+  await laptop.changeFlag(b.id, "archived");
+  await sync(laptop);
+  await laptop.changeFlag(a.id, "archived");
+  await sync(laptop);
+  await sync(pc);
+  expect((await pc.meta.get("reading/cursor"))?.value).toBe(1);
+  db.close();
+  db = new Catalog(path);
+  service = new ReadingSync(db);
+  await laptop.changeFlag(a.id, "archived");
+  await sync(laptop);
+  await sync(pc);
+  expect((await pc.states.get(a.id))?.archived).toBe(false);
+  expect((await pc.meta.get("reading/cursor"))?.value).toBe(2);
+});
+
+it("retains deeper progress across a replay and keeps ordinary service restarts incremental", async () => {
+  restoredDirectory = mkdtempSync(join(tmpdir(), "reading-history-"));
+  const path = join(restoredDirectory, "older.sqlite");
+  await backup(db.db, path);
+  await pc.viewed(id, "original", true);
+  await sync(pc);
+  const marker = (await pc.meta.get("reading/cursor"))!;
+  service = new ReadingSync(db);
+  expect(
+    service.exchange("local", {
+      cursor: marker.value,
+      anchor: marker.anchor,
+      updates: [],
+    }),
+  ).toMatchObject({ items: [], anchor: marker.anchor });
+  db.close();
+  db = new Catalog(path);
+  service = new ReadingSync(db);
+  await laptop.viewed(id, "brief", true);
+  await sync(laptop);
+  await sync(pc);
+  await sync(pc);
+  await sync(laptop);
+  for (const lib of [pc, laptop]) {
+    expect((await lib.states.get(id))?.deepest).toBe("original");
+    expect(await lib.meta.where("id").startsWith(pendingPrefix).count()).toBe(
+      0,
+    );
+  }
 });

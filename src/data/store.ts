@@ -1,4 +1,9 @@
-import { notePosition, noteState, type Marker } from "./reading-sync";
+import {
+  notePosition,
+  noteState,
+  readingDelivered,
+  type Marker,
+} from "./reading-sync";
 import Dexie, { type Table } from "dexie";
 import { indexEdition, tokens, buildCatalog } from "./search";
 import { adapt, fixtures } from "./fixtures";
@@ -173,11 +178,14 @@ export class Library extends Dexie {
   async deliver(articles: Article[], { onlyMissing = false } = {}) {
     await this.transaction(
       "rw",
-      this.articles,
-      this.articleList,
-      this.searchTerms,
-      this.states,
-      this.summaries,
+      [
+        this.articles,
+        this.articleList,
+        this.searchTerms,
+        this.states,
+        this.summaries,
+        this.meta,
+      ],
       async () => {
         for (let article of articles) {
           if (article.portableId) {
@@ -203,6 +211,13 @@ export class Library extends Dexie {
               !article.permissions.summarise)
           )
             await this.summaries.where("articleId").equals(article.id).delete();
+          if (this.live && previous && !article.backupEdition)
+            await readingDelivered(
+              this,
+              article.id,
+              previous.sourceKey !== article.sourceKey ||
+                !!previous.backupEdition,
+            );
           // Opening another tab with the same edition should leave active readers alone.
           if (JSON.stringify(previous) !== JSON.stringify(article)) {
             await this.articles.put(article);

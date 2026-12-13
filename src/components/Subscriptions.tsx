@@ -9,7 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ExternalLink, Rss } from "lucide-react";
 import { Dialog } from "./Dialogs";
-import { pendingPrefix, syncReadings } from "../data/reading-sync";
+import {
+  pendingPrefix,
+  syncReadings,
+  waitingPrefix,
+} from "../data/reading-sync";
 import { BrowserSession, pairBrowser, ServiceError } from "../data/connection";
 import { collect, LiveLibrary, type ChangeRequest } from "../data/live-library";
 import { debianReview } from "../../shared/reviewed-article";
@@ -28,6 +32,12 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     async () =>
       sharing &&
       !!(await library.meta.where("id").startsWith(pendingPrefix).first()),
+    [library, sharing],
+  );
+  const waitingForArticle = useLiveQuery(
+    async () =>
+      sharing &&
+      !!(await library.meta.where("id").startsWith(waitingPrefix).first()),
     [library, sharing],
   );
   const [readingIssue, setReadingIssue] = useState(false);
@@ -162,6 +172,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
   return {
     sharing,
     pendingReading,
+    waitingForArticle,
     readingIssue,
     summary,
     session,
@@ -474,7 +485,9 @@ export function Subscriptions({
                   ? "Waiting to reconnect. Changes stay on this device until the home PC is available."
                   : collector.pendingReading
                     ? "Reading changes waiting to sync."
-                    : "Reading changes synced with your home PC."}
+                    : collector.waitingForArticle
+                      ? "Some changes are stored on this device until the collector rediscovers the matching articles."
+                      : "Reading changes synced with your home PC."}
               </p>
               <p>
                 Saved, Archive, reading depth and positions are shared.
