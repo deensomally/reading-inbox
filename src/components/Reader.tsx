@@ -640,13 +640,17 @@ export function Reader({
                         ? "Publisher edition"
                         : result &&
                             "engine" in result &&
-                            result.engine?.startsWith("simulation/")
-                          ? "AI summary · Simulated"
+                            result.engine?.startsWith("ollama/qwen35-4b/")
+                          ? "AI summary · Local Qwen"
                           : result &&
                               "engine" in result &&
-                              result.engine === betaEngine
-                            ? "AI summary · Personal beta"
-                            : "AI summary"
+                              result.engine?.startsWith("simulation/")
+                            ? "AI summary · Simulated"
+                            : result &&
+                                "engine" in result &&
+                                result.engine === betaEngine
+                              ? "AI summary · Personal beta"
+                              : "AI summary"
                       : original
                         ? "Publisher text"
                         : "AI summary · Demo"}
@@ -761,6 +765,15 @@ export function Reader({
                   </>
                 ) : paragraphs ? (
                   <div className="summary-text" aria-live="polite">
+                    {live &&
+                      result &&
+                      "engine" in result &&
+                      result.engine?.startsWith("ollama/qwen35-4b/") && (
+                        <p className="notice">
+                          Qwen checked its own summary. Compare it with the
+                          supporting passages.
+                        </p>
+                      )}
                     {result && "advisory" in result && result.advisory && (
                       <p className="notice">
                         Source review was uncertain. Compare this answer with

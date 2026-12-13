@@ -64,6 +64,7 @@ export async function ownerPreview(
   let now = Date.now(),
     passagesOnly = releasedPassages,
     privateBeta: BetaOptions | undefined,
+    localQwen: { transport: typeof fetch } | undefined,
     db: Catalog,
     service: ReturnType<typeof feedApp> | undefined;
   async function start() {
@@ -88,6 +89,7 @@ export async function ownerPreview(
       readerPort: port,
       passagesOnly,
       privateBeta,
+      localQwen,
       proofs,
       ...(!usePublicNetwork && {
         proofs: new Map([...proofs, riverProof]),
@@ -118,12 +120,14 @@ export async function ownerPreview(
       advanceClock = false,
       usePassages = false,
       beta?: BetaOptions,
+      qwen?: { transport: typeof fetch },
     ) {
       await stop();
       if (advanceClock) now += INTERVAL + 1;
       releasedService = undefined;
       passagesOnly = usePassages;
       privateBeta = beta;
+      localQwen = qwen;
       await start();
     },
     setNotebookPageStatus(status: 200 | 403 | 503) {

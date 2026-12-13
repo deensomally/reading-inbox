@@ -1,5 +1,6 @@
 import { PrivateBeta } from "./private-beta.ts";
-import { betaPolicy } from "../shared/summary.ts";
+import { betaPolicy, qwenEngine } from "../shared/summary.ts";
+import { LocalQwen } from "./local-qwen.ts";
 import { randomUUID } from "node:crypto";
 import { Catalog } from "./catalog.ts";
 import { FeedError } from "./types.ts";
@@ -9,14 +10,20 @@ import type { StageSummary } from "../shared/summary.ts";
 // One background dispatch at a time, on a separate timer from the feed collector.
 export class EssenceQueue {
   private db: Catalog;
-  private summaries: Summaries | PrivateBeta;
+  private summaries: Summaries | PrivateBeta | LocalQwen;
   private timer?: ReturnType<typeof setInterval>;
   private active?: Promise<void>;
   private now: () => number;
-  constructor(db: Catalog, summaries: Summaries | PrivateBeta, now = Date.now) {
+  constructor(
+    db: Catalog,
+    summaries: Summaries | PrivateBeta | LocalQwen,
+    now = Date.now,
+  ) {
     this.db = db;
     this.summaries = summaries;
     this.now = now;
+    // Local opt-in has a separate cutoff. Do not requeue old previews or change paid routing.
+    if (summaries instanceof LocalQwen) return;
     const engine = summaries.routingVersion;
     db.transaction(() => {
       const previous = db.db
@@ -51,6 +58,7 @@ export class EssenceQueue {
   async stop() {
     clearInterval(this.timer);
     this.timer = undefined;
+    if (this.summaries instanceof LocalQwen) this.summaries.cancel();
     await this.active;
   }
   tick() {
@@ -68,18 +76,28 @@ export class EssenceQueue {
     // a crash, and a publisher change while the provider is answering.
     const beta =
       this.summaries instanceof PrivateBeta ? this.summaries : undefined;
-    if (beta && !beta.availableForBackground) return;
-    const next = beta
-      ? `
+    const local =
+      this.summaries instanceof LocalQwen ? this.summaries : undefined;
+    const controlled = beta ?? local;
+    if (controlled && !controlled.availableForBackground) return;
+    const next = local
+      ? `SELECT j.article_id FROM settings s CROSS JOIN essence_jobs j
+       ON j.owner=substr(s.name,6) AND j.change_seq>json_extract(s.value,'$.after')
+       CROSS JOIN articles a ON a.id=j.article_id CROSS JOIN feeds f ON f.id=a.feed_id
+       WHERE s.name GLOB 'qwen/*' AND json_extract(s.value,'$.engine')=? AND json_extract(s.value,'$.enabled')=1
+       AND f.active=1 AND j.preview IS NULL AND j.due<=?
+       ORDER BY a.first_seen DESC,j.priority DESC,j.change_seq DESC LIMIT 1`
+      : beta
+        ? `
       SELECT j.article_id FROM beta_preferences p CROSS JOIN essence_jobs j ON j.owner=p.owner AND j.change_seq>p.after_seq
       CROSS JOIN articles a ON a.id=j.article_id CROSS JOIN feeds f ON f.id=a.feed_id
       WHERE p.enabled=1 AND p.policy=? AND f.active=1 AND j.preview IS NULL AND j.due<=?
       ORDER BY a.first_seen DESC,j.priority DESC,j.change_seq DESC LIMIT 1`
-      : `SELECT j.article_id FROM essence_jobs j LEFT JOIN ai_preferences p ON j.owner=p.owner
+        : `SELECT j.article_id FROM essence_jobs j LEFT JOIN ai_preferences p ON j.owner=p.owner
       WHERE j.preview IS NULL AND j.due<=? AND coalesce(p.enabled,1)=1
       ORDER BY j.priority DESC,j.article_id LIMIT 1`;
     // Avoid taking a write lock when there is no eligible work.
-    const args = beta ? [betaPolicy, now] : [now];
+    const args = local ? [qwenEngine, now] : beta ? [betaPolicy, now] : [now];
     if (!db.prepare(next).get(...args)) return;
     const job = db
       .prepare(
@@ -104,8 +122,9 @@ export class EssenceQueue {
       ).run(JSON.stringify(summary), id, lease);
     } catch (e) {
       const code = e instanceof FeedError ? e.code : "provider_failure";
+      // A local timeout can outlast the retry delay. Let other jobs run first.
       let due =
-        now +
+        (local ? this.now() : now) +
         Math.min(3600000, 30000 * 2 ** Math.min(7, Number(job.attempts) - 1));
       if (
         [
@@ -113,7 +132,7 @@ export class EssenceQueue {
           "local_only",
           "unsupported_claim",
           "invalid_review",
-          ...(beta
+          ...(beta || local
             ? [
                 "unsettled",
                 "unsupported_anchor",

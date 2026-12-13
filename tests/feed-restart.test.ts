@@ -4,13 +4,19 @@ import {
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
-import { Catalog, INTERVAL, LEASE } from "../service/catalog.ts";
+import {
+  Catalog,
+  INTERVAL,
+  LEASE,
+  localCredential,
+} from "../service/catalog.ts";
+import { qwenEngine } from "../shared/summary.ts";
 import { Poller } from "../service/poller.ts";
 import { parseFeed } from "../service/parser.ts";
 import { example, item, rss, publisher } from "./feeds/publisher.ts";
@@ -177,12 +183,26 @@ it("starts and stops the shipped service and reads the same private library with
       join(dir, "feeds.sqlite"),
       Date.now(),
     );
+    // A stale provider configuration must never be loaded by a normal launch.
+    writeFileSync(
+      join(dir, "operating-models.json"),
+      JSON.stringify({ local: "invalid-test-provider" }),
+    );
+    const token = localCredential(join(dir, "feeds.sqlite"), "local");
     for (let boot = 0; boot < 2; boot++) {
       const daemon = child("service/main.ts", [], env);
       try {
         await ready(daemon.proc, "Reading Box feed service is running");
         const url = "http://127.0.0.1:" + address.port + "/api/subscriptions";
         expect((await fetch(url)).status).toBe(401);
+        const settings = await fetch(new URL("/api/ai", url), {
+          headers: { authorization: "Bearer " + token },
+        });
+        expect(await settings.json()).toMatchObject({
+          enabled: false,
+          localQwen: true,
+          engine: qwenEngine,
+        });
         expect((await run(["list"])).items[0].id).toBe(id);
         expect((await run(["articles"])).items).toEqual([baseline]);
         expect((await run(["changes", cursor])).items).toEqual([]);

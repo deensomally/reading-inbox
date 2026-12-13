@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { betaModel, betaPolicy, type AISettings } from "../../shared/summary";
+import {
+  betaModel,
+  betaPolicy,
+  qwenEngine,
+  type AISettings,
+} from "../../shared/summary";
 import type { BrowserSession } from "../data/connection";
 import type { LiveLibrary } from "../data/live-library";
 export function SummarySettings({
@@ -43,6 +48,7 @@ export function SummarySettings({
       const s = await session.request<AISettings>("ai", "POST", {
         enabled,
         capCents: Math.round(Number(limit) * 100),
+        ...(settings?.localQwen && { approval: qwenEngine }),
         ...(settings?.beta &&
           enabled &&
           (agreed || settings.enabled) && { approval: betaPolicy }),
@@ -50,11 +56,15 @@ export function SummarySettings({
       setSettings(s);
       setAgreed(false);
       setMessage(
-        s.beta
+        s.localQwen
           ? s.enabled
-            ? "Paid personal beta enabled."
-            : "Paid generation is off."
-          : "Summary settings saved.",
+            ? "Local generation is on."
+            : "Local generation is paused."
+          : s.beta
+            ? s.enabled
+              ? "Paid personal beta enabled."
+              : "Paid generation is off."
+            : "Summary settings saved.",
       );
     } catch (e) {
       setMessage(
@@ -64,6 +74,58 @@ export function SummarySettings({
       setBusy(false);
     }
   }
+  if (settings?.localQwen)
+    return (
+      <details className="discussion">
+        <summary>AI summary settings</summary>
+        <div>
+          <h3>Local Qwen · Experimental</h3>
+          <p>
+            Reading Box uses Ollama on this PC for both writing and checking.
+            The same model can miss its own errors. Compare the supporting
+            passages with Original.
+          </p>
+          <p>
+            New permitted deliveries get an Essence in the background. Open a
+            headline for Brief or choose Understanding for more detail. Earlier
+            deliveries stay on demand.
+          </p>
+          <p>
+            No paid requests. Pausing local generation keeps saved readings
+            available.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={enabled}
+                onChange={(e) => setEnabled(e.target.checked)}
+              />{" "}
+              Enable local summaries
+            </label>
+            <button
+              className="secondary"
+              type="submit"
+              disabled={busy || enabled === settings.enabled}
+            >
+              Save local settings
+            </button>
+            <p role="status">
+              {message ||
+                (settings.enabled
+                  ? "Local generation is on."
+                  : "Local generation is paused.")}
+            </p>
+          </form>
+        </div>
+      </details>
+    );
   return (
     <details className="discussion">
       <summary>AI summary settings</summary>
