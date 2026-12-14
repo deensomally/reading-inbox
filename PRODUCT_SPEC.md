@@ -10,6 +10,10 @@ The first Reading Box build is exclusively for the owner’s private reading on 
 **Product name:** Reading Box.
 **Source of requirements:** Product discussion with project owner, November 2026.
 
+## Approved personal devices
+
+Use one synchronised library across two full Windows installations and a paired Pixel browser. Home schedules feed collection and local Essence. The laptop supports independent manual refresh and on-demand Qwen plus direct private browser access to home. Synchronise permitted editions and accepted readings, subscriptions, folders, progress and independent Saved and Archive changes. Keep separate identities, service accounting and browser preferences. External inference is disabled in this mode. [Operating and recovery instructions](docs/HYBRID_PLAN.md).
+
 ## Private study summaries
 
 The owner can explicitly activate an experimental personal AI beta with GPT-6.1 Terra at medium effort. It processes eligible new or revised deliveries in the background and leaves the historical archive on demand. The owner reviews the price and privacy terms before paying. An uncertain source review is advisory. A concrete unsupported claim, broken citation or missing source leads to a publisher passage or Original. [Personal beta policy and Windows acceptance](docs/PRIVATE_AI_BETA.md)

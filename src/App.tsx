@@ -312,7 +312,7 @@ function Workspace({
         ? (page?.groups.flatMap((g) => g.rows) ?? [])
         : visible
       : [],
-    offline,
+    offline && !feeds?.collector.onLaptop,
   );
   const selected = id
     ? page?.selected?.a.id === id

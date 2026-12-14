@@ -1,3 +1,4 @@
+import { verifyPixel } from "./owner/hybrid.ts";
 import { verifyPrivateBeta } from "./upgrade/private-beta.ts";
 import {
   verifySummaryUpgrade,
@@ -249,6 +250,15 @@ try {
     );
   } finally {
     await betaPage.close();
+  }
+  const phone = await context.newPage();
+  try {
+    await verifyPixel(phone, forward);
+    console.log(
+      "Android Pixel hybrid reader, cached offline summary, Saved, Archive and progress exchange passed",
+    );
+  } finally {
+    await phone.close();
   }
   await context.close();
 } finally {

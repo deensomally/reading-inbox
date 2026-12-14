@@ -42,6 +42,19 @@ jobs:
       - if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
       - run: npm run test:e2e -- --project=${{ matrix.project }} --workers=1
+      - name: Check local model preflight and laptop shortcuts with fictional fixtures
+        if: matrix.channel == 'msedge'
+        shell: powershell
+        run: |
+          node --test tools/verify-qwen-metadata.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Qwen metadata tests failed' }
+          $null = [scriptblock]::Create((Get-Content -Raw tools/Hybrid-Reader.ps1))
+          $dest = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "reader-links")
+          .\tools\Laptop-Shortcuts.ps1 -HomeHost desk.example.ts.net -OutputDirectory $dest.FullName
+          $local = Get-Content -Raw (Join-Path $dest.FullName "Local Reading Box.url")
+          $remote = Get-Content -Raw (Join-Path $dest.FullName "Remote Reading Box.url")
+          if (!$local.Contains("URL=http://localhost:5173/#/subscriptions/inbox")) { throw 'Missing local shortcut' }
+          if (!$remote.Contains("URL=https://desk.example.ts.net/#/subscriptions/inbox")) { throw 'Missing remote shortcut' }
       - name: Test production upgrades in Windows Brave
         if: matrix.channel == 'chrome'
         shell: pwsh

@@ -9,6 +9,8 @@
   "scripts": {
     "reading-box": "npm run build && node --experimental-strip-types --experimental-sqlite service/main.ts --reader",
     "reading-box:beta": "npm run build && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --private-beta",
+    "qwen:check": "node tools/check-reading-box-qwen.mjs",
+    "qwen:timing": "npm run qwen:check && node --experimental-strip-types service/qwen-timing.ts --fictional-local-only",
     "reading-box:qwen": "npm run build && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --local-qwen",
     "reading-box:passages": "npm run build -- --mode passages && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --passages",
     "feeds:start": "node --experimental-strip-types --experimental-sqlite service/main.ts",

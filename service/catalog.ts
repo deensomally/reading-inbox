@@ -913,48 +913,50 @@ export class Catalog {
           id,
         );
     }
-    for (const ref of parsed.withdrawals) {
-      this.run("INSERT OR IGNORE INTO withdrawn_ids VALUES(?,?)", f.id, ref);
-      const id = this.itemId(f.id, "id:" + ref);
-      if (!id) continue;
-      const article = this.one<StoredArticle>(
-        "SELECT * FROM articles WHERE id=?",
-        id,
-      )!;
-      const m = JSON.parse(article.metadata);
-      if (m.withdrawn) continue;
-      delete m.pageCandidate;
-      m.withdrawn = true;
-      this.run(
-        "UPDATE recovery SET status='restricted',lease=NULL,detail='Withdrawn' WHERE article_id=?",
-        id,
-      );
-      m.coverage = "missing";
-      m.reason = "The publisher withdrew this entry.";
-      m.permissions = {
-        display: false,
-        retain: false,
-        copy: false,
-        export: false,
-        summarise: false,
-      };
-      m.revision = digest(article.revision + ":withdrawn");
-      const json = JSON.stringify(m);
-      this.run(
-        "UPDATE articles SET revision=?,metadata=?,body='[]',body_bytes=0 WHERE id=?",
-        m.revision,
-        json,
-        id,
-      );
-      this.run(
-        "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
-        f.id,
-        id,
-        m.published ? Date.parse(m.published) : article.first_seen,
-        "withdrawal",
-        json,
-      );
-    }
+    for (const ref of parsed.withdrawals) this.withdrawPeer(f.id, ref);
+  }
+  // Both observed and replicated withdrawals use the same permanent tombstone.
+  withdrawPeer(feedId: string, ref: string) {
+    this.run("INSERT OR IGNORE INTO withdrawn_ids VALUES(?,?)", feedId, ref);
+    const id = this.itemId(feedId, "id:" + ref);
+    if (!id) return;
+    const article = this.one<StoredArticle>(
+      "SELECT * FROM articles WHERE id=?",
+      id,
+    )!;
+    const m = JSON.parse(article.metadata);
+    if (m.withdrawn) return;
+    delete m.pageCandidate;
+    m.withdrawn = true;
+    this.run(
+      "UPDATE recovery SET status='restricted',lease=NULL,detail='Withdrawn' WHERE article_id=?",
+      id,
+    );
+    m.coverage = "missing";
+    m.reason = "The publisher withdrew this entry.";
+    m.permissions = {
+      display: false,
+      retain: false,
+      copy: false,
+      export: false,
+      summarise: false,
+    };
+    m.revision = digest(article.revision + ":withdrawn");
+    const json = JSON.stringify(m);
+    this.run(
+      "UPDATE articles SET revision=?,metadata=?,body='[]',body_bytes=0 WHERE id=?",
+      m.revision,
+      json,
+      id,
+    );
+    this.run(
+      "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
+      feedId,
+      id,
+      m.published ? Date.parse(m.published) : article.first_seen,
+      "withdrawal",
+      json,
+    );
   }
   article(owner: string, id: string) {
     const row = this.one<
@@ -1025,7 +1027,7 @@ export class Catalog {
     if (!row) throw notFound();
     return { ...JSON.parse(row.metadata), checked: row.checked };
   }
-  private trackArticle(
+  trackArticle(
     owner: string,
     id: string,
     revision: string,

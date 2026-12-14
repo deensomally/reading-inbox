@@ -5,6 +5,15 @@ import { debianReview } from "../../shared/reviewed-article";
 import { Library } from "./store";
 import type { Article } from "./model";
 import { ServiceError, type BrowserSession } from "./connection";
+export interface HybridStatus {
+  role: "home" | "laptop";
+  paired: boolean;
+  updated?: number;
+  syncing: boolean;
+  pending: number;
+  issue?: string;
+  alternates: number;
+}
 export interface Subscription {
   id: string;
   title: string;
@@ -239,6 +248,7 @@ export async function collect(library: LiveLibrary, client: Client) {
       personalBeta?: boolean;
       localQwen?: boolean;
       readingSync?: boolean;
+      hybrid?: HybridStatus;
     }>("subscriptions");
     await library.transaction(
       "rw",
@@ -254,6 +264,9 @@ export async function collect(library: LiveLibrary, client: Client) {
               : "standard",
         });
 
+        const info = JSON.stringify(subscriptions.hybrid ?? null);
+        if ((await library.summaryConfig.get("hybrid"))?.engine !== info)
+          await library.summaryConfig.put({ id: "hybrid", engine: info });
         await library.subscriptions.clear();
         await library.subscriptions.bulkPut(subscriptions.items);
       },

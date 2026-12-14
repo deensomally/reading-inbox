@@ -12,6 +12,9 @@ import { FeedError } from "./types.ts";
 import { readerOrigin, type Tailnet } from "./tailnet.ts";
 import { ReadingSync, readingSchema } from "./reading-sync.ts";
 import type { ReadingBatch } from "../shared/reading-sync.ts";
+import { Replica } from "./replica.ts";
+import { installation, type Config } from "./replica-log.ts";
+import { maxBytes, type Send, type Wire } from "./replica-link.ts";
 import { BrowserAccess } from "./browser-access.ts";
 
 declare module "fastify" {
@@ -37,6 +40,8 @@ export function feedApp(
   options: PollOptions & {
     readerPort?: number;
     tailnet?: Tailnet;
+    hybrid?: Config;
+    peerTransport?: Send;
     ai?: AIOptions;
     passagesOnly?: boolean;
     privateBeta?: BetaOptions;
@@ -45,6 +50,21 @@ export function feedApp(
 ) {
   if (options.tailnet && !options.localQwen)
     throw Error("Private access requires local Qwen mode.");
+  const saved = installation(catalog);
+  const hybrid = options.hybrid;
+  if (saved?.role === "laptop" && hybrid?.role !== "laptop")
+    throw Error(
+      "Start the laptop with the original hybrid settings to keep its scheduler off.",
+    );
+  if ((saved || hybrid) && !options.localQwen)
+    throw Error("Hybrid libraries allow local Qwen only.");
+  if (
+    hybrid &&
+    (hybrid.role === "home"
+      ? options.tailnet?.host !== hybrid.host
+      : !!options.tailnet)
+  )
+    throw Error("Only home may serve the private HTTPS address.");
   const app = Fastify({
     logger: false,
     bodyLimit: 8192,
@@ -67,7 +87,22 @@ export function feedApp(
   const essences = options.passagesOnly
     ? undefined
     : new EssenceQueue(catalog, summaries, options.now);
-  app.addHook("onListen", async () => essences?.start());
+  const replica =
+    hybrid && summaries instanceof LocalQwen
+      ? new Replica(
+          catalog,
+          hybrid,
+          summaries,
+          poller,
+          options.peerTransport,
+          options.terms,
+          options.now,
+        )
+      : undefined;
+  app.addHook("onListen", async () => {
+    if (!replica?.laptop) essences?.start();
+    replica?.start();
+  });
   function requireSummaries() {
     if (options.passagesOnly)
       throw new FeedError(
@@ -103,6 +138,16 @@ export function feedApp(
     const route = req.routeOptions.url;
     req.readerOrigin = origin;
     const remote = origin.startsWith("https://");
+    if (route === "/api/peer") {
+      if (
+        !remote ||
+        req.headers.origin ||
+        req.headers["sec-fetch-site"] ||
+        req.headers.authorization
+      )
+        throw new FeedError("forbidden", "Use the paired installation.", 403);
+      return;
+    }
     const handshake =
       route === "/api/browser/pair" ||
       route === "/api/browser/challenge" ||
@@ -147,6 +192,53 @@ export function feedApp(
       );
     req.installation = installation;
   });
+  if (replica) {
+    if (!replica.laptop)
+      app.post<{ Body: Wire }>(
+        "/api/peer",
+        { bodyLimit: maxBytes },
+        async (req) => {
+          if (req.body.action !== "exchange") access.rateLimit();
+          return replica.serve(req.body);
+        },
+      );
+    app.post<{ Body: { action: string; code?: string } }>(
+      "/api/browser/hybrid",
+      async (req) => {
+        if (req.installation !== replica.owner)
+          throw new FeedError("forbidden", "Use the configured profile.", 403);
+        switch (req.body.action) {
+          case "offer":
+            return replica.link.offer();
+          case "revoke":
+            replica.link.revoke();
+            break;
+          case "join":
+            await replica.link.join(req.body.code ?? "");
+            void replica.sync();
+            break;
+          case "rescan":
+            replica.rescan();
+            void replica.sync();
+            break;
+          case "sync":
+            void replica.sync();
+            break;
+          case "status":
+            break;
+          default:
+            throw new FeedError("unsupported", "Unknown service command.");
+        }
+        return replica.status();
+      },
+    );
+    app.post("/api/sync", async (req) => {
+      if (req.installation !== replica.owner)
+        throw new FeedError("forbidden", "Use the configured profile.", 403);
+      await replica.sync();
+      return replica.status();
+    });
+  }
   const fields = (names: string[]) => ({
     schema: {
       body: {
@@ -335,7 +427,7 @@ export function feedApp(
     },
     async (req) => {
       const previews = essences?.previews(req.installation, req.body.ids) ?? [];
-      if (!options.tailnet || !(summaries instanceof LocalQwen))
+      if ((!options.tailnet && !replica) || !(summaries instanceof LocalQwen))
         return previews;
       // Opening an older article can cache an Essence without ever creating
       // a queue preview. Let the other browser discover it without generation.
@@ -444,7 +536,7 @@ export function feedApp(
     async (req) =>
       catalog.requestRecovery(req.installation, req.body.saved, req.body.start),
   );
-  if (options.tailnet) {
+  if (options.tailnet || replica) {
     const readings = new ReadingSync(catalog);
     app.post<{ Body: ReadingBatch }>(
       "/api/reading",
@@ -455,7 +547,9 @@ export function feedApp(
   app.get("/api/subscriptions", async (req) => ({
     items: catalog.subscriptions(req.installation),
     personalBeta: summaries instanceof PrivateBeta,
-    ...(options.tailnet && { readingSync: true }),
+    ...((options.tailnet || replica) && { readingSync: true }),
+    ...(replica &&
+      replica.owner === req.installation && { hybrid: replica.status() }),
     ...(summaries instanceof LocalQwen && { localQwen: true }),
   }));
   app.post<{ Body: { url: string } }>(
@@ -479,7 +573,9 @@ export function feedApp(
     return reply.code(204).send();
   });
   app.post<{ Params: Id }>("/api/subscriptions/:id/refresh", async (req) =>
-    poller.refresh(req.installation, req.params.id),
+    replica?.laptop && replica.owner === req.installation
+      ? replica.refresh(req.params.id)
+      : poller.refresh(req.installation, req.params.id),
   );
   app.get<{ Querystring: PageQuery }>(
     "/api/articles",
@@ -523,11 +619,12 @@ export function feedApp(
     },
   );
   app.addHook("preClose", async () => {
+    await replica?.stop();
     await essences?.stop();
   });
   app.addHook("onClose", async () => {
     await poller.stop();
     catalog.close();
   });
-  return { app, poller };
+  return { app, poller, replica };
 }
