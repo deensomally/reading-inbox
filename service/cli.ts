@@ -3,7 +3,7 @@ import { settings } from "./config.ts";
 import { localCredential } from "./catalog.ts";
 
 const help =
-  "Commands: pair [profile], revoke-browsers [profile], subscribe <public URL>, list, refresh <feed ID>, unsubscribe <feed ID>, articles [cursor], article <article ID>, changes [cursor].";
+  "Commands: pair [profile], pair-laptop [profile], browsers [profile], revoke-browser <device ID>, revoke-browsers [profile], subscribe <public URL>, list, refresh <feed ID>, unsubscribe <feed ID>, articles [cursor], article <article ID>, changes [cursor].";
 async function main() {
   const [cmd, arg, ...extra] = process.argv.slice(2);
   if (!cmd || cmd === "help") {
@@ -21,10 +21,21 @@ async function main() {
       "article",
       "changes",
       "pair",
+      "pair-laptop",
+      "browsers",
+      "revoke-browser",
       "revoke-browsers",
     ].includes(cmd) ||
-    (["subscribe", "refresh", "unsubscribe", "article"].includes(cmd) &&
+    ([
+      "subscribe",
+      "refresh",
+      "unsubscribe",
+      "article",
+      "revoke-browser",
+    ].includes(cmd) &&
       !arg) ||
+    (cmd === "revoke-browser" &&
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(arg)) ||
     (cmd === "list" && arg)
   )
     throw new Error(help);
@@ -33,7 +44,7 @@ async function main() {
     throw new Error("Start the service with npm run feeds:start first.");
   const token = localCredential(
     config.database,
-    ((cmd === "pair" || cmd === "revoke-browsers") && arg
+    (["pair", "pair-laptop", "browsers", "revoke-browsers"].includes(cmd) && arg
       ? arg
       : process.env.READING_BOX_PROFILE) ?? "local",
   );
@@ -41,8 +52,13 @@ async function main() {
   let path = "subscriptions",
     method = "GET",
     body: string | undefined;
-  if (cmd === "pair") {
-    path = "browser/codes";
+  if (cmd === "browsers") path = "browser/devices";
+  if (cmd === "revoke-browser") {
+    path = "browser/devices/" + encodeURIComponent(arg);
+    method = "DELETE";
+  }
+  if (cmd === "pair" || cmd === "pair-laptop") {
+    path = cmd === "pair" ? "browser/codes" : "browser/laptop-code";
     method = "POST";
   }
   if (cmd === "revoke-browsers") {
@@ -70,6 +86,10 @@ async function main() {
     redirect: "error",
   });
   if (res.status === 204) {
+    if (cmd === "revoke-browser") {
+      console.log("Browser access revoked.");
+      return;
+    }
     if (cmd === "revoke-browsers") {
       console.log("Browser access for this profile has been revoked.");
       return;
@@ -81,7 +101,7 @@ async function main() {
   }
   const result = await res.json();
   if (!res.ok) throw new Error(result.message ?? "Request failed.");
-  if (cmd === "pair") {
+  if (cmd === "pair" || cmd === "pair-laptop") {
     console.log(
       "Enter this one-time code in Reading Box within five minutes:\n" +
         result.code,

@@ -89,6 +89,12 @@ At GPT-5.4 mini’s published standard rates of $0.75 per million input tokens a
 
 ## Cross-device storage and sync decision
 
+**Private reader decision.** Extend the existing home service, retaining one local database, collector, permission authority and pinned Qwen instance. The owner controls backup and availability. Managed identity and hosted storage would add a third-party processor. The optional [Windows private reader](docs/PRIVATE_DEVICES.md) uses Tailscale Serve to terminate private HTTPS at the PC. Both app listeners and Ollama stay on loopback. The proxy and API require the configured hostname and Serve identity. They reject Funnel. Pairing still requires a one-time origin-scoped code and possession of a separate device key. Do not trust unverified proxy headers on a network listener.
+
+The existing live IndexedDB metadata store queues field-level edits inside state transactions. Server-issued SQLite sequences page a compact, owner-scoped log of latest values. A per-field logical counter, time and operation ID resolve concurrent changes deterministically. Read facts merge monotonically. Preserve previous per-device offsets and apply remote positions only at the matching depth and edition on reopening. The desktop and laptop each retain a permitted offline cache. Reading sync never transfers credentials or article text. It is available only with the private Qwen launch. The additional SQLite table and index are additive and do not change the old reader schema.
+
+### Earlier alternatives
+
 In Phase 1, the inbox and reader use one local storage interface with stable record IDs, a versioned IndexedDB schema and transactional state changes. They read back the local result immediately. A later sync service can apply incoming changes through that same interface while the UI continues working offline.
 
 Before Phase 3, compare extending the self-hosted service (control over data, operator handles backups and auth) with managed authentication and Postgres (less operations work, recurring costs and a data processor). Opt-in sync would send subscriptions, independent bookmark/archive changes, reading progress and permitted cached summaries over authenticated HTTPS with per-user access controls. Article bodies and raw comments are excluded from sync by default.

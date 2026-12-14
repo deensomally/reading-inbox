@@ -9,6 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ExternalLink, Rss } from "lucide-react";
 import { Dialog } from "./Dialogs";
+import {
+  pendingPrefix,
+  syncReadings,
+  waitingPrefix,
+} from "../data/reading-sync";
 import { BrowserSession, pairBrowser, ServiceError } from "../data/connection";
 import { collect, LiveLibrary, type ChangeRequest } from "../data/live-library";
 import { debianReview } from "../../shared/reviewed-article";
@@ -18,6 +23,24 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     [busy, setBusy] = useState(false),
     [needsCode, setNeedsCode] = useState(false);
   const [feedback, setFeedback] = useState("");
+  const sharing = useLiveQuery(
+    async () =>
+      (await library.summaryConfig.get("reading-sync"))?.engine === "enabled",
+    [library],
+  );
+  const pendingReading = useLiveQuery(
+    async () =>
+      sharing &&
+      !!(await library.meta.where("id").startsWith(pendingPrefix).first()),
+    [library, sharing],
+  );
+  const waitingForArticle = useLiveQuery(
+    async () =>
+      sharing &&
+      !!(await library.meta.where("id").startsWith(waitingPrefix).first()),
+    [library, sharing],
+  );
+  const [readingIssue, setReadingIssue] = useState(false);
   const active = useRef<Promise<void> | undefined>(undefined);
   const sync = useCallback(() => {
     if (!session) return Promise.resolve();
@@ -26,6 +49,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     const work = collect(library, session)
       .then((message) => {
         setStatus("");
+        setReadingIssue(false);
         if (message) setFeedback(message);
         setNeedsCode(false);
       })
@@ -61,6 +85,38 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       document.removeEventListener("visibilitychange", resume);
     };
   }, [session, sync]);
+  // A small metadata-only exchange can run between delivery checks.
+  useEffect(() => {
+    if (!sharing || !session || needsCode) return;
+    let running = false,
+      alive = true;
+    const poll = async () => {
+      if (
+        running ||
+        active.current ||
+        document.visibilityState !== "visible" ||
+        !navigator.onLine
+      )
+        return;
+      running = true;
+      try {
+        await syncReadings(library, session);
+        if (alive) setReadingIssue(false);
+      } catch (e) {
+        if (alive) {
+          setReadingIssue(true);
+          if (e instanceof ServiceError && e.status === 401) setNeedsCode(true);
+        }
+      } finally {
+        running = false;
+      }
+    };
+    const timer = window.setInterval(poll, pendingReading ? 1500 : 12000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [library, session, sharing, pendingReading, needsCode]);
   // A collection already in progress may have read its snapshot before the change.
   const syncAfterChanges = useCallback(async () => {
     if (active.current) await active.current;
@@ -114,6 +170,10 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     [library, session, checkOriginal, syncAfterChanges],
   );
   return {
+    sharing,
+    pendingReading,
+    waitingForArticle,
+    readingIssue,
     summary,
     session,
     sync,
@@ -194,9 +254,14 @@ export function Subscriptions({
           }}
         >
           <p>
-            Connect this browser to the feed service on your PC. Run{" "}
-            <code>npm.cmd run feeds -- pair</code> in the project folder for a
-            five-minute code.
+            On your home PC, run{" "}
+            <code>
+              {location.protocol === "https:"
+                ? "npm.cmd run feeds -- pair-laptop"
+                : "npm.cmd run feeds -- pair"}
+            </code>{" "}
+            in the Reading Box folder. Enter the private code within five
+            minutes. Other paired browsers stay connected.
           </p>
           <label htmlFor="pair-code">One-time pairing code</label>
           <input
@@ -412,6 +477,28 @@ export function Subscriptions({
       </p>
       {paired && !connect && collector.session && (
         <>
+          {collector.sharing && (
+            <details className="discussion">
+              <summary>Private devices</summary>
+              <p role="status">
+                {collector.readingIssue || collector.status || !navigator.onLine
+                  ? "Waiting to reconnect. Changes stay on this device until the home PC is available."
+                  : collector.pendingReading
+                    ? "Reading changes waiting to sync."
+                    : collector.waitingForArticle
+                      ? "Some changes are stored on this device until the collector rediscovers the matching articles."
+                      : "Reading changes synced with your home PC."}
+              </p>
+              <p>
+                Saved, Archive, reading depth and positions are shared.
+                Appearance and offline files stay on this device. Choose Check
+                for deliveries to sync now.
+              </p>
+              <p>
+                Browser ID · <code>{collector.session.pairing.deviceId}</code>
+              </p>
+            </details>
+          )}
           {publisherPassagesOnly ? (
             <p>Reading mode · Publisher passages and Original</p>
           ) : (

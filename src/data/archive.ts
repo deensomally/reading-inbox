@@ -1,3 +1,4 @@
+import { noteState } from "./reading-sync";
 import type { Library } from "./store";
 import { initialState, type ReadingState } from "./model";
 
@@ -25,9 +26,7 @@ export async function archiveBatch(
 ) {
   return db.transaction(
     "rw",
-    db.states,
-    db.articleList,
-    db.archiveUndo,
+    [db.states, db.articleList, db.archiveUndo, ...(db.live ? [db.meta] : [])],
     async () => {
       if (await db.archiveUndo.get(operation)) return 0;
       const frozen = [...new Set(ids)];
@@ -51,6 +50,8 @@ export async function archiveBatch(
           "The selection changed in another window. Review the articles again.",
         );
       await db.states.bulkPut(changes);
+      if (db.live)
+        await Promise.all(changes.map((s) => noteState(db, s, "archived")));
       // A lightweight completion marker also makes a delayed retry harmless
       // after Undo or after a different operation supersedes this receipt.
       await db.archiveUndo.bulkPut([
@@ -63,7 +64,7 @@ export async function archiveBatch(
 }
 
 export async function undoArchive(db: Library, operation: string) {
-  return db.transaction("rw", db.states, db.archiveUndo, async () => {
+  return db.transaction("rw", db.states, db.meta, db.archiveUndo, async () => {
     const last = await db.archiveUndo.get("last");
     if (last?.operation !== operation) return 0;
     const states = await db.states.bulkGet(last.ids);
@@ -77,6 +78,8 @@ export async function undoArchive(db: Library, operation: string) {
       s.modified = { ...s.modified, archived: Date.now() };
     }
     await db.states.bulkPut(changed);
+    if (db.live)
+      await Promise.all(changed.map((s) => noteState(db, s, "archived")));
     await db.archiveUndo.delete("last");
     return changed.length;
   });

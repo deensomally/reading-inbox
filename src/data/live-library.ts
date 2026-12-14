@@ -1,3 +1,4 @@
+import { syncReadings } from "./reading-sync";
 import { type Table } from "dexie";
 import { betaEngine, qwenEngine } from "../../shared/summary";
 import { debianReview } from "../../shared/reviewed-article";
@@ -129,7 +130,7 @@ export class LiveLibrary extends Library {
   checkpoint!: Table<Checkpoint, string>;
   outbox!: Table<ChangeRequest, number>;
   constructor(id: string) {
-    super("reading-box-subscriptions-" + id);
+    super("reading-box-subscriptions-" + id, true);
     this.version(8)
       .stores({})
       .upgrade((tx) => tx.table("indexProgress").put({ id: "articleList" }));
@@ -156,6 +157,7 @@ export class LiveLibrary extends Library {
         this.searchTerms,
         this.summaries,
         this.states,
+        this.meta,
         this.checkpoint,
       ],
       async () => {
@@ -236,6 +238,7 @@ export async function collect(library: LiveLibrary, client: Client) {
       items: Subscription[];
       personalBeta?: boolean;
       localQwen?: boolean;
+      readingSync?: boolean;
     }>("subscriptions");
     await library.transaction(
       "rw",
@@ -250,6 +253,7 @@ export async function collect(library: LiveLibrary, client: Client) {
               ? betaEngine
               : "standard",
         });
+
         await library.subscriptions.clear();
         await library.subscriptions.bulkPut(subscriptions.items);
       },
@@ -303,6 +307,10 @@ export async function collect(library: LiveLibrary, client: Client) {
         throw err;
       }
     }
+    if (subscriptions.readingSync) await syncReadings(library, client);
+    const syncMode = subscriptions.readingSync ? "enabled" : "off";
+    if ((await library.summaryConfig.get("reading-sync"))?.engine !== syncMode)
+      await library.summaryConfig.put({ id: "reading-sync", engine: syncMode });
     return feedback;
   };
   return navigator.locks

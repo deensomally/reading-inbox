@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import { preview } from "vite";
+import { privateReader, type Tailnet } from "../../service/tailnet.ts";
 import { Catalog, INTERVAL } from "../../service/catalog.ts";
 import { feedApp } from "../../service/app.ts";
 import { readProofs } from "../../service/config.ts";
@@ -18,6 +19,7 @@ export async function ownerPreview(
   readerDirectory = "dist",
   releasedService?: string,
   releasedPassages = false,
+  devices?: { tailnet: Tailnet; transport: typeof fetch },
 ) {
   const directory = mkdtempSync(join(tmpdir(), "reading-box-owner-"));
   const publisherSite = await publisher();
@@ -44,12 +46,14 @@ export async function ownerPreview(
   await new Promise<void>((r) => reserve.close(() => r()));
   const web = await preview({
     configFile: false,
+    plugins: devices ? [privateReader(devices.tailnet)] : [],
     root: resolve("."),
     build: { outDir: readerDirectory },
     logLevel: "silent",
     preview: {
       host: "127.0.0.1",
       port: 0,
+      ...(devices && { allowedHosts: [devices.tailnet.host], cors: false }),
       proxy: {
         [feedProxyPath]: {
           target: "http://127.0.0.1:" + apiPort,
@@ -64,7 +68,7 @@ export async function ownerPreview(
   let now = Date.now(),
     passagesOnly = releasedPassages,
     privateBeta: BetaOptions | undefined,
-    localQwen: { transport: typeof fetch } | undefined,
+    localQwen: { transport: typeof fetch } | undefined = devices,
     db: Catalog,
     service: ReturnType<typeof feedApp> | undefined;
   async function start() {
@@ -87,6 +91,7 @@ export async function ownerPreview(
     db.reconcileProofs(proofs);
     service = makeApp(db, {
       readerPort: port,
+      tailnet: devices?.tailnet,
       passagesOnly,
       privateBeta,
       localQwen,
@@ -137,10 +142,10 @@ export async function ownerPreview(
         publisherSite.routes.set("/river", { status });
       }
     },
-    async code() {
+    async code(laptop = false) {
       const result = await service!.app.inject({
         method: "POST",
-        url: "/api/browser/codes",
+        url: laptop ? "/api/browser/laptop-code" : "/api/browser/codes",
         headers: { authorization: "Bearer " + db.credential("local") },
       });
       return result.json().code as string;

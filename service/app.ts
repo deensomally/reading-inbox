@@ -9,11 +9,15 @@ import Fastify from "fastify";
 import { Catalog } from "./catalog.ts";
 import { Poller, type PollOptions } from "./poller.ts";
 import { FeedError } from "./types.ts";
+import { readerOrigin, type Tailnet } from "./tailnet.ts";
+import { ReadingSync, readingSchema } from "./reading-sync.ts";
+import type { ReadingBatch } from "../shared/reading-sync.ts";
 import { BrowserAccess } from "./browser-access.ts";
 
 declare module "fastify" {
   interface FastifyRequest {
     installation: string;
+    readerOrigin: string;
   }
 }
 
@@ -32,12 +36,15 @@ export function feedApp(
   catalog: Catalog,
   options: PollOptions & {
     readerPort?: number;
+    tailnet?: Tailnet;
     ai?: AIOptions;
     passagesOnly?: boolean;
     privateBeta?: BetaOptions;
     localQwen?: { transport?: typeof fetch };
   } = {},
 ) {
+  if (options.tailnet && !options.localQwen)
+    throw Error("Private access requires local Qwen mode.");
   const app = Fastify({
     logger: false,
     bodyLimit: 8192,
@@ -73,6 +80,7 @@ export function feedApp(
   const readerPort =
     options.readerPort ?? Number(process.env.READING_BOX_READER_PORT ?? 4173);
   app.decorateRequest("installation", "");
+  app.decorateRequest("readerOrigin", "");
   app.addHook("onRequest", async (req, reply) => {
     reply
       .header("Cache-Control", "no-store")
@@ -81,20 +89,20 @@ export function feedApp(
         "Content-Security-Policy",
         "default-src 'none'; frame-ancestors 'none'",
       );
-    const host = req.headers.host ?? "";
+    const origin = readerOrigin(req.headers, options.tailnet);
     if (
-      !/^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/i.test(host) ||
-      (req.headers.origin !== undefined &&
-        req.headers.origin !== "http://" + host) ||
+      !origin ||
+      (req.headers.origin !== undefined && req.headers.origin !== origin) ||
       req.headers["sec-fetch-site"] === "cross-site"
     )
       throw new FeedError(
         "forbidden",
-        "A local, same-origin request is required.",
+        "Use the configured same-origin reader.",
         403,
       );
     const route = req.routeOptions.url;
-    const origin = "http://" + host;
+    req.readerOrigin = origin;
+    const remote = origin.startsWith("https://");
     const handshake =
       route === "/api/browser/pair" ||
       route === "/api/browser/challenge" ||
@@ -104,7 +112,7 @@ export function feedApp(
     )?.[1];
     if (handshake || session) {
       if (
-        new URL(origin).port !== String(readerPort) ||
+        (!remote && new URL(origin).port !== String(readerPort)) ||
         req.headers["x-reading-box-client"] !== "1" ||
         (req.headers["sec-fetch-site"] &&
           req.headers["sec-fetch-site"] !== "same-origin") ||
@@ -112,7 +120,7 @@ export function feedApp(
       )
         throw new FeedError(
           "forbidden",
-          "Open the reader on its configured loopback address.",
+          "Open the reader at its configured address.",
           403,
         );
       if (handshake) {
@@ -120,13 +128,15 @@ export function feedApp(
         return;
       }
     }
-    const admin =
-      route === "/api/browser/codes" || route === "/api/browser/devices";
+    const admin = route?.startsWith("/api/browser/");
     const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1] ?? "";
     const installation =
       session && !admin
         ? access.owner(session, origin)
-        : !session && !req.headers.origin && !req.headers["sec-fetch-site"]
+        : !remote &&
+            !session &&
+            !req.headers.origin &&
+            !req.headers["sec-fetch-site"]
           ? catalog.authenticate(token)
           : null;
     if (!installation)
@@ -153,6 +163,22 @@ export function feedApp(
     },
   });
   app.post("/api/browser/codes", async (req) => access.code(req.installation));
+  app.post("/api/browser/laptop-code", async (req) => {
+    if (!options.tailnet)
+      throw new FeedError(
+        "disabled",
+        "Start the private reader on your home PC first.",
+        409,
+      );
+    return access.code(req.installation, "https://" + options.tailnet.host);
+  });
+  app.get("/api/browser/devices", async (req) =>
+    access.devices(req.installation),
+  );
+  app.delete<{ Params: Id }>("/api/browser/devices/:id", async (req, reply) => {
+    access.revoke(req.installation, req.params.id);
+    return reply.code(204).send();
+  });
   app.delete("/api/browser/devices", async (req, reply) => {
     access.revoke(req.installation);
     return reply.code(204).send();
@@ -160,14 +186,12 @@ export function feedApp(
   app.post<{ Body: { code: string; spki: string } }>(
     "/api/browser/pair",
     fields(["code", "spki"]),
-    async (req) =>
-      access.pair(req.body.code, req.body.spki, "http://" + req.headers.host),
+    async (req) => access.pair(req.body.code, req.body.spki, req.readerOrigin),
   );
   app.post<{ Body: { deviceId: string } }>(
     "/api/browser/challenge",
     fields(["deviceId"]),
-    async (req) =>
-      access.challenge(req.body.deviceId, "http://" + req.headers.host),
+    async (req) => access.challenge(req.body.deviceId, req.readerOrigin),
   );
   app.post<{ Body: { deviceId: string; nonce: string; signature: string } }>(
     "/api/browser/login",
@@ -177,7 +201,7 @@ export function feedApp(
         req.body.deviceId,
         req.body.nonce,
         req.body.signature,
-        "http://" + req.headers.host,
+        req.readerOrigin,
       ),
   );
   app.setErrorHandler((err, _, res) => {
@@ -309,7 +333,37 @@ export function feedApp(
         },
       },
     },
-    async (req) => essences?.previews(req.installation, req.body.ids) ?? [],
+    async (req) => {
+      const previews = essences?.previews(req.installation, req.body.ids) ?? [];
+      if (!options.tailnet || !(summaries instanceof LocalQwen))
+        return previews;
+      // Opening an older article can cache an Essence without ever creating
+      // a queue preview. Let the other browser discover it without generation.
+      const ready = new Set(previews.map((p) => p.id));
+      const cached = catalog.db
+        .prepare(`SELECT c.revision FROM ai_cache c JOIN articles a ON a.id=c.article_id JOIN feeds f ON a.feed_id=f.id
+         WHERE f.owner=? AND c.article_id=? AND json_extract(c.result,'$.depth')='essence' LIMIT 1`);
+      for (const id of new Set(req.body.ids)) {
+        if (ready.has(id)) continue;
+        const row = cached.get(req.installation, id);
+        if (!row) continue;
+        try {
+          const summary = await summaries.request(
+            req.installation,
+            id,
+            String(row.revision),
+            "essence",
+            false,
+            "cached",
+          );
+          previews.push({ id, summary });
+        } catch (error) {
+          if (!(error instanceof FeedError)) throw error;
+          // An obsolete or restricted reading must never supply the inbox.
+        }
+      }
+      return previews;
+    },
   );
   app.post<{
     Params: Id;
@@ -390,9 +444,18 @@ export function feedApp(
     async (req) =>
       catalog.requestRecovery(req.installation, req.body.saved, req.body.start),
   );
+  if (options.tailnet) {
+    const readings = new ReadingSync(catalog);
+    app.post<{ Body: ReadingBatch }>(
+      "/api/reading",
+      { bodyLimit: 65536, schema: { body: readingSchema } },
+      async (req) => readings.exchange(req.installation, req.body),
+    );
+  }
   app.get("/api/subscriptions", async (req) => ({
     items: catalog.subscriptions(req.installation),
     personalBeta: summaries instanceof PrivateBeta,
+    ...(options.tailnet && { readingSync: true }),
     ...(summaries instanceof LocalQwen && { localQwen: true }),
   }));
   app.post<{ Body: { url: string } }>(

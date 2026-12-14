@@ -8,6 +8,7 @@ import {
   type Article,
   type ReadingState,
 } from "./model";
+import { noteState, notePosition } from "./reading-sync";
 import { Library, mockSummary, summaryKey } from "./store";
 import {
   backupFormat,
@@ -330,6 +331,7 @@ export async function restoreLibrary(
       db.summaries,
       db.states,
       db.positions,
+      db.meta,
     ],
     async () => {
       const rows: Decision[] = [];
@@ -416,8 +418,20 @@ export async function restoreLibrary(
         row.basis.push(JSON.stringify(local ?? null));
         if (confirmed && (!current || a !== current)) await db.deliver([a]);
         const state = mergeState(local, e, id, row);
-        if (confirmed && JSON.stringify(local) !== JSON.stringify(state))
+        if (confirmed && JSON.stringify(local) !== JSON.stringify(state)) {
           await db.states.put(state);
+          for (const group of ["saved", "archived", "progress"] as const) {
+            if (
+              group === "progress"
+                ? state.opened !== (local?.opened ?? false) ||
+                  state.publisherOpened !== local?.publisherOpened ||
+                  state.deepest !== local?.deepest ||
+                  state.lastStage !== local?.lastStage
+                : state[group] !== (local?.[group] ?? false)
+            )
+              await noteState(db, state, group);
+          }
+        }
         for (const p of e.positions) {
           const key = id + "/" + p.stage,
             old = await db.positions.get(key);
@@ -425,12 +439,21 @@ export async function restoreLibrary(
           if (!old || canReplace(old.changedAt, p.changedAt)) {
             if (!old || old.top !== p.top)
               row.changes.push(p.stage + " position");
-            if (confirmed)
+            if (confirmed) {
+              await notePosition(
+                db,
+                id,
+                p.stage,
+                p.top,
+                p.changedAt ?? 0,
+                e.revision,
+              );
               await db.positions.put({
                 id: key,
                 top: p.top,
                 changedAt: p.changedAt,
               });
+            }
           } else if (old.top !== p.top)
             row.kept.push("Local " + p.stage + " position");
         }

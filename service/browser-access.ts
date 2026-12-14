@@ -20,6 +20,7 @@ interface Device {
 interface Ticket {
   expires: number;
   subject: string;
+  remote?: string;
 }
 export class BrowserAccess {
   private db: Catalog;
@@ -41,12 +42,13 @@ export class BrowserAccess {
     subject: string,
     lifetime: number,
     value = secret(),
+    remote?: string,
   ) {
     const now = this.now();
     for (const [key, t] of map) if (t.expires <= now) map.delete(key);
     if (map.size >= 512) map.delete(map.keys().next().value!);
     const expires = now + lifetime;
-    map.set(digest(value), { subject, expires });
+    map.set(digest(value), { subject, expires, remote });
     return { value, expires };
   }
   private ticket(map: Map<string, Ticket>, value: string, consume: boolean) {
@@ -68,15 +70,15 @@ export class BrowserAccess {
         this.windowEnds,
       );
   }
-  code(owner: string) {
+  code(owner: string, remote?: string) {
     for (const [key, t] of this.codes)
-      if (t.subject === owner) this.codes.delete(key);
+      if (t.subject === owner && t.remote === remote) this.codes.delete(key);
     const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     const value = Array.from(
       randomBytes(12),
       (byte) => alphabet[byte & 31],
     ).join("");
-    const t = this.issue(this.codes, owner, 5 * minute, value);
+    const t = this.issue(this.codes, owner, 5 * minute, value, remote);
     return { code: t.value.match(/.{4}/g)!.join("-"), expiresAt: t.expires };
   }
   private device(id: string, origin: string) {
@@ -87,11 +89,11 @@ export class BrowserAccess {
       .get(id, origin, this.now()) as Device | undefined;
   }
   pair(code: string, spki: string, origin: string) {
-    const owner = this.ticket(
-      this.codes,
-      code.replace(/[\s-]/g, "").toUpperCase(),
-      true,
-    );
+    const normalized = code.replace(/[\s-]/g, "").toUpperCase();
+    const scope = this.codes.get(digest(normalized))?.remote;
+    if (scope ? scope !== origin : !origin.startsWith("http://"))
+      throw denied();
+    const owner = this.ticket(this.codes, normalized, true);
     if (!owner) throw denied();
     try {
       const key = createPublicKey({
@@ -115,19 +117,9 @@ export class BrowserAccess {
       .prepare("DELETE FROM browser_devices WHERE expires<=?")
       .run(this.now());
     const id = randomUUID();
-    this.db.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db.db
-        .prepare("DELETE FROM browser_devices WHERE owner=?")
-        .run(owner);
-      this.db.db
-        .prepare("INSERT INTO browser_devices VALUES(?,?,?,?,?)")
-        .run(id, owner, origin, spki, this.now() + 30 * 24 * 60 * minute);
-      this.db.db.exec("COMMIT");
-    } catch (err) {
-      this.db.db.exec("ROLLBACK");
-      throw err;
-    }
+    this.db.db
+      .prepare("INSERT INTO browser_devices VALUES(?,?,?,?,?)")
+      .run(id, owner, origin, spki, this.now() + 30 * 24 * 60 * minute);
     return { deviceId: id, libraryId: this.db.browserLibrary(owner) };
   }
   challenge(id: string, origin: string) {
@@ -161,7 +153,22 @@ export class BrowserAccess {
     const id = this.ticket(this.tokens, token, false);
     return id ? this.device(id, origin)?.owner : undefined;
   }
-  revoke(owner: string) {
+  devices(owner: string) {
+    return this.db.db
+      .prepare(
+        "SELECT id,origin,expires FROM browser_devices WHERE owner=? AND expires>? ORDER BY expires",
+      )
+      .all(owner, this.now());
+  }
+  revoke(owner: string, id?: string) {
+    if (id) {
+      const result = this.db.db
+        .prepare("DELETE FROM browser_devices WHERE owner=? AND id=?")
+        .run(owner, id);
+      if (!result.changes)
+        throw new FeedError("not_found", "No such paired browser.", 404);
+      return;
+    }
     this.db.db.prepare("DELETE FROM browser_devices WHERE owner=?").run(owner);
     for (const [key, t] of this.codes)
       if (t.subject === owner) this.codes.delete(key);
