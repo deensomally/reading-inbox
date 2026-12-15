@@ -119,16 +119,22 @@ type Place = {
   anchors?: Anchor[];
   focus?: { id: string; button: boolean };
 };
-// Capture before React mutates the DOM. Browser anchoring alone can pick a
-// changing summary, a spacer or a different group as its reference node.
-class KeepPlace extends Component<{
+type PlaceProps = {
   pane: Pane;
+  query?: string;
   recover: (id: string) => boolean;
   disclosure: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
-}> {
+};
+// Capture before React mutates the DOM. Browser anchoring alone can pick a
+// changing summary, a spacer or a different group as its reference node.
+class KeepPlace extends Component<PlaceProps> {
   private waiting?: Place;
-  getSnapshotBeforeUpdate() {
+  getSnapshotBeforeUpdate(previous: PlaceProps) {
+    // A different search starts at the top. While results are pending
+    // or being replaced, don't follow an old story into a later page.
+    if (this.props.query === undefined || previous.query !== this.props.query)
+      return null;
     const pane = this.props.pane.current;
     if (!pane) return null;
     const heading = this.props.disclosure.current;
@@ -456,7 +462,12 @@ export function FeedPages({
     return reveal(id);
   }
   return (
-    <KeepPlace pane={pane} recover={recover} disclosure={disclosure}>
+    <KeepPlace
+      pane={pane}
+      query={page.text === options.text ? page.text : undefined}
+      recover={recover}
+      disclosure={disclosure}
+    >
       {options.grouped
         ? page.groups.map((group, i) => (
             <PublicationGroup

@@ -173,7 +173,7 @@ export function ReadingFeed({
   const initial = useRef(position);
   function restore(ready = false) {
     const el = pane.current,
-      saved = initial.current;
+      saved = position && initial.current;
     if (!active || !el || !saved) return;
     el.parentElement!.toggleAttribute("data-away", saved.hidden);
     let restored = false;
@@ -371,7 +371,13 @@ export function ReadingFeed({
             </div>
           )}
           <FeedPages
-            key={JSON.stringify([collection, { ...options, text: page.text }])}
+            // A prefix often returns the very same first page. Reuse its
+            // rows and live Essence query while typing. Grouped results
+            // have their own disclosure and paging state for each search.
+            key={JSON.stringify([
+              collection,
+              { ...options, text: options.grouped ? page.text : "" },
+            ])}
             page={page}
             pane={pane}
             library={library}

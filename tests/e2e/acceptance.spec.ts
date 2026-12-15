@@ -148,6 +148,36 @@ test("deep offline Unread returns the surviving next story to its measured posit
       `next story moved from ${before} to ${after}`,
     ).toBeLessThan(2);
     await expect(next).toBeInViewport();
+
+    // Keep an unchanged Essence mounted while refining a search. A broader
+    // query starts at the top even when that story moves to page seven.
+    // Keyboard focus reveals the auto-hidden reading bar after Back.
+    const search = button(page, "Search and filter");
+    await search.focus();
+    await expect(search).toBeInViewport();
+    await search.press("Enter");
+    const input = page.getByRole("searchbox");
+    const count = page.locator(".count");
+    await input.fill("04002 d");
+    await expect(count).toHaveAttribute("aria-label", "1 match for 04002 d");
+    const essence = next.locator(".inbox-essence");
+    await expect(essence).toContainText("04002");
+    const retained = await essence.elementHandle();
+    await input.fill("04002 dis");
+    await expect(count).toHaveAttribute("aria-label", "1 match for 04002 dis");
+    await expect(input).toBeFocused();
+    await expect(essence).toContainText("04002");
+    expect(await essence.evaluate((el, old) => el === old, retained)).toBe(
+      true,
+    );
+    await retained.dispose();
+    await input.fill("dispatch");
+    await expect(count).toHaveAttribute("aria-label", /matches for dispatch$/);
+    await settled(page);
+    await expect(page.locator("[data-block]")).toHaveCount(2);
+    await expect(next).toHaveCount(0);
+    expect(await pane.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(input).toBeFocused();
   } finally {
     await context.setOffline(false);
   }

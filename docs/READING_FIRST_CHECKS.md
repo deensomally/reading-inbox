@@ -21,6 +21,7 @@ The [reading-depth matrix](READING_PREFERENCES.md) covers the default and three 
 
 ### Timing and recovery
 
+- Refine a search on the same offline Unread result. The same accepted Essence should remain mounted and the input should keep focus. Broaden the query to all dispatches. It should start at the top with one page, even when the narrowed result came from page seven.
 - Hold the last browser edition read while a second tab commits a choice. The final preference check must stop a disabled request before dispatch, including after session renewal.
 - Interrupt a first installation while it caches the offline app. Reconnect in the same window, then reopen the chosen reading offline with its customised depths. This check covers an abandoned registration with no active worker. The existing upgrade case covers preserving an active worker during reading.
 - Delay the fictional Understanding draft while a matching sentence is already visible in a verbatim passage. Require all three generated paragraphs and the evidence control before restarting, after restarting and offline. The loading passage alone cannot satisfy the cache check.
