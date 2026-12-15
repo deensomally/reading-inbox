@@ -23,9 +23,11 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     await expect(dialog.getByText("Local generation is on.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
-    await expect(page.locator(".inbox-essence")).toContainText(
-      "AI Essence · Local Qwen",
-      { timeout: 15000 },
+    await expect(page.locator(".inbox-essence")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(page.locator(".inbox-essence")).not.toContainText(
+      /AI Essence|Local Qwen/,
     );
     await expect(page.locator(".inbox-essence")).toContainText(
       draft.point.text,

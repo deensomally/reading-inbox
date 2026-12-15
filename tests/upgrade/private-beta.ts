@@ -70,6 +70,9 @@ export async function verifyPrivateBeta(
     await dialog.getByRole("button", { name: "Close dialog" }).click();
 
     await page
+      .getByRole("button", { name: "Actions for Inlet report" })
+      .click();
+    await page
       .getByRole("link", { name: "Read original of Inlet report" })
       .click();
     await expect(page.locator(".original-body")).toContainText(
@@ -123,7 +126,10 @@ export async function verifyPrivateBeta(
     await page.goto(site.url + "/#/subscriptions/inbox");
     await expect(
       page.locator(".row-link").filter({ hasText: "Morning report" }),
-    ).toContainText("AI Essence · Personal beta", { timeout: 15000 });
+    ).toContainText(
+      "Two inlet gauges indicated higher water on Monday, pending instrument checks.",
+      { timeout: 15000 },
+    );
     dialog = await manage(page);
     await dialog.getByText("AI summary settings", { exact: true }).click();
     await dialog.getByLabel("Enable paid AI generation").uncheck();
@@ -154,7 +160,9 @@ export async function verifyPrivateBeta(
     await page.getByRole("button", { name: "Back to list" }).click();
     await expect(
       page.locator(".row-link").filter({ hasText: "Morning report" }),
-    ).toContainText("AI Essence · Personal beta");
+    ).toContainText(
+      "Two inlet gauges indicated higher water on Monday, pending instrument checks.",
+    );
     expect(stub.wires).toHaveLength(6);
     await page.context().setOffline(false);
     await addFeed(page, debianReview.feed, "Bits from Debian");

@@ -81,7 +81,7 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
   }
 });
 
-test("shows a permitted attributed inbox passage while new summaries are disabled", async ({
+test("reserves permitted attributed passages for the reader while new summaries are disabled", async ({
   page,
 }) => {
   const site = await ownerPreview();
@@ -106,11 +106,20 @@ test("shows a permitted attributed inbox passage while new summaries are disable
     await settings.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
     const row = page.locator(".row-link").filter({ hasText: "Ferry notice" });
-    await expect(row).toContainText(
-      "Verbatim passage · Publisher excerpt · Field reports",
-    );
-    await expect(row).toContainText(quote);
+    await expect(row).not.toContainText("Verbatim passage");
+    await expect(row).not.toContainText(quote);
     await expect(row).not.toContainText("Essence");
+    await row.click();
+    await expect(page.locator(".verbatim")).toContainText("Verbatim passage");
+    await expect(page.locator(".verbatim")).toContainText("Field reports");
+    await expect(page.locator(".verbatim blockquote")).toHaveText(quote);
+    await expect(page.locator(".edition-label")).toHaveText(
+      "Publisher excerpt",
+    );
+    await page.getByRole("button", { name: "Back to list" }).click();
+    await page
+      .getByRole("button", { name: "Actions for Ferry notice" })
+      .click();
     await page
       .getByRole("link", { name: "Read original of Ferry notice" })
       .click();
@@ -142,6 +151,9 @@ test("measures first and cached reading-depth opens on the paired local service"
     for (const pass of ["first-open", "cached"]) {
       const times: Record<string, number[]> = {};
       for (const id of ids) {
+        await page
+          .getByRole("button", { name: "Actions for Survey number " + id + "" })
+          .click();
         await page
           .getByRole("link", {
             name: "Read original of Survey number " + id,

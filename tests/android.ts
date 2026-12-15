@@ -7,6 +7,7 @@ import {
 import { recoverLegacy } from "./upgrade/recovery.ts";
 import { verifyPassageUpgrade } from "./upgrade/passages.ts";
 import { backupJourney } from "./archive/journey.ts";
+import { compareFeeds } from "./reading/performance.ts";
 import { largeLibrary } from "./search/journey.ts";
 import { verifyPortability } from "./opml/journey.ts";
 // Runs only against an explicitly supplied Android emulator running Chrome.
@@ -197,6 +198,12 @@ try {
     await historyPage.close();
     forward(history.port, false);
     await history.close();
+  }
+  const comparison = await context.newPage();
+  try {
+    await compareFeeds(comparison, forward);
+  } finally {
+    await comparison.close();
   }
   const aiSite = await subscriptionUpgradePreview("milestone7b");
   const aiPage = await context.newPage();

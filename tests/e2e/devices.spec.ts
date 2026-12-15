@@ -129,10 +129,10 @@ test("two paired browsers share the personal AI beta and sync offline edits over
       .getByRole("dialog")
       .getByRole("button", { name: "Connect browser" })
       .click();
-    await expect(laptop.locator(".row-link [aria-label=Saved]")).toBeVisible({
+    await expect(laptop.locator(".row-link")).toHaveAccessibleName(/Saved/, {
       timeout: 15000,
     });
-    await expect(laptop.locator(".read-state")).toContainText("Skimmed");
+    await expect(laptop.locator(".row-link")).toContainText("Skimmed");
     await expect(laptop.locator(".inbox-essence")).toContainText(
       draft.point.text,
       { timeout: 15000 },
@@ -158,7 +158,7 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await second.setOffline(false);
     await check(laptop);
     await check(page);
-    await expect(page.locator(".row-link [aria-label=Saved]")).toHaveCount(0);
+    await expect(page.locator(".row-link")).not.toHaveAccessibleName(/Saved/);
     await expect(page.locator(".row-link")).toContainText("Inlet report");
     expect(fixture.calls).toEqual(["essence", "review", "brief", "review"]);
     expect(site.catalog().db.prepare("SELECT * FROM ai_usage").all()).toEqual(

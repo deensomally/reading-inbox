@@ -63,7 +63,9 @@ export async function verifyPassageUpgrade(
       });
       await pairPage(page, site);
       await addFeed(page, site.testSource, "Field reports");
-      await expect(page.locator(".inbox-essence")).toContainText("Essence ·");
+      await expect(page.locator(".inbox-essence")).toContainText(
+        "Simulated · Excerpt · The harbour recorded two tide readings, but the higher reading is provisional.",
+      );
       await page.locator(".row-link").click();
       await expect(page.locator(".summary-text")).toBeVisible();
       await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -76,9 +78,10 @@ export async function verifyPassageUpgrade(
       await site.upgradeService(false, true);
       await page.goto(site.url + "/api/open.html");
       const inbox = page.locator(".row-link");
-      await expect(inbox).toContainText("Verbatim passage");
-      await expect(inbox).toContainText(quote);
-      await expect(inbox).toContainText("June Bell");
+      await expect(inbox).not.toContainText("Verbatim passage");
+      await expect(inbox.locator(".inbox-essence")).toHaveCount(0);
+      await expect(inbox).not.toContainText(quote);
+      await expect(inbox).not.toContainText("June Bell");
       const calls: string[] = [];
       page.on("request", (req) => {
         if (/\/(?:summary|inbox-essences)$/.test(req.url()))
@@ -105,6 +108,8 @@ export async function verifyPassageUpgrade(
         new URL("/harbour", site.testSource).href,
       );
       await expect(passage).toContainText("Passage 1");
+      await expect(passage).toContainText("June Bell");
+      await expect(passage).toContainText("Verbatim passage");
       await expect(
         page.getByRole("button", { name: "Saved", exact: true }),
       ).toBeVisible();
@@ -117,7 +122,8 @@ export async function verifyPassageUpgrade(
         .click();
       await expect(page.locator(".original-body")).toContainText(quote);
       await page.getByRole("button", { name: "Back to list" }).click();
-      await expect(inbox).toContainText("Verbatim passage");
+      await expect(inbox).not.toContainText("Verbatim passage");
+      await expect(inbox.locator(".inbox-essence")).toHaveCount(0);
       expect(await cachedSummaryCount(page)).toBe(summaries);
       expect(calls).toEqual([]);
       await page.context().setOffline(false);

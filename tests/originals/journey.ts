@@ -11,6 +11,9 @@ export async function readNotebook(
   else await pairPage(page, site);
   await addFeed(page, sourceUrl, "River Notebook");
   await page
+    .getByRole("button", { name: "Actions for Reading the river gauge" })
+    .click();
+  await page
     .getByRole("link", { name: "Read original of Reading the river gauge" })
     .click();
   await expect(

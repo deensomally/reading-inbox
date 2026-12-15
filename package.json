@@ -20,6 +20,7 @@
     "test:feeds:live": "node --experimental-strip-types --experimental-sqlite tests/feeds/live.ts",
     "dev": "vite",
     "preview": "vite preview",
+    "preview:reading": "npm run build && node --experimental-strip-types --experimental-sqlite tests/reading/preview.ts",
     "build": "npm run typecheck && vite build",
     "typecheck": "tsc --noEmit",
     "format:check": "prettier --check .",

@@ -44,9 +44,14 @@ export async function recoverLegacy(
     });
     await dialog.getByRole("button", { name: "Check for deliveries" }).click();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await page.getByRole("button", { name: "Open menu" }).click();
     await page.getByRole("link", { name: "Saved", exact: true }).click();
     await expect(page.locator(".row-link")).toContainText("First dispatch");
+    await page.getByRole("button", { name: "Open menu" }).click();
     await page.getByRole("link", { name: "Archive", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Actions for First dispatch" })
+      .click();
     await page
       .getByRole("link", { name: "Read original of First dispatch" })
       .click();

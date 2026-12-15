@@ -2,8 +2,8 @@ import { expect, type Page } from "@playwright/test";
 
 // Seed primary records in a disposable, unpaired profile. The production reader
 // builds the projection and token index on reopen, just as after a schema upgrade.
-async function seed(page: Page) {
-  await page.evaluate(async () => {
+export async function seed(page: Page, varied = false) {
+  await page.evaluate(async (mixed) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open("reading-box-subscriptions-unpaired");
       req.onsuccess = () => resolve(req.result);
@@ -19,8 +19,11 @@ async function seed(page: Page) {
           const suffix = String(i).padStart(5, "0"),
             id = "rss-" + suffix;
           const date = new Date(Date.UTC(2026, 0, 1 + (i % 365))).toISOString();
+          const missing = mixed && i % 11 === 0 && i % 3 !== 0;
           const body =
-            "Field notes about local river conditions. ".repeat(12) +
+            "Field notes about local river conditions. ".repeat(
+              mixed ? 1 + ((i * 7) % 31) : 12,
+            ) +
             (i % 5 === 0 ? "Watershed survey " : "Coastal survey ") +
             "marker" +
             suffix;
@@ -30,26 +33,47 @@ async function seed(page: Page) {
             source: "rss",
             sourceKey: suffix,
             bodyHash: suffix,
-            title: "Dispatch " + suffix,
+            title:
+              "Dispatch " +
+              suffix +
+              (!mixed
+                ? ""
+                : [
+                    " · Returning to the river",
+                    " · After the dry summer, a study of the impact of rebuilding the harbour on birds that nest by the riverbank",
+                    " · The next crossing",
+                    " · Can three small estuaries make room for nesting birds?",
+                  ][i % 4]),
+            ...(mixed && {
+              publisher: "https://journal.example.org/read/" + suffix,
+            }),
             publication: "Journal " + (i % 8 === 7 && i !== 7 ? 1 : i % 8),
             author: "Reporter " + (i % 17),
             topics: i % 3 ? ["Rivers"] : [],
             published: i % 4 ? date : undefined,
             received: date,
-            coverage: i % 3 ? "complete" : "excerpt",
+            coverage: missing
+              ? "missing"
+              : i % 3
+                ? mixed && i % 5 === 0
+                  ? "unverified"
+                  : "complete"
+                : "excerpt",
             permissions: {
-              display: true,
-              retain: true,
-              copy: true,
-              summarise: true,
+              display: !missing,
+              retain: !missing,
+              copy: !missing,
+              summarise: !missing,
             },
-            blocks: [{ kind: "paragraph", text: body }],
+            blocks: missing ? [] : [{ kind: "paragraph", text: body }],
           });
           if (i % 3 === 0) {
             const paragraphs = [
               "The local survey describes conditions at crossing " +
                 suffix +
-                ".",
+                (mixed && i % 2
+                  ? ", suggesting that seasonal rains may be masking a longer decline in the population of migratory birds along the northern shore."
+                  : "."),
             ];
             tx.objectStore("summaries").put({
               key: JSON.stringify(["last-summary", id, "essence"]),
@@ -81,11 +105,12 @@ async function seed(page: Page) {
     } finally {
       db.close();
     }
-  });
+  }, varied);
 }
 export async function largeLibrary(page: Page, url: string, touch: boolean) {
   page.setDefaultTimeout(15000);
   await page.goto(url + "/#/subscriptions/inbox");
+  await page.getByRole("button", { name: "Search and filter" }).click();
   await expect(page.getByRole("searchbox")).toBeVisible();
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.goto(url + "/#/inbox");
@@ -94,6 +119,9 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
   await page.context().setOffline(true);
   try {
     await page.goto(url + "/#/subscriptions/inbox");
+    await page
+      .getByRole("button", { name: "Search and filter" })
+      .click({ timeout: 150000 });
     await expect(page.locator(".count")).toHaveText("9000", {
       timeout: 150000,
     });
@@ -205,6 +233,8 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     });
     // One publication has 2,499 matches, its neighbour has 1,250 and
     // the last has a single match. All headings have independent pages.
+    await filters.focus();
+    await expect(filters).toBeInViewport();
     await filters.click();
     const grouping = page.getByRole("dialog");
     await grouping.getByLabel("Group by publication").check();
@@ -246,6 +276,8 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await expect(first).toHaveAttribute("aria-expanded", "false");
     await expect(big).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".row-link")).toBeFocused();
+    await filters.focus();
+    await expect(filters).toBeInViewport();
     await filters.click();
     const dialog = page.getByRole("dialog");
     await dialog
@@ -285,6 +317,8 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
       )
       .toBeLessThan(3);
     await expect(input).toHaveValue("dispatch");
+    await filters.focus();
+    await expect(filters).toBeInViewport();
     await filters.click();
     await expect(dialog.getByLabel("Sort order")).toHaveValue("longest");
     await expect(dialog.getByLabel("Group by publication")).toBeChecked();
@@ -301,6 +335,8 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await input.fill("marker00");
     await expect(page.locator(".count")).toHaveText("1000");
     const actions = page.getByRole("button", { name: "Library actions" });
+    await page.getByRole("button", { name: "Open menu" }).focus();
+    await page.getByRole("button", { name: "Open menu" }).click();
     await actions.click();
     await page
       .getByRole("button", { name: "Archive articles", exact: true })
@@ -319,6 +355,8 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await page.getByRole("button", { name: "Close dialog" }).click();
     await page.getByRole("button", { name: "Clear all filters" }).click();
     await expect(page.locator(".count")).toHaveText("8100");
+    await page.getByRole("button", { name: "Open menu" }).focus();
+    await page.getByRole("button", { name: "Open menu" }).click();
     await actions.click();
     await page.getByRole("button", { name: "Undo last bulk archive" }).click();
     await page.getByRole("button", { name: "Close dialog" }).click();

@@ -53,6 +53,11 @@ export async function publicReview(
     await page.getByRole("button", { name: "Back to list" }).click();
     await expect(page).toHaveURL(/#\/subscriptions\/inbox$/);
     await page
+      .getByRole("button", {
+        name: "Actions for New Debian Developers and Maintainers",
+      })
+      .click();
+    await page
       .getByRole("link", {
         name: /Read original of New Debian Developers and Maintainers \(September and October 2026\)/,
       })
@@ -97,6 +102,9 @@ export async function publicReview(
       "https://creativecommons.org/feed/",
       "Creative Commons",
     );
+    await page
+      .getByRole("button", { name: "Actions for Commons Stories: Part 3" })
+      .click();
     await page
       .getByRole("link", {
         name: "Read original of Commons Stories: Part 3",

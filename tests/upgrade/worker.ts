@@ -44,10 +44,13 @@ export async function verifyWorkerUpdate(
     // Open the address printed by the real launcher. The legacy worker still
     // controls the reading tab; the test never unregisters or updates it.
     await inbox.goto(site.url + readerLaunchPath);
+    await inbox.getByRole("button", { name: "Search and filter" }).click();
     await expect(inbox.getByRole("searchbox")).toBeVisible();
+    await inbox.getByRole("button", { name: "Open menu" }).click();
     await expect(
       inbox.getByRole("button", { name: "Manage subscriptions" }),
     ).toBeVisible();
+    await inbox.getByRole("button", { name: "Close dialog" }).click();
     const current = await bundle(inbox);
     expect(current).not.toBe(old);
     await expect(inbox.locator("html")).toHaveCSS("color-scheme", "dark");
@@ -60,7 +63,11 @@ export async function verifyWorkerUpdate(
     expect(after.retained.blocks).toEqual(before.retained.blocks);
     await context.setOffline(true);
     await inbox.reload();
+    await inbox.getByRole("button", { name: "Search and filter" }).click();
     await expect(inbox.getByRole("searchbox")).toBeVisible();
+    await inbox
+      .getByRole("button", { name: "Actions for " + debianReview.title + "" })
+      .click();
     await inbox
       .getByRole("link", { name: "Read original of " + debianReview.title })
       .click();

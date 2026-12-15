@@ -13,6 +13,7 @@ const milestoneThree = "978e64468d56525a76bf1a9aade3a36ebdfc63a0";
 const milestoneFive = "2583841653c37d3549753d7e567cf0fc3ab061ac";
 const editions = {
   phase1: phaseOne,
+  hybrid: "f36bfbd0ac2f887bd33a48e9ec2484bb920910d5",
   milestone3: milestoneThree,
   milestone9: "2123f3b0401baf99b18ab41b55e2ddd97389eb7f",
   milestone8: "9a62cd7debbb5be00e6e2164273ba2d0e8ee48cd",
@@ -23,6 +24,7 @@ const editions = {
 };
 type Edition = keyof typeof editions;
 const serviceEditions = new Set<Edition>([
+  "hybrid",
   "milestone7",
   "milestone7b",
   "milestone8",
@@ -117,6 +119,7 @@ export async function upgradePreview() {
 
 export async function subscriptionUpgradePreview(
   previous:
+    | "hybrid"
     | "milestone3"
     | "milestone5"
     | "milestone6"
@@ -124,6 +127,7 @@ export async function subscriptionUpgradePreview(
     | "milestone7b"
     | "milestone9"
     | "milestone8" = "milestone3",
+  devices?: Parameters<typeof ownerPreview>[4],
 ) {
   const files = await readerEditions(previous);
   try {
@@ -132,13 +136,14 @@ export async function subscriptionUpgradePreview(
       files.site,
       serviceEditions.has(previous) ? files.legacy : undefined,
       previous === "milestone9",
+      devices,
     );
     return {
       ...service,
       publishCurrent: async (advanceClock = false, beta?: BetaOptions) => {
         await files.publish("current");
         if (serviceEditions.has(previous))
-          await service.upgradeService(advanceClock, false, beta);
+          await service.upgradeService(advanceClock, false, beta, devices);
       },
       publishPrevious: () => files.publish("previous"),
       async close() {
