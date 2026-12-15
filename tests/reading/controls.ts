@@ -19,6 +19,21 @@ export async function checkReadingControls(
     await activate(button("Application settings"));
     return page.getByLabel("Load more articles as I scroll");
   };
+  const togglePaging = async (automatic: boolean) => {
+    const input = await settings();
+    await expect(input).toBeChecked({ checked: !automatic });
+    // Mobile tap dispatch and the resulting click are separate events.
+    // Exercise both the full label and the checkbox itself before reloading.
+    await activate(
+      automatic ? input : page.locator("label").filter({ has: input }),
+    );
+    await expect(input).toBeChecked({ checked: automatic });
+    expect(
+      await page.evaluate(() => localStorage.getItem("reading-box.load-more")),
+    ).toBe(automatic ? "auto" : "manual");
+    await activate(button("Close dialog"));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  };
   try {
     forward?.(site.port, true);
     await pairPage(page, site);
@@ -35,8 +50,7 @@ export async function checkReadingControls(
     await expect(rows.first()).toContainText("reading the same book twice");
     await activate(button("Undo"));
     await expect(rows.first()).toContainText("uncovers a river");
-    await activate(await settings());
-    await activate(button("Close dialog"));
+    await togglePaging(false);
     await page.reload();
     await expect(rows).toHaveCount(40);
     await expect(await settings()).not.toBeChecked();
@@ -50,8 +64,7 @@ export async function checkReadingControls(
     await page.locator(".list-scroll").evaluate((el) => {
       el.scrollTop = 0;
     });
-    await activate(await settings());
-    await activate(button("Close dialog"));
+    await togglePaging(true);
     // Reload retains the pages already read. Switch collections to try
     // automatic loading again from a fresh first page.
     await page.reload();

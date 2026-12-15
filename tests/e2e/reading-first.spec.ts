@@ -81,7 +81,10 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     await expect(entries(page)).toHaveCount(9);
     await expect(button(page, "Undo")).toBeVisible();
     await search(page);
+    // The first key press after opening search belongs to the editor even
+    // if it arrives before another animation frame.
     await page.keyboard.press("Control+z");
+    await expect(page.getByRole("searchbox")).toBeFocused();
     await expect(button(page, "Undo")).toBeVisible();
     await button(page, "Close search").click();
     await page.keyboard.press("Control+z");

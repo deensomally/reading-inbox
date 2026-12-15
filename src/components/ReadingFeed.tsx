@@ -114,15 +114,13 @@ export function ReadingFeed({
     pane.current?.parentElement?.removeAttribute("data-away");
   }
   const keepTop = useRef(false);
+  const focusSearch = useRef(false);
   function toggleSearch() {
     keepTop.current = pane.current?.scrollTop === 0;
     reveal();
+    focusSearch.current = !search;
     setSearch(!search);
     if (search) searchButton.current?.focus({ preventScroll: true });
-    else
-      requestAnimationFrame(() =>
-        bar.current?.querySelector("input")?.focus({ preventScroll: true }),
-      );
   }
   useLayoutEffect(() => {
     const header = bar.current!,
@@ -130,6 +128,12 @@ export function ReadingFeed({
     const measure = () =>
       el.style.setProperty("--feed-inset", header.offsetHeight + "px");
     measure();
+    // Send the very next keystroke (including Undo) to the input. Waiting
+    // a frame leaves focus on the toggle and can undo an article action.
+    if (search && focusSearch.current) {
+      focusSearch.current = false;
+      header.querySelector("input")?.focus({ preventScroll: true });
+    }
     if (keepTop.current) {
       el.scrollTop = 0;
       keepTop.current = false;

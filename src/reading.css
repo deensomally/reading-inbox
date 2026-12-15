@@ -343,6 +343,17 @@
 .subscriptions-app .dialog-inner {
   padding: 1rem min(1.25rem, 5vw) 1.4rem;
 }
+.subscriptions-app .dialog-inner > .group-filter {
+  min-height: 44px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.subscriptions-app .dialog-inner > .group-filter input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
 .subscriptions-app .dialog-head button {
   height: 2.75rem;
   width: 44px;
