@@ -66,6 +66,14 @@ try {
       await page.setViewportSize({ width: 412, height: 915 });
       await page.emulateMedia({ colorScheme: "light" });
       await snap(label + "-light");
+      for (const [kind, width, height] of [
+        ["laptop", 1366, 768],
+        ["desktop", 1920, 1080],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        await snap(label + "-" + kind);
+      }
+      await page.setViewportSize({ width: 412, height: 915 });
       if (!baseline) {
         await page.emulateMedia({ colorScheme: "dark" });
         await page.locator(".list-scroll").evaluate((el) => {
@@ -94,6 +102,9 @@ try {
         await close();
         await button("Clear all filters").click();
         await button("Close search").click();
+        await page.locator(".entry-actions").first().click();
+        await snap("article-actions");
+        await close();
         await page.locator(".row-link").first().click();
         await page.locator(".summary-text p").first().waitFor();
         await snap("article");
@@ -103,13 +114,6 @@ try {
         await snap("application-settings");
         await close();
         await page.emulateMedia({ colorScheme: "light" });
-      }
-      for (const [kind, width, height] of [
-        ["laptop", 1366, 768],
-        ["desktop", 1920, 1080],
-      ] as const) {
-        await page.setViewportSize({ width, height });
-        await snap(label + "-" + kind);
       }
       if (!baseline) {
         await page.setViewportSize({ width: 360, height: 760 });

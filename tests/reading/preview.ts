@@ -1,7 +1,7 @@
 import { readingPreview } from "./fixture.ts";
-const site = await readingPreview();
+const site = await readingPreview("dist", true);
 console.log(
-  "Fictional preview in a temporary library. Use a fresh browser profile.",
+  "Fictional preview with hand-written readings in a temporary library. Use a fresh browser profile.",
 );
 console.log("Open", site.url + "/#/subscriptions/inbox");
 console.log(

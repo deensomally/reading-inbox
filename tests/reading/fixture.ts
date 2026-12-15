@@ -10,7 +10,16 @@ import { summaryCacheKey } from "../../service/summaries.ts";
 
 // Handwritten fiction for inspecting the actual subscriptions UI. Nothing
 // from a personal library, the network or an inference service is used.
-const stories = [
+type Story = {
+  title: string;
+  author: string;
+  publication: string;
+  paragraphs: string[];
+  essence?: string;
+  brief?: string;
+  excerpt?: boolean;
+};
+const stories: Story[] = [
   {
     publication: "Common Ground",
     author: "Tess Alder",
@@ -123,7 +132,68 @@ const stories = [
     ],
   },
 ];
-export async function readingPreview(directory = "dist") {
+// Extra field notes for trying the automatic page boundary in the disposable
+// preview. Keep the same ten stories in screenshots and comparison tests.
+function fieldNotes() {
+  const locations = [
+    "East Bracken",
+    "West Ferry",
+    "Alder Bay",
+    "Low Green",
+    "Mere Hill",
+    "The Cut",
+  ];
+  const topics = [
+    ["Counting birds before the morning rush", "swifts", "above the town hall"],
+    [
+      "A night walk along the river",
+      "hedgehogs",
+      "in the grass along the towpath",
+    ],
+    [
+      "What grows between the paving stones?",
+      "different plants",
+      "between the library steps and the market",
+    ],
+    [
+      "Life in the old water garden",
+      "newts",
+      "in the restored ponds behind the school",
+    ],
+    [
+      "The uncut meadow experiment",
+      "butterflies",
+      "in a single strip of unmown grass",
+    ],
+    [
+      "At dusk, the old mill comes alive",
+      "bats",
+      "leaving their roost in the clock tower",
+    ],
+  ];
+  return locations.flatMap((place, i) =>
+    topics.map(([subject, species, site], j) => {
+      const count = 3 + ((i * 7 + j * 11) % 23);
+      return {
+        publication: "Field Record",
+        author: "Malik Bell",
+        title: subject + " · " + place,
+        essence:
+          (i + j) % 4
+            ? `Volunteers counted ${count} ${species} ${site} in ${place}, a first observation for next year’s comparison.`
+            : undefined,
+        paragraphs: [
+          `Our survey volunteers counted ${count} ${species} ${site} in ${place} this week.`,
+          "We have no previous counts for this site. The team will visit again next year to compare its observations.",
+        ],
+      };
+    }),
+  );
+}
+export async function readingPreview(directory = "dist", extended = false) {
+  const library: typeof stories = extended
+    ? [...stories, ...fieldNotes()]
+    : stories;
   const site = await ownerPreview(false, directory, undefined, false, {
     role: "home",
     tailnet: {
@@ -138,10 +208,10 @@ export async function readingPreview(directory = "dist") {
     const db = site.catalog(),
       owner = "local";
     for (const [i, publication] of [
-      ...new Set(stories.map((s) => s.publication)),
+      ...new Set(library.map((s) => s.publication)),
     ].entries()) {
       const path = "/publication-" + i;
-      const items = stories
+      const items = library
         .map((s, index) => {
           if (s.publication !== publication) return "";
           const tag = s.excerpt ? "description" : "content:encoded";
@@ -160,7 +230,7 @@ export async function readingPreview(directory = "dist") {
     }
     for (const row of db.db.prepare("SELECT id FROM articles").all()) {
       const article = db.article(owner, String(row.id));
-      const s = stories.find((story) => story.title === article.title)!;
+      const s = library.find((story) => story.title === article.title)!;
       function insert(summary: StageSummary) {
         const key = summaryCacheKey(
           owner,

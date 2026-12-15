@@ -70,6 +70,17 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     await page.keyboard.press("Escape");
     await expect(first).toBeFocused();
     await first.press("Shift+F10");
+    await button(page, "Archive").press("Enter");
+    await expect(entries(page)).toHaveCount(9);
+    await expect(button(page, "Undo")).toBeVisible();
+    await search(page);
+    await page.keyboard.press("Control+z");
+    await expect(button(page, "Undo")).toBeVisible();
+    await button(page, "Close search").click();
+    await page.keyboard.press("Control+z");
+    await expect(entries(page)).toHaveCount(10);
+    await expect(button(page, "Undo")).toHaveCount(0);
+    await first.press("Shift+F10");
     await button(page, "Save").click();
     await expect(first).toHaveAccessibleName(/Saved/);
     await menu(page);
@@ -726,12 +737,10 @@ test("a newly delivered group cannot steal the open publication and Back from Un
 }) => {
   const site = await readingPreview();
   try {
-    site
-      .backend()
-      .replica!.preparation!.configure("local", {
-        ...preparationDefaults,
-        fresh: false,
-      });
+    site.backend().replica!.preparation!.configure("local", {
+      ...preparationDefaults,
+      fresh: false,
+    });
     await pairPage(page, site);
     await expect(entries(page)).toHaveCount(10);
     await menu(page);

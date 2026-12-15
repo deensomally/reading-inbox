@@ -58,6 +58,30 @@ export function useArticleActions(
     }, 10000);
     return () => clearTimeout(timer);
   }, [undo, holding, error]);
+  useEffect(() => {
+    if (!undo || error) return;
+    // Undo stays reachable without tabbing through a long or growing list.
+    // Leave browser editing shortcuts and other dialogs alone.
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "z" ||
+        document.querySelector("dialog[open]") ||
+        (event.target instanceof HTMLElement &&
+          (event.target.isContentEditable ||
+            event.target.closest("input,textarea,select")))
+      )
+        return;
+      event.preventDefault();
+      void change(undo.id, undo.field, !undo.value, undo.at);
+    };
+    document.addEventListener("keydown", shortcut);
+    return () => document.removeEventListener("keydown", shortcut);
+  }, [change, error, undo]);
   const actions = (
     <>
       {current && (
@@ -131,6 +155,7 @@ export function useArticleActions(
                   ? "Archived"
                   : "Returned to Inbox"}
               <button
+                aria-keyshortcuts="Control+z Meta+z"
                 onClick={() =>
                   void change(undo.id, undo.field, !undo.value, undo.at)
                 }

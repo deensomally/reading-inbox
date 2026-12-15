@@ -90,7 +90,7 @@ export function ReadingMenu({
         <p>
           Swipe right to save or left to archive. Hold a headline or choose its
           date for actions, including Read Original. With a keyboard use Tab or
-          Shift + F10.
+          Shift + F10. Press Ctrl + Z or ⌘ + Z while Undo is visible.
         </p>
         <p>
           Opening a headline shows the next useful reading depth. Check
