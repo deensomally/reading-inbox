@@ -17,7 +17,7 @@ import {
   filtered,
   type resultPage,
 } from "../data/search";
-import { useReadingWindow } from "../data/reading-window";
+import { useReadingWindow, type PreparationTab } from "../data/reading-window";
 import { listUrl, navigate, type ListPosition } from "../navigation";
 import { publisherPassagesOnly } from "../data/verbatim";
 import { ReadingMenu, type Feeds } from "./ReadingMenu";
@@ -34,6 +34,8 @@ function automaticPages() {
 }
 export function ReadingFeed({
   feeds,
+  preparation,
+  blocked,
   pane,
   options,
   catalog,
@@ -51,6 +53,8 @@ export function ReadingFeed({
   children,
 }: {
   feeds: Feeds;
+  preparation: RefObject<PreparationTab>;
+  blocked: boolean;
   pane: RefObject<HTMLDivElement | null>;
   options: SearchOptions;
   catalog: SearchCatalog;
@@ -86,6 +90,7 @@ export function ReadingFeed({
   const custom =
     filtered(options) || options.sort !== defaults.sort || options.grouped;
   useReadingWindow(
+    preparation,
     pane,
     collector.session,
     {
@@ -100,7 +105,7 @@ export function ReadingFeed({
     },
     local &&
       active &&
-      !options.essence &&
+      !blocked &&
       !disconnected &&
       !publisherPassagesOnly &&
       !menu,
@@ -314,6 +319,7 @@ export function ReadingFeed({
             action={action}
             position={position}
             session={collector.session}
+            personal={feeds.personalBeta}
             offline={disconnected || publisherPassagesOnly}
             options={options}
             resize={resize}

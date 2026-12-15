@@ -16,7 +16,11 @@ export function Dialog({
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      // A detached dialog’s native close event cannot reach the feed.
+      window.dispatchEvent(new Event("readingdialogclose"));
+    };
   }, []);
   return (
     <dialog

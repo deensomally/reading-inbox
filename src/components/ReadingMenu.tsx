@@ -67,7 +67,7 @@ export function ReadingMenu({
     return <PreparationSettings session={c.session} close={close} />;
   if (panel === "ai" && c.session)
     return (
-      <Dialog title="AI settings" onClose={close}>
+      <Dialog key={panel} title="AI settings" onClose={close}>
         <SummarySettings
           expanded
           session={c.session}
@@ -78,7 +78,7 @@ export function ReadingMenu({
     );
   if (panel === "settings")
     return (
-      <Dialog title="Application settings" onClose={close}>
+      <Dialog key={panel} title="Application settings" onClose={close}>
         <label className="group-filter">
           <input
             type="checkbox"
@@ -114,7 +114,7 @@ export function ReadingMenu({
     );
   if (panel === "sync")
     return (
-      <Dialog title="Synchronisation" onClose={close}>
+      <Dialog key={panel} title="Synchronisation" onClose={close}>
         <p role="status">
           {!paired || c.needsCode
             ? "Connect this browser to share your library."
@@ -166,7 +166,7 @@ export function ReadingMenu({
     );
   if (panel === "publications")
     return (
-      <Dialog title="Publications" onClose={close}>
+      <Dialog key={panel} title="Publications" onClose={close}>
         <div className="drawer-items publications">
           {[...catalog.publications]
             .sort(([a], [b]) => a.localeCompare(b))
@@ -183,7 +183,12 @@ export function ReadingMenu({
       </Dialog>
     );
   return (
-    <Dialog title="Reading Box" className="reading-menu" onClose={close}>
+    <Dialog
+      key={panel}
+      title="Reading Box"
+      className="reading-menu"
+      onClose={close}
+    >
       <nav aria-label="Collections" className="drawer-items">
         {collections.map((item) => {
           const Icon = icons[item];

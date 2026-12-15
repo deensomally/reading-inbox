@@ -47,6 +47,23 @@ try {
       await page.evaluate(() => document.fonts.ready);
       const label = baseline ? "before" : "after";
       await snap(label + "-dark");
+      await page.setViewportSize({ width: 465, height: 1037 });
+      await snap(label + "-wide-phone");
+      if (baseline) {
+        await page
+          .locator(".row-link")
+          .filter({ hasText: "last night train" })
+          .evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await page
+          .getByText(/Photograph by the Northbound/)
+          .first()
+          .waitFor();
+        await snap("before-caption");
+        await page.locator(".list-scroll").evaluate((el) => {
+          el.scrollTop = 0;
+        });
+      }
+      await page.setViewportSize({ width: 412, height: 915 });
       await page.emulateMedia({ colorScheme: "light" });
       await snap(label + "-light");
       if (!baseline) {
@@ -64,6 +81,9 @@ try {
         await button("Essence preparation").click();
         await button("Pause preparation").waitFor();
         await snap("preparation");
+        await page.getByLabel("Prepare older articles as I read").check();
+        await button("Save preparation").scrollIntoViewIfNeeded();
+        await snap("preparation-options");
         await close();
         await button("Search and filter").click();
         await page.getByRole("searchbox").fill("river");
@@ -95,6 +115,8 @@ try {
         await page.setViewportSize({ width: 360, height: 760 });
         await page.addStyleTag({ content: ":root{font-size:150%}" });
         await snap("large-text");
+        await page.addStyleTag({ content: ":root{font-size:200%}" });
+        await snap("double-text");
       }
       await page.close();
     } finally {

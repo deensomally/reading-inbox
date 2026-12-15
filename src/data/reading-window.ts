@@ -26,6 +26,14 @@ export type ReadingView = {
 type Horizon = { ids: string[]; until: number };
 type Direction = 1 | -1;
 
+// Per mounted library. A return from an article or a short visit to a menu
+// should neither occupy another window on home nor replace an existing batch.
+export type PreparationTab = {
+  id?: string;
+  horizon?: Horizon & { scope: string; initial: number; batch: number };
+  pending?: Promise<void>;
+};
+
 // Work from the same complete ordered matches used for paging. In particular,
 // never assume adjacent database rows belong in a publication or search.
 export function nextWindow(
@@ -86,6 +94,7 @@ function visibleId(el: HTMLElement) {
 }
 export const settleMs = 1500;
 export function useReadingWindow(
+  tab: RefObject<PreparationTab>,
   pane: RefObject<HTMLDivElement | null>,
   session: BrowserSession | undefined,
   view: ReadingView | undefined,
@@ -102,12 +111,18 @@ export function useReadingWindow(
       view.options,
       view.expanded && [...view.expanded],
     ]);
-  const horizon = useRef<(Horizon & { scope: string }) | undefined>(undefined);
-  const tab = useRef("");
+  useEffect(() => {
+    const changed = () => {
+      tab.current.horizon = undefined;
+    };
+    window.addEventListener("preparationchange", changed);
+    return () => window.removeEventListener("preparationchange", changed);
+  }, [tab]);
   useEffect(() => {
     const el = pane.current;
     if (!active || !session || !el || !scope) return;
-    if (!tab.current) tab.current = crypto.randomUUID();
+    const state = tab.current;
+    state.id ??= crypto.randomUUID();
     let timeout: number,
       closed = false,
       epoch = 0,
@@ -118,9 +133,8 @@ export function useReadingWindow(
       gestureUntil = 0;
     const available = () =>
       !closed && !document.hidden && !document.querySelector("dialog[open]");
-    async function settle() {
-      const ticket = epoch;
-      if (!available()) return;
+    async function settle(ticket: number) {
+      if (!available() || ticket !== epoch) return;
       try {
         if (!hint || Date.now() >= expires) {
           hint = await session!.request<PreparationHint>("preparation/window");
@@ -129,25 +143,39 @@ export function useReadingWindow(
         const current = latest.current;
         if (!hint.active || !current || !available() || ticket !== epoch)
           return;
-        const anchor = visibleId(el!);
-        if (!anchor) return;
-        const previous = horizon.current;
+        const anchor = !current.options.essence && visibleId(el!);
+        const previous = state.horizon;
         const prior =
-          previous && previous.scope === scope && previous.until > Date.now()
+          previous &&
+          previous.scope === scope &&
+          previous.until > Date.now() &&
+          previous.initial === hint.initial &&
+          previous.batch === hint.batch
             ? previous
             : undefined;
-        const plan = nextWindow(current, anchor, prior ? direction : 1, prior);
+        // A settled empty selection (including Essence-only) retracts
+        // the previous view without disclosing any unrelated candidate.
+        const plan = anchor
+          ? nextWindow(current, anchor, prior ? direction : 1, prior)
+          : previous?.ids.length
+            ? { editions: [], local: [], extend: false }
+            : undefined;
         if (!plan) return;
         const { local, ...input } = plan;
         const result = await session!.request<PreparedWindow>(
           "preparation/window",
           "POST",
-          { view: tab.current, ...input },
+          { view: state.id, ...input },
         );
-        if (closed || !result.positions.length) return;
+        if (!result.positions.length) {
+          if (!input.extend) state.horizon = undefined;
+          return;
+        }
         const ids = result.positions.map((i) => local[i]).filter(Boolean);
         if (prior && plan.extend) ids.push(...prior.ids.slice(0, hint.initial));
-        horizon.current = {
+        state.horizon = {
+          initial: hint.initial,
+          batch: hint.batch,
           ids,
           scope: scope!,
           until: Date.now() + windowLifetime,
@@ -159,13 +187,22 @@ export function useReadingWindow(
     const schedule = () => {
       epoch++;
       clearTimeout(timeout);
-      if (!document.hidden) timeout = window.setTimeout(settle, settleMs);
+      if (!document.hidden)
+        timeout = window.setTimeout(() => {
+          // Do not let a slower, older POST replace a newer window. A queued
+          // intent is rechecked for visibility and scroll activity at dispatch.
+          const ticket = epoch;
+          state.pending = (state.pending ?? Promise.resolve()).then(() =>
+            settle(ticket),
+          );
+        }, settleMs);
     };
     const gesture = () => {
       gestureUntil = performance.now() + 2000;
     };
     const scroll = () => {
       if (performance.now() > gestureUntil) return;
+      gestureUntil = performance.now() + 450;
       const delta = el.scrollTop - lastTop;
       if (Math.abs(delta) > 12) {
         direction = delta > 0 ? 1 : -1;
@@ -174,7 +211,6 @@ export function useReadingWindow(
       schedule();
     };
     const changed = () => {
-      horizon.current = undefined;
       expires = 0;
       schedule();
     };
@@ -183,7 +219,7 @@ export function useReadingWindow(
       el.addEventListener(event, gesture, { passive: true });
     el.addEventListener("scroll", scroll, { passive: true });
     document.addEventListener("visibilitychange", schedule);
-    document.addEventListener("close", schedule, true);
+    window.addEventListener("readingdialogclose", schedule);
     window.addEventListener("preparationchange", changed);
     window.addEventListener("online", schedule);
     return () => {
@@ -193,9 +229,9 @@ export function useReadingWindow(
         el.removeEventListener(event, gesture);
       el.removeEventListener("scroll", scroll);
       document.removeEventListener("visibilitychange", schedule);
-      document.removeEventListener("close", schedule, true);
+      window.removeEventListener("readingdialogclose", schedule);
       window.removeEventListener("preparationchange", changed);
       window.removeEventListener("online", schedule);
     };
-  }, [active, scope, session, pane]);
+  }, [active, scope, session, pane, tab]);
 }

@@ -4,7 +4,6 @@ import {
   useRef,
   type PointerEvent as ReactPointer,
 } from "react";
-import { Archive, Bookmark } from "lucide-react";
 import type { StageSummary } from "../../shared/summary";
 import { readableLabel } from "../../shared/edition";
 import { dateLabel, status, type Collection } from "../data/model";
@@ -36,6 +35,7 @@ export const FeedEntry = memo(function FeedEntry({
   action: EntryAction;
 }) {
   const { a, s } = row;
+  const date = dateLabel(a);
   const touch = useRef<Touch | undefined>(undefined);
   const ignore = useRef(0);
   useEffect(() => () => clearTimeout(touch.current?.timer), []);
@@ -122,20 +122,12 @@ export const FeedEntry = memo(function FeedEntry({
         }
       }}
     >
-      <div className="gesture-hint" aria-hidden="true">
-        <Bookmark />
-        <Archive />
-      </div>
       <div className="entry-body">
         <a
           id={"row-" + a.id}
           className="row-link"
           href={readerUrl(collection, a.id, "brief", true)}
         >
-          <div className="row-top">
-            <span>{a.publication}</span>
-            <time dateTime={a.published ?? a.received}>{dateLabel(a)}</time>
-          </div>
           <h2>{a.title}</h2>
           {essence && (
             <p className="inbox-essence">
@@ -159,7 +151,7 @@ export const FeedEntry = memo(function FeedEntry({
             </p>
           )}
           <span className="sr-only">
-            {status(s)}
+            {a.publication} · {status(s)}
             {s.saved ? ", Saved" : ""}
             {s.archived ? ", Archived" : ""}
           </span>
@@ -169,15 +161,18 @@ export const FeedEntry = memo(function FeedEntry({
             </div>
           )}
         </a>
-        <button
-          className="entry-actions"
-          aria-label={"Actions for " + a.title}
-          title="Article actions"
-          aria-haspopup="dialog"
-          onClick={() => action(row)}
-        >
-          <span aria-hidden="true">{dateLabel(a)}</span>
-        </button>
+        <div className="row-top">
+          <span aria-hidden="true">{a.publication}</span>
+          <button
+            className="entry-actions"
+            aria-label={date + " · Actions for " + a.title}
+            title="Article actions"
+            aria-haspopup="dialog"
+            onClick={() => action(row)}
+          >
+            <time dateTime={a.published ?? a.received}>{date}</time>
+          </button>
+        </div>
       </div>
     </article>
   );

@@ -126,7 +126,7 @@
   touch-action: pan-y pinch-zoom;
 }
 .feed-entry .row-link {
-  padding: clamp(1.05rem, 2.1vw, 1.6rem) 0;
+  padding: 0 0 clamp(1.05rem, 2.1vw, 1.6rem);
   line-height: 1.2;
   -webkit-touch-callout: none;
 }
@@ -134,6 +134,8 @@
   background: transparent;
 }
 .feed-entry .row-top {
+  order: -1;
+  flex-wrap: nowrap;
   align-items: baseline;
   gap: 0.65rem;
 }
@@ -148,6 +150,7 @@
 }
 .feed-entry .row-top time,
 .entry-actions {
+  white-space: normal;
   font:
     400 clamp(0.75rem, 1.15vw, 0.81rem)/1.35 "DM Sans",
     sans-serif;
@@ -186,45 +189,51 @@
 .feed-entry.seen .inbox-essence {
   color: var(--muted);
 }
-.gesture-hint {
-  display: none;
-}
-.feed-entry[data-swipe] .gesture-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+/* Paint a single hint only during an actual horizontal drag. */
+.feed-entry[data-swipe]::before {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: 0.9rem;
   background: var(--accent-soft);
   color: var(--accent);
-  padding-inline: 1.4rem;
+  font-size: 0.92rem;
+  font-weight: 600;
+  content: "Save" / "";
 }
-.gesture-hint svg {
-  width: 1.4rem;
-  height: 1.4rem;
+.feed-entry[data-swipe="archive"]::before {
+  content: "Archive" / "";
+  justify-content: flex-end;
 }
 .entry-body {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  padding-top: clamp(1.05rem, 2.1vw, 1.6rem);
 }
 .feed-entry[data-swipe] .entry-body {
   transform: translateX(var(--slide));
   background: var(--feed-paper);
 }
 .entry-actions {
-  position: absolute;
-  top: calc(clamp(1.05rem, 2.1vw, 1.6rem) - 0.8rem);
-  right: 0;
-  min-width: 2.75rem;
-  min-height: 2.75rem;
-  padding: 0;
+  position: relative;
+  min-width: 44px;
+  max-width: 45%;
+  flex-shrink: 0;
   text-align: right;
-  border-radius: 0.35rem;
+  padding: 0;
+  border-radius: 0.25rem;
+  overflow-wrap: anywhere;
 }
-.entry-actions span {
-  visibility: hidden;
+.entry-actions::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 -0.32rem;
+  height: max(44px, 100%);
 }
 .entry-actions:focus-visible {
-  outline-offset: -2px;
+  outline-offset: 1px;
 }
 @media (hover: hover) {
   .feed-entry:has(.row-link:hover) h2 {
@@ -236,9 +245,6 @@
     text-decoration: underline;
     text-underline-offset: 4px;
   }
-}
-.change-notice .visible {
-  display: flex;
 }
 .change-notice button {
   font-weight: 600;
@@ -505,9 +511,6 @@
   .reading-bar h1 {
     font-size: 1.14rem;
   }
-  .feed-entry .row-top {
-    flex-wrap: nowrap;
-  }
   .feed-entry .row-top > span {
     flex: 1;
   }
@@ -551,16 +554,4 @@
   .reading-bar .reading-bar-line .icon-btn {
     height: 56px;
   }
-}
-.feed-entry .row-top {
-  flex-wrap: nowrap;
-}
-.feed-entry .row-top time {
-  white-space: normal;
-  text-align: right;
-  flex-shrink: 0;
-  max-width: 45%;
-}
-.entry-actions {
-  max-width: 45%;
 }

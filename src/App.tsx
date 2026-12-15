@@ -63,6 +63,7 @@ import {
   type SearchOptions,
 } from "./data/search";
 import { ReadingFeed } from "./components/ReadingFeed";
+import type { PreparationTab } from "./data/reading-window";
 import type { Feeds } from "./components/ReadingMenu";
 import { firstVisible } from "./components/FeedPages";
 import { InboxRow } from "./components/InboxRow";
@@ -205,6 +206,7 @@ function Workspace({
       ? remembered
       : undefined;
   const position = useRef(context?.position);
+  const preparation = useRef<PreparationTab>({});
   const [filters, setFilters] = useState<Omit<SearchOptions, "text">>(
     () => context?.options ?? defaults,
   );
@@ -261,6 +263,7 @@ function Workspace({
     rawCatalog,
     live && !publisherPassagesOnly && !!options.essence,
     !!id || (offline && !feeds?.collector.onLaptop),
+    !!feeds?.personalBeta,
   );
   useEffect(() => {
     if (catalog?.needsIndex.size)
@@ -610,6 +613,8 @@ function Workspace({
                 key={collection}
                 feeds={feeds}
                 pane={list}
+                preparation={preparation}
+                blocked={actions || manage}
                 options={options}
                 catalog={catalog}
                 ordered={ordered}

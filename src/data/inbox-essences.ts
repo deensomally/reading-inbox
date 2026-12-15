@@ -3,7 +3,12 @@ import { useLiveQuery } from "dexie-react-hooks";
 import type { BrowserSession } from "./connection";
 import type { Library } from "./store";
 import type { Row, SearchCatalog } from "./search";
-import type { StageSummary } from "../../shared/summary";
+import {
+  betaEngine,
+  qwenEngine,
+  qwenEssenceEngine,
+  type StageSummary,
+} from "../../shared/summary";
 import { displayableSummary } from "../../shared/edition";
 import type { Coverage } from "../../shared/summary";
 
@@ -11,6 +16,13 @@ import { depthKey, rememberSummary } from "./summary-cache";
 export { depthKey } from "./summary-cache";
 
 type Delivered = { id: string; summary: StageSummary };
+
+// Keep the simulation cache available in its own mode. A legacy simulated
+// preview never counts as an accepted reading on a personal reader.
+const reviewedEngines = new Set([qwenEssenceEngine, qwenEngine, betaEngine]);
+function inMode(s: StageSummary | undefined, personal: boolean) {
+  return !personal || (!!s && reviewedEngines.has(s.engine));
+}
 async function receive(
   library: Library,
   values: Delivered[],
@@ -64,6 +76,7 @@ export function useEssenceFilter(
   catalog: SearchCatalog | undefined,
   enabled: boolean,
   offline: boolean,
+  personal: boolean,
 ) {
   const pointers = useLiveQuery(async () => {
     if (!enabled) return;
@@ -71,12 +84,18 @@ export function useEssenceFilter(
       .where("key")
       .startsWith('["last-summary",')
       .toArray();
-    return entries.filter(
-      (e) =>
-        e.summary?.depth === "essence" &&
-        e.key === depthKey(e.articleId, "essence"),
-    );
-  }, [enabled, library]);
+    return entries.flatMap((e) => {
+      const s = e.summary;
+      if (
+        s?.depth !== "essence" ||
+        !inMode(s, personal) ||
+        e.key !== depthKey(e.articleId, "essence") ||
+        !displayableSummary(s, s.revision, s.coverage, "essence")
+      )
+        return [];
+      return [{ id: e.articleId, revision: s.revision, coverage: s.coverage }];
+    });
+  }, [enabled, library, personal]);
   const active = enabled && !!catalog;
   useEffect(() => {
     if (!active || !session || offline) return;
@@ -89,6 +108,7 @@ export function useEssenceFilter(
         for (const a of await library.articleList.toArray())
           if (a.summarySource) ids.set(a.summarySource, a.id);
         let after = "";
+        const buffer: Delivered[] = [];
         while (!cancel) {
           const data = await session!.request<{
             items: Delivered[];
@@ -98,10 +118,15 @@ export function useEssenceFilter(
               (after ? "?after=" + encodeURIComponent(after) : ""),
           );
           if (cancel) return;
-          await receive(library, data.items, ids);
+          buffer.push(...data.items);
+          // Bound both memory and invalidations of the full filter during
+          // the first retrieval. Show the first page as soon as it arrives.
+          if (!after || buffer.length >= 512)
+            await receive(library, buffer.splice(0), ids);
           if (!data.after || data.after <= after) break;
           after = data.after;
         }
+        if (!cancel) await receive(library, buffer, ids);
       } catch {
         /* Offline or a service being upgraded. Keep the local filter usable. */
       } finally {
@@ -118,19 +143,13 @@ export function useEssenceFilter(
     if (!enabled || !catalog) return catalog;
     const essence = new Set<string>();
     for (const entry of pointers ?? []) {
-      const a = catalog.rows.get(entry.articleId)?.a;
+      const a = catalog.rows.get(entry.id)?.a;
       if (
         a?.summarySource &&
-        a.summaryRevision &&
-        a.editionCoverage &&
-        displayableSummary(
-          entry.summary,
-          a.summaryRevision,
-          a.editionCoverage,
-          "essence",
-        )
+        a.summaryRevision === entry.revision &&
+        a.editionCoverage === entry.coverage
       )
-        essence.add(entry.articleId);
+        essence.add(entry.id);
     }
     return { ...catalog, status: { ...catalog.status, essence } };
   }, [enabled, catalog, pointers]);
@@ -143,6 +162,7 @@ export function useInboxEssences(
   session: BrowserSession | undefined,
   rows: Row[],
   offline: boolean,
+  personal: boolean,
 ) {
   const page = JSON.stringify(
     rows.flatMap(({ a }) =>
@@ -158,6 +178,7 @@ export function useInboxEssences(
     );
     return new Map(
       entries.flatMap((entry, i) =>
+        inMode(entry?.summary, personal) &&
         displayableSummary(
           entry?.summary,
           refs[i][2],
@@ -168,31 +189,35 @@ export function useInboxEssences(
           : [],
       ),
     );
-  }, [library, page]);
+  }, [library, page, personal]);
   useEffect(() => {
     if (!session || offline || page === "[]") return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      let complete = false;
       try {
         if (document.visibilityState !== "visible") return;
         const refs = JSON.parse(page) as string[][];
+        let available = 0;
         for (let i = 0; active && i < refs.length; i += 64) {
           const batch = refs.slice(i, i + 64);
           const values = await session!.request<
             { id: string; summary: StageSummary }[]
           >("inbox-essences", "POST", { ids: batch.map((r) => r[1]) });
           if (!active) return;
+          available += values.length;
           await receive(
             library,
             values,
             new Map(batch.map(([local, source]) => [source, local])),
           );
         }
+        complete = available === refs.length;
       } catch {
         /* A disconnected service leaves already delivered previews usable. */
       } finally {
-        if (active) timer = setTimeout(refresh, 4000);
+        if (active) timer = setTimeout(refresh, complete ? 60000 : 4000);
       }
     }
     timer = setTimeout(refresh, 180);

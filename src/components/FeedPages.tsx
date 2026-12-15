@@ -104,6 +104,7 @@ export function FeedPages({
   library,
   session,
   offline,
+  personal,
   page,
   options,
   action,
@@ -116,6 +117,7 @@ export function FeedPages({
   library: Library;
   session?: BrowserSession;
   offline: boolean;
+  personal: boolean;
   page: Page;
   options: SearchOptions;
   action: EntryAction;
@@ -162,6 +164,7 @@ export function FeedPages({
     session,
     publisherPassagesOnly ? [] : live,
     offline,
+    personal,
   );
   useLayoutEffect(() => {
     const el = pane.current;
