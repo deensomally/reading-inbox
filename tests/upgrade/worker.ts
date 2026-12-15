@@ -94,11 +94,42 @@ export async function verifyWorkerUpdate(
     await expect(update).toHaveCount(0);
     await expect(inbox.locator(".original-body p")).toHaveCount(5);
     await inbox.getByRole("button", { name: "Back to list" }).click();
+    // The prompt is outside the feed. Its visibility alone does not mean
+    // that Back has finished restoring the article and its focus.
+    await expect(inbox.locator(".feed-entry .row-link").first()).toBeFocused();
     await expect(update).toBeVisible();
+    await expect(update).toBeInViewport();
     // Activation and cache cleanup finish before the app reloads. Observe
     // that navigation explicitly so we never sample the outgoing document.
     const list = inbox.url();
-    await Promise.all([inbox.waitForEvent("load"), update.click()]);
+    const touch = await inbox.evaluate(() => navigator.maxTouchPoints > 0);
+    const waiting = await reader.evaluateHandle(
+      async () => (await navigator.serviceWorker.ready).waiting,
+    );
+    expect(await waiting.evaluate((worker) => worker?.state)).toBe("installed");
+    try {
+      await Promise.all([
+        inbox.waitForEvent("load"),
+        touch ? update.tap() : update.click(),
+        // Distinguish a missed tap (the idle button remains) from an
+        // interrupted activation (button disabled or an error reported).
+        expect(update).toHaveCount(0),
+      ]);
+      expect(await waiting.evaluate((worker) => worker?.state)).toBe(
+        "activated",
+      );
+    } catch (error) {
+      // Only report lifecycle details. Never print a page URL or reading data.
+      console.error("Worker update", {
+        touch,
+        state: await waiting.evaluate((worker) => worker?.state),
+        prompt: await inbox.locator(".app-update").allTextContents(),
+        online: await inbox.evaluate(() => navigator.onLine),
+      });
+      throw error;
+    } finally {
+      await waiting.dispose();
+    }
     await expect(inbox).toHaveURL(list);
     expect(
       await inbox.evaluate(() => {
