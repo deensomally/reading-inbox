@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { essenceIndex } from "./essence-index.ts";
 import { preparationRoutes } from "./preparation-api.ts";
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
@@ -414,6 +415,12 @@ export function feedApp(
   // The optional Essence-only filter must work beyond the currently visible
   // rows. Page through cache IDs only, then use the same edition checks as the
   // ordinary inbox. Never use this route to request new work.
+  // Order snapshots at the authority, before the transport can delay them.
+  // A boot nonce separates restarts (including a restored older database).
+  // A header keeps the snapshot out of portable readings and replica data.
+  const boot = randomUUID();
+  let snapshot = 0;
+  const order = () => boot + "/" + ++snapshot;
   let index: ReturnType<typeof essenceIndex> | undefined;
   app.get<{ Querystring: { after?: string; since?: string } }>(
     "/api/essence-index",
@@ -429,7 +436,8 @@ export function feedApp(
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      reply.header("x-reading-box-snapshot", order());
       index ??= essenceIndex(catalog.db);
       const { ids, after, cursor } = index(
         req.installation,
@@ -462,7 +470,8 @@ export function feedApp(
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
+      reply.header("x-reading-box-snapshot", order());
       return essences?.previews(req.installation, req.body.ids) ?? [];
     },
   );
@@ -491,33 +500,28 @@ export function feedApp(
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
       requireSummaries();
-      if (
-        req.body.cachedOnly ||
-        (req.body.moreDetail && !(summaries instanceof Summaries))
-      ) {
-        if (summaries instanceof Summaries)
-          throw new FeedError(
-            "cache_miss",
-            "Cached personal beta summaries require the personal beta service.",
-            409,
-          );
-        return summaries.request(
+      const { cachedOnly, moreDetail, revision, depth } = req.body;
+      if (cachedOnly && summaries instanceof Summaries)
+        throw new FeedError(
+          "cache_miss",
+          "Cached personal beta summaries require the personal beta service.",
+          409,
+        );
+      try {
+        return await summaries.request(
           req.installation,
           req.params.id,
-          req.body.revision,
-          req.body.depth,
+          revision,
+          depth,
           false,
-          req.body.cachedOnly ? "cached" : "detail",
+          cachedOnly ? "cached" : moreDetail ? "detail" : undefined,
         );
+      } finally {
+        // A delayed rejection may otherwise evict a later confirmed reading.
+        reply.header("x-reading-box-snapshot", order());
       }
-      return summaries.request(
-        req.installation,
-        req.params.id,
-        req.body.revision,
-        req.body.depth,
-      );
     },
   );
   app.get("/api/recovery", async (req) =>

@@ -29,6 +29,7 @@ export async function api<T>(
   method = "GET",
   data?: unknown,
   token?: string,
+  snapshot?: (order: string | null) => void,
 ): Promise<T> {
   const headers: Record<string, string> = { "x-reading-box-client": "1" };
   if (data !== undefined) headers["Content-Type"] = "application/json";
@@ -68,6 +69,7 @@ export async function api<T>(
       "offline",
       "Feed service unavailable. Start it on your PC to reconnect.",
     );
+  snapshot?.(res.headers.get("x-reading-box-snapshot"));
   if (!res.ok) {
     const error = await res.json();
     throw new ServiceError(
@@ -107,7 +109,7 @@ export async function pairBrowser(code: string) {
 export class BrowserSession {
   readonly pairing: Pairing;
   private token?: { accessToken: string; expiresAt: number };
-  private signing?: Promise<void>;
+  private signing?: Promise<string>;
   constructor(pairing: Pairing) {
     this.pairing = pairing;
   }
@@ -136,23 +138,35 @@ export class BrowserSession {
         "Reconnect this browser to the correct library.",
       );
     this.token = result;
+    return result.accessToken;
   }
   private async authenticate() {
-    if (this.token && this.token.expiresAt > Date.now() + 5000) return;
+    if (this.token && this.token.expiresAt > Date.now() + 5000)
+      return this.token.accessToken;
     this.signing ??= this.login().finally(() => {
       this.signing = undefined;
     });
-    await this.signing;
+    return this.signing;
   }
-  async request<T>(path: string, method = "GET", data?: unknown): Promise<T> {
-    await this.authenticate();
+  async request<T>(
+    path: string,
+    method = "GET",
+    data?: unknown,
+    snapshot?: (order: string | null) => void,
+    beforeSend?: () => Promise<void>,
+  ): Promise<T> {
+    // Pairing and session renewal may take longer than a preference edit.
+    // Check immediately before each dispatch, including a 401 retry.
+    const token = await this.authenticate();
+    if (beforeSend) await beforeSend();
     try {
-      return await api<T>(path, method, data, this.token!.accessToken);
+      return await api<T>(path, method, data, token, snapshot);
     } catch (err) {
       if (!(err instanceof ServiceError) || err.status !== 401) throw err;
-      this.token = undefined;
-      await this.authenticate();
-      return api<T>(path, method, data, this.token!.accessToken);
+      if (this.token?.accessToken === token) this.token = undefined;
+      const renewed = await this.authenticate();
+      if (beforeSend) await beforeSend();
+      return api<T>(path, method, data, renewed, snapshot);
     }
   }
 }

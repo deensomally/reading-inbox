@@ -153,6 +153,89 @@ test("deep offline Unread returns the surviving next story to its measured posit
   }
 });
 
+for (const [path, restart] of [
+  ["inbox-essences", false],
+  ["essence-index", false],
+  ["inbox-essences", true],
+  ["essence-index", true],
+] as const) {
+  test(
+    "a delayed " +
+      path +
+      " result cannot roll back the shared cache across tabs" +
+      (restart ? " after service restart" : ""),
+    async ({ page, context }) => {
+      test.slow();
+      const site = await readingPreview();
+      const started = Promise.withResolvers<void>(),
+        release = Promise.withResolvers<void>();
+      let held = false;
+      const latest =
+        "The newly opened river gives floodwater room and helps cool the neighbourhood in summer.";
+      await page.route("**/api/" + path + "*", async (route) => {
+        if (held) return route.continue();
+        held = true;
+        const response = await route.fetch();
+        started.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      try {
+        await pairPage(page, site);
+        if (path === "essence-index") {
+          await expect(page.locator(".inbox-essence")).toHaveCount(8);
+          await filter(page, "Only articles with an Essence");
+        }
+        await started.promise;
+        if (restart) {
+          await site.stop();
+          await site.start();
+        }
+        const changed = site
+          .catalog()
+          .db.prepare(
+            "UPDATE ai_cache SET result=json_set(result,'$.paragraphs[0]',?) WHERE json_extract(result,'$.paragraphs[0]') LIKE 'Opening a buried stretch%'",
+          )
+          .run(latest);
+        expect(changed.changes).toBe(1);
+        const other = await context.newPage();
+        // Exercise the opposite direction too: an old ordinary page competes
+        // with the newer full-library, Essence-only filter result.
+        const indexWins = restart && path === "inbox-essences";
+        if (indexWins)
+          await other.route("**/api/inbox-essences", (r) =>
+            r.fulfill({ json: [] }),
+          );
+        await other.goto(site.url + "/#/subscriptions/inbox");
+        if (indexWins) {
+          await expect(other.locator(".row-link")).toHaveCount(10);
+          await filter(other, "Only articles with an Essence");
+        }
+        const inTab = (p: Page) => p.locator(".inbox-essence").first();
+        await expect(inTab(other)).toHaveText(latest);
+        await expect(inTab(page)).toHaveText(latest);
+        const old = page.waitForResponse((r) =>
+          r.url().includes("/api/" + path),
+        );
+        release.resolve();
+        await (await old).finished();
+        await settled(page);
+        await other.evaluate(() =>
+          navigator.serviceWorker.ready.then(() => true),
+        );
+        await context.setOffline(true);
+        await other.reload();
+        await expect(inTab(other)).toHaveText(latest);
+        await expect(inTab(page)).toHaveText(latest);
+      } finally {
+        release.resolve();
+        await context.setOffline(false);
+        await site.close();
+      }
+    },
+  );
+}
+
 test("removing the anchor in deep Saved and in a grouped Archive search keeps the next measured story through offline reload", async ({
   page,
   context,

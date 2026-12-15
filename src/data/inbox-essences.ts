@@ -15,7 +15,13 @@ import type { Coverage } from "../../shared/summary";
 import { depthKey, rememberSummary } from "./summary-cache";
 export { depthKey } from "./summary-cache";
 
+import {
+  acceptSnapshots,
+  readingRequest,
+  type Snapshot,
+} from "./summary-order";
 type Delivered = { id: string; summary: StageSummary };
+type Received = Delivered & { snapshot: Snapshot };
 
 // Keep the simulation cache available in its own mode. A legacy simulated
 // preview never counts as an accepted reading on a personal reader.
@@ -25,18 +31,19 @@ function inMode(s: StageSummary | undefined, personal: boolean) {
 }
 async function receive(
   library: Library,
-  values: Delivered[],
+  values: Received[],
   ids: Map<string, string>,
 ) {
-  if (!values.length) return;
-  await library.transaction(
+  if (!values.length) return true;
+  return library.transaction(
     "rw",
     library.articleList,
     library.summaries,
+    library.meta,
     async () => {
-      const mapped = values.flatMap(({ id, summary }) => {
+      const mapped = values.flatMap(({ id, summary, snapshot }) => {
         const local = ids.get(id);
-        return local ? [{ local, id, summary }] : [];
+        return local ? [{ local, id, summary, snapshot }] : [];
       });
       const [rows, previous] = await Promise.all([
         library.articleList.bulkGet(mapped.map((m) => m.local)),
@@ -44,25 +51,37 @@ async function receive(
           mapped.map((m) => depthKey(m.local, "essence")),
         ),
       ]);
-      for (const [i, { local, id, summary }] of mapped.entries()) {
+      const valid = mapped.flatMap(({ local, id, summary, snapshot }, i) => {
         const row = rows[i];
-        if (
-          row?.summarySource !== id ||
-          !row.summaryRevision ||
-          !row.editionCoverage ||
-          !displayableSummary(
+        return row?.summarySource === id &&
+          row.summaryRevision &&
+          row.editionCoverage &&
+          displayableSummary(
             summary,
             row.summaryRevision,
             row.editionCoverage,
             "essence",
           )
-        )
-          continue;
+          ? [
+              {
+                local,
+                summary,
+                key: depthKey(local, "essence"),
+                snapshot,
+                previous: previous[i]?.summary,
+              },
+            ]
+          : [];
+      });
+      const { accepted, retry } = await acceptSnapshots(library, valid);
+      for (const [i, { local, summary, previous }] of valid.entries()) {
+        if (!accepted[i]) continue;
         // Two disconnected readers may have generated different accepted
         // readings on the same engine. Follow the service's reconciled winner.
-        if (JSON.stringify(previous[i]?.summary) !== JSON.stringify(summary))
+        if (JSON.stringify(previous) !== JSON.stringify(summary))
           await rememberSummary(library, local, summary);
       }
+      return !retry;
     },
   );
 }
@@ -132,41 +151,49 @@ export function useEssenceFilter(
     let cancel = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
+      let current = true;
       try {
         if (document.visibilityState !== "visible") return;
         let after = "",
           high = "";
-        const buffer: Delivered[] = [];
+        const buffer: Received[] = [];
         while (!cancel) {
           const params = new URLSearchParams();
           if (after) params.set("after", after);
           if (since) params.set("since", since);
-          const data = await session!.request<{
+          const { value: data, snapshot } = await readingRequest<{
             items: Delivered[];
             after?: string;
             cursor?: string;
-          }>("essence-index" + (params.size ? "?" + params : ""));
+          }>(
+            library,
+            session!,
+            "essence-index" + (params.size ? "?" + params : ""),
+          );
           // Advance only after every page was committed. Changes during
           // pagination will be included on the next delta pass.
           if (!after) high = data.cursor ?? "";
           if (cancel) return;
-          buffer.push(...data.items);
+          buffer.push(...data.items.map((item) => ({ ...item, snapshot })));
           // Bound both memory and invalidations of the full filter during
           // the first retrieval. Show the first page as soon as it arrives.
-          if (!after || buffer.length >= 512)
-            await receive(library, buffer.splice(0), ids);
+          if (!after || buffer.length >= 512) {
+            current = await receive(library, buffer.splice(0), ids);
+            if (!current) return;
+          }
           if (!data.after || data.after <= after) break;
           after = data.after;
         }
-        if (!cancel) await receive(library, buffer, ids);
-        if (!cancel && high) {
+        if (!cancel) current = await receive(library, buffer, ids);
+        if (!cancel && current && high) {
           since = high;
           cursor.current = { session: session!, value: high, editions };
         }
       } catch {
         /* Offline or a service being upgraded. Keep the local filter usable. */
       } finally {
-        if (!cancel) timer = setTimeout(refresh, since ? 8000 : 60000);
+        if (!cancel)
+          timer = setTimeout(refresh, !current ? 400 : since ? 8000 : 60000);
       }
     }
     timer = setTimeout(refresh, 400);
@@ -246,17 +273,22 @@ export function useInboxEssences(
         let available = 0;
         for (let i = 0; active && i < refs.length; i += 64) {
           const batch = refs.slice(i, i + 64);
-          const values = await session!.request<
-            { id: string; summary: StageSummary }[]
-          >("inbox-essences", "POST", { ids: batch.map((r) => r[1]) });
-          if (!active) return;
-          available += values.length;
-          for (const { id } of values) received.set(id, Date.now() + 60000);
-          await receive(
+          const { value: values, snapshot } = await readingRequest<Delivered[]>(
             library,
-            values,
+            session!,
+            "inbox-essences",
+            { ids: batch.map((r) => r[1]) },
+          );
+          if (!active) return;
+          const current = await receive(
+            library,
+            values.map((item) => ({ ...item, snapshot })),
             new Map(batch.map(([local, source]) => [source, local])),
           );
+          if (current) {
+            available += values.length;
+            for (const { id } of values) received.set(id, Date.now() + 60000);
+          }
         }
         complete = available === refs.length;
         emptyChecks = available ? 0 : Math.min(4, emptyChecks + 1);

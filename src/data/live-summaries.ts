@@ -1,9 +1,19 @@
+import {
+  acceptSnapshots,
+  readingRequest,
+  ReadingRejection,
+} from "./summary-order";
 import { depthKey, rememberSummary, engineKey } from "./summary-cache";
 import { displayableSummary, readableEdition } from "../../shared/edition";
 import { ServiceError, type BrowserSession } from "./connection";
 import type { LiveLibrary } from "./live-library";
 import type { Article } from "./model";
-import type { StageSummary, Depth, DepthIntent } from "../../shared/summary";
+import {
+  summaryDepths,
+  type StageSummary,
+  type Depth,
+  type DepthIntent,
+} from "../../shared/summary";
 export async function liveStageSummary(
   db: LiveLibrary,
   session: Pick<BrowserSession, "request">,
@@ -32,15 +42,17 @@ export async function liveStageSummary(
   let unavailable: ServiceError | undefined;
   if (!offline) {
     try {
-      const result = await session.request<StageSummary>(
+      const { value: result, snapshot } = await readingRequest<StageSummary>(
+        db,
+        session,
         "articles/" + encodeURIComponent(a.sourceKey) + "/summary",
-        "POST",
         {
           revision: a.bodyHash,
           depth,
           ...(intent === "cached" && { cachedOnly: true }),
           ...(intent === "detail" && { moreDetail: true }),
         },
+        permitted,
       );
       if (
         !displayableSummary(
@@ -52,18 +64,37 @@ export async function liveStageSummary(
         )
       )
         throw Error("The summary could not be verified against this edition.");
-      await db.transaction(
+      return await db.transaction(
         "rw",
+        db.meta,
         db.articles,
         db.summaries,
         db.summaryConfig,
         async () => {
           await permitted();
+          const key = depthKey(a.id, depth);
+          const {
+            accepted: [keep],
+          } = await acceptSnapshots(db, [{ key, snapshot }]);
+          if (!keep) {
+            const current = (await db.summaries.get(key))?.summary;
+            if (
+              displayableSummary(
+                current,
+                a.bodyHash,
+                a.coverage,
+                depth,
+                a.blocks.length,
+              )
+            )
+              return current;
+            throw Error("The collector changed. Reopen this reading.");
+          }
           await db.summaryConfig.put({ id: "active", engine: result.engine });
           await rememberSummary(db, a.id, result);
+          return result;
         },
       );
-      return result;
     } catch (e) {
       if (
         e instanceof ServiceError &&
@@ -79,25 +110,51 @@ export async function liveStageSummary(
         if (e.status !== 0) unavailable = e;
       } else {
         if (
-          e instanceof ServiceError &&
+          e instanceof ReadingRejection &&
           ["ineligible", "edition_changed", "not_found"].includes(e.code)
         )
-          await db.transaction("rw", db.articles, db.summaries, async () => {
-            // A later delivery may have replaced this edition (or remapped
-            // its service id) while the rejected request was in flight.
-            const current = await db.articles.get(a.id);
-            if (
-              current?.sourceKey === a.sourceKey &&
-              current?.bodyHash === a.bodyHash
-            )
-              await db.summaries.where("articleId").equals(a.id).delete();
-          });
+          await db.transaction(
+            "rw",
+            db.meta,
+            db.articles,
+            db.summaries,
+            async () => {
+              // A later delivery may have replaced this edition (or remapped
+              // its service id) while the rejected request was in flight.
+              const current = await db.articles.get(a.id);
+              if (
+                current?.sourceKey === a.sourceKey &&
+                current?.bodyHash === a.bodyHash
+              ) {
+                // Reject outstanding older successes as well as removing any
+                // stale cache. Preserve each newer, reconfirmed depth.
+                const { accepted } = await acceptSnapshots(
+                  db,
+                  summaryDepths.map((d) => ({
+                    key: depthKey(a.id, d),
+                    snapshot: e.snapshot,
+                  })),
+                );
+                const rows = db.summaries.where("articleId").equals(a.id);
+                if (accepted.every(Boolean)) await rows.delete();
+                else
+                  await rows
+                    .filter(
+                      (row) =>
+                        !!row.summary &&
+                        accepted[summaryDepths.indexOf(row.summary.depth)],
+                    )
+                    .delete();
+              }
+            },
+          );
         throw e;
       }
     }
   }
   return db.transaction(
     "r",
+    db.meta,
     db.articles,
     db.summaries,
     db.summaryConfig,
