@@ -95,12 +95,24 @@ export async function verifyWorkerUpdate(
     await expect(inbox.locator(".original-body p")).toHaveCount(5);
     await inbox.getByRole("button", { name: "Back to list" }).click();
     await expect(update).toBeVisible();
-    await update.click();
+    // Activation and cache cleanup finish before the app reloads. Observe
+    // that navigation explicitly so we never sample the outgoing document.
+    const list = inbox.url();
+    await Promise.all([inbox.waitForEvent("load"), update.click()]);
+    await expect(inbox).toHaveURL(list);
+    expect(
+      await inbox.evaluate(() => {
+        const [entry] = performance.getEntriesByType("navigation");
+        return (entry as PerformanceNavigationTiming).type;
+      }),
+    ).toBe("reload");
     await expect.poll(() => bundle(inbox)).toBe(old);
     await expect(
       inbox.getByRole("button", { name: "Manage subscriptions" }),
     ).toBeVisible();
     expect((await browserLibrary(inbox)).device).toBe(before.device);
+    await expect(reader).toHaveURL(entry);
+    await expect(body.locator("p")).toHaveCount(5);
   } finally {
     await context.setOffline(false);
     await inbox.close();
