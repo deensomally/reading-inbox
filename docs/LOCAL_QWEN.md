@@ -23,9 +23,11 @@ The revised Essence uses `ollama/qwen35-4b/4310275f6cc7/local-review-1/essence-2
 
 Use Node 24. Run `npm run reading-box` or its explicit local equivalent `npm run reading-box:qwen`. The standalone collector (`npm run feeds:start`) uses the same local route. Keep one collector per data directory. For a disposable trial set `READING_BOX_DATA_DIR` to an empty directory and choose unused ports. For an upgrade keep the same directory, reader origin and browser profile.
 
-In the paired reader open **Manage subscriptions → AI summary settings**, select **Enable local summaries** and choose **Save local settings**. Clear the same option to pause. The local switch starts off, requires no API key and leaves paid settings, spend limits and reservations unchanged. Existing paid approval never enables local inference.
+In the paired subscriptions reader open **Menu → AI settings**, select **Enable local summaries** and choose **Save local settings**. Clear the same option to pause. The local switch starts off, requires no API key and leaves paid settings, spend limits and reservations unchanged. Existing paid approval never enables local inference.
 
 The ordinary launch ignores `operating-models.json`. The separate `npm run reading-box:beta` selects the paid beta. To deliberately use legacy configured providers, including any previously authorised external providers, use `npm run reading-box -- --configured-models`. Select only one mode. The fictional demo and publisher-passage mode remain available.
+
+For [Milestone 10 preparation](READING_FIRST.md), use **Menu → Essence preparation**. Home can prepare new eligible revisions. Older unread articles need a separate opt-in. Pause preparation to stop background work and retain the queue for new deliveries. Turning off local summaries instead also stops foreground requests and retains the activation cutoff rule on re-enabling. The laptop can request work from home and still works independently on demand.
 
 ## Reviewed model and settings
 
@@ -46,6 +48,6 @@ Run `npm run test:unit` and `npm run test:e2e -- --project=desktop tests/e2e/loc
 
 ### Queue recovery and shutdown
 
-A reader requesting the same Essence shares the running job. An uncached foreground request for a different reading interrupts background generation. The queue defers the interrupted delivery and gives the reader priority. Stopping the service cancels active local inference. Pausing and enabling again keeps the existing rule that only later deliveries and revisions are eligible for automatic processing.
+A reader requesting the same Essence shares the running job. An uncached foreground request for a different reading interrupts background generation. The queue defers the interrupted delivery and gives the reader priority. Stopping the service cancels active local inference. Re-enabling local AI limits the fresh queue to later deliveries and revisions.
 
-Connection failures, busy responses and the 180-second deadline release the job for retry. Backoff starts at 30 seconds after the interruption and grows to one hour. A model identity mismatch, unsupported review or oversized edition cannot supply a preview. The reader keeps the publisher passage and Original path. A late reply cannot populate the cache after cancellation.
+The background worker retries temporary local failures at most three times after the first attempt, normally after 30, 60 and 120 seconds. An occupied foreground slot defers the job without using a retry. A model identity mismatch, unsupported review or oversized edition cannot supply a preview. The article retains access to publisher passages and Original, subject to permissions. The inbox leaves a clean headline. A late reply cannot populate the cache after cancellation.

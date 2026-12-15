@@ -2,19 +2,25 @@
 
 A local-first reading PWA for Android and Windows. Phase 1 includes eight fictional articles and three deterministic summary depths. The fourth depth opens the original. Everything works without an account or an API key.
 
+**Milestone 10** opens subscriptions directly into headlines and accepted Essences. Tap a story to read further. Tap its date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
+
+[Before and after](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
+
+To try the real interface with fictional subscriptions, use Node 24 in a separate checkout, run `npm ci` and `npm run preview:reading`, then use the printed localhost address and one-time code in a fresh Guest profile. Scroll past 40 items, open the first Brief or choose its date for actions. This temporary library uses handwritten fixtures and never calls a model. Press Ctrl+C and close the Guest window when finished.
+
 The real RSS owner preview runs the reader and collector on your PC. Pair the browser, add a publication and read permitted articles offline. [Windows and Android walkthrough](docs/RSS_OWNER_PREVIEW.md)
 
 **Two Windows installations and a Pixel** can use the [hybrid library handover](docs/HYBRID_PLAN.md). Keep the existing home collector and use a second local database and Qwen on the laptop. The two services exchange permitted data privately. The Pixel uses the home reader with cached offline access. See the [sync rules and optional hosting assessment](docs/HYBRID_ARCHITECTURE.md).
 
 **Remote browser only.** A home PC and a Windows laptop can share a private library using [Tailscale Serve and separate browser pairings](docs/PRIVATE_DEVICES.md). The PC runs the only collector, database and local model. The optional private reader synchronises reading status, bookmarks, archives and per-depth positions. No public listener is required.
 
-The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). Local summaries start paused. After opt-in, new eligible deliveries can get an Essence in the background. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
+The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). New installations start with summaries paused. With local activation, home can prepare new eligible deliveries. Older unread articles have a separate opt-in and a bounded reading window. The default daily allowance is 30 minutes of background work. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
 
 The separate **paid personal AI beta** (`npm run reading-box:beta`) can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief. Choose **More detail** to request the next depth. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
 
 For **publisher-passage reading**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
 
-Milestone 9 shows cached Essence in the subscriptions inbox, opens Brief on a headline tap and prepares new Essences while the feed service runs. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
+Milestone 9 introduced cached Essences, adaptive reading and background preparation for new deliveries. The comparison harness supports local Ollama and separately approved external evaluations. [Windows acceptance, costs and blind review](docs/MODEL_EVALUATION.md)
 
 Milestone 7B adds feed-first private originals, public-page fallback, partial word counts and resumable recovery for collected articles. [Windows walkthrough and availability evidence](docs/PRIVATE_CONTENT.md)
 
@@ -32,7 +38,7 @@ Phase 2 milestone 2 adds a local RSS, Atom and Substack collector. Try it from P
 
 ![Desktop reading desk with the Essence stage open](docs/preview/desktop.png)
 
-Choose **Appearance** in the header to switch between Light, Dark and System. On a phone, tap the sun-and-moon icon. System follows device changes automatically. The browser remembers your choice for future visits, including offline reading.
+Choose **Appearance** in the subscriptions menu or the fictional demo header to switch between Light, Dark and System. System follows device changes automatically. The browser remembers your choice for future visits, including offline reading.
 
 [Dark desktop reader](docs/preview/desktop-dark.png)
 
@@ -45,7 +51,7 @@ npm ci
 npm run dev
 ```
 
-Open the local address Vite prints, usually `http://localhost:5173`. The wide layout keeps the inbox beside the reader. A narrow window or phone opens the article on its own screen.
+For the demo, use a separate browser profile and an unused port. Open the local address Vite prints. In this demo the wide layout keeps the inbox beside the reader. A narrow window or phone opens the article on its own screen.
 
 1. Open **The night train that carries a library**. Use **More detail** to move from one sentence to one paragraph, three paragraphs and the original. **Read original** skips ahead from any summary. The small book beside a list item goes straight to its original.
 2. Try **Copy summary** and **Copy full article text** from the same summary stage. The latter includes the last paragraph. Save the article, archive it, then reopen it from Saved. Back returns to the list. The next open resumes the last depth and scroll position.
