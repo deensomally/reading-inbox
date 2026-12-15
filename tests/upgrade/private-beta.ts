@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "./journey.ts";
 import { setReadingDepths } from "../reading/depths.ts";
 import { betaEngine } from "../../shared/summary.ts";
 import { debianReview } from "../../shared/reviewed-article.ts";
@@ -53,7 +54,7 @@ export async function verifyPrivateBeta(
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await page.goto("about:blank");
     await site.publishCurrent(false, stub);
-    await page.goto(site.url + "/api/open.html");
+    await openUpdatedInbox(page, site.url);
     let dialog = await manage(page);
     await dialog.getByText("AI summary settings", { exact: true }).click();
     const paid = dialog.getByLabel("Enable paid AI generation");

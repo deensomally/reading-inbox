@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "../upgrade/journey.ts";
 import { expect, test } from "@playwright/test";
 import { backupJourney, restoreFile } from "../archive/journey";
 import { addFeed, pairPage } from "../owner/journey";
@@ -135,7 +136,7 @@ test("upgrades the Milestone 6 library with a paired browser and legacy saved an
       page.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
     await site.publishCurrent();
-    await page.goto(site.url + "/api/open.html");
+    await openUpdatedInbox(page, site.url);
     const open = page.getByRole("button", { name: "Open menu" });
     await open.click();
     await expect(

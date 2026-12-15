@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "./journey.ts";
 import { expect, type Page } from "@playwright/test";
 import type { subscriptionUpgradePreview } from "./preview.ts";
 import { addFeed, pairPage, manage } from "../owner/journey.ts";
@@ -34,7 +35,7 @@ export async function recoverLegacy(
     // An open Original could independently retrieve the body before manual recovery.
     await page.goto("about:blank");
     await site.publishCurrent(true);
-    await page.goto(site.url + "/api/open.html");
+    await openUpdatedInbox(page, site.url);
     const dialog = await manage(page);
     await dialog
       .getByRole("button", { name: "Recover article content" })

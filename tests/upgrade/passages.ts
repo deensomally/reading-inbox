@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "./journey.ts";
 import { expect, type Page } from "@playwright/test";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -84,17 +85,18 @@ export async function verifyPassageUpgrade(
 
       await cp(release, active, { recursive: true });
       await site.upgradeService(false, true);
-      await page.goto(site.url + "/api/open.html");
-      const inbox = page.locator(".row-link");
-      await expect(inbox).not.toContainText("Verbatim passage");
-      await expect(inbox.locator(".inbox-essence")).toHaveCount(0);
-      await expect(inbox).not.toContainText(quote);
-      await expect(inbox).not.toContainText("June Bell");
       const calls: string[] = [];
       page.on("request", (req) => {
         if (/\/(?:summary|inbox-essences)$/.test(req.url()))
           calls.push(req.url());
       });
+      await openUpdatedInbox(page, site.url);
+      const inbox = page.locator(".row-link");
+      await expect(inbox).toContainText("Harbour observations");
+      await expect(inbox).not.toContainText("Verbatim passage");
+      await expect(inbox.locator(".inbox-essence")).toHaveCount(0);
+      await expect(inbox).not.toContainText(quote);
+      await expect(inbox).not.toContainText("June Bell");
       const dialog = await manage(page);
       await expect(
         dialog.getByText("Reading mode · Publisher passages and Original"),

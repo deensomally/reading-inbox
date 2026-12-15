@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "../upgrade/journey.ts";
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { ownerPreview } from "../owner/preview.ts";
@@ -266,7 +267,7 @@ test("personal AI beta upgrades the released hybrid PWA with pairing, local acti
     expect(cache).toHaveLength(2);
     await page.goto("about:blank");
     await site.publishCurrent();
-    await page.goto(site.url + "/api/open.html");
+    await openUpdatedInbox(page, site.url);
     await expect(button(page, "Open menu")).toBeVisible();
     await expect(entries(page).first()).toContainText(draft.point.text);
     await expect(entries(page).first()).not.toContainText("Local Qwen");

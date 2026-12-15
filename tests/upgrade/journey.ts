@@ -41,6 +41,14 @@ async function rememberScroll(page: Page, stage: string, offset: number) {
     .toBe(offset);
 }
 
+// Opening the printed address loads two separate documents. The first
+// installs the worker. Assert its automatic handoff before checking the
+// paired reader so launcher time cannot consume a UI assertion's deadline.
+export async function openUpdatedInbox(page: Page, origin: string) {
+  await page.goto(origin + "/api/open.html");
+  await page.waitForURL(origin + "/#/subscriptions/inbox");
+}
+
 export async function waitForNewWorker(page: Page) {
   await page.evaluate(async () => {
     await (await navigator.serviceWorker.ready).update();

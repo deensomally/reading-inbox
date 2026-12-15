@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "./journey.ts";
 import { setReadingDepths } from "../reading/depths.ts";
 import { expect, type Page } from "@playwright/test";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
@@ -39,7 +40,7 @@ export async function verifySummaryUpgrade(
       return Boolean(revision && revision !== legacyRevision);
     })
     .toBe(true);
-  await page.goto(site.url + "/api/open.html");
+  await openUpdatedInbox(page, site.url);
   const dialog = await manage(page);
   await dialog.getByRole("button", { name: "Check for deliveries" }).click();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
@@ -116,7 +117,7 @@ export async function verifyInboxUpgrade(
   const before = cache();
   expect(before).toHaveLength(1);
   await site.publishCurrent();
-  await page.goto(site.url + "/api/open.html");
+  await openUpdatedInbox(page, site.url);
   await expect(page.locator(".inbox-essence")).toContainText(
     "Engineers surveyed",
   );
