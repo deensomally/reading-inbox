@@ -1,3 +1,4 @@
+import { legacyOrigins } from "./arrivals.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToReader } from "node:timers/promises";
 import { readableEdition } from "../shared/edition.ts";
@@ -100,11 +101,12 @@ export async function essenceInventory(
       technical: 0,
     },
   };
+  const classified = tableExists(db, "article_origins");
   const entries = db
     .prepare(
       `SELECT a.id,a.first_seen,f.active,
-    min(a.first_seen) OVER(PARTITION BY f.id) AS first_batch
-    FROM articles a JOIN feeds f ON a.feed_id=f.id WHERE f.owner=?`,
+    o.initial,o.fresh_seq
+    FROM articles a JOIN feeds f ON a.feed_id=f.id JOIN ${classified ? "article_origins" : "(" + legacyOrigins + ")"} o ON o.article_id=a.id WHERE f.owner=?`,
     )
     .all(owner);
   const pending = tableExists(db, "preparation_window")
@@ -140,11 +142,12 @@ export async function essenceInventory(
       options.history &&
       !!pending?.get(owner, id, row.seq, now) &&
       !editions.opened(owner, id);
+    const fresh = row.seq > freshAfter && Number(entry.fresh_seq) > freshAfter;
     const enrolled =
       !laptop &&
       enabled &&
       row.active &&
-      ((options.fresh && row.seq > freshAfter) || inWindow);
+      ((options.fresh && fresh) || inWindow);
     status.total++;
     if (readableEdition(a) && a.paragraphs?.length) status.readable++;
     if (!excluded) status.eligible++;
@@ -184,7 +187,9 @@ export async function essenceInventory(
                 : "queued";
       } else if (editions.opened(owner, id)) reason = "opened_on_demand";
       else if (otherRoute(row)) reason = "earlier_route_only";
-      else if (!options.fresh && row.seq > freshAfter) reason = "automatic_off";
+      else if (!options.fresh && fresh) reason = "automatic_off";
+      else if (entry.initial && !entry.fresh_seq && !options.history)
+        reason = "initial_subscription";
       else
         reason = options.history
           ? "outside_window"
@@ -204,9 +209,7 @@ export async function essenceInventory(
       });
     const arrival = day(Number(entry.first_seen));
     firstDay = Math.min(firstDay, arrival);
-    // The collector timestamps all members of a subscription import together.
-    // An earliest singleton is still indistinguishable from a one-entry seed.
-    if (entry.first_seen === entry.first_batch) {
+    if (entry.initial) {
       excludedInitial++;
       continue;
     }

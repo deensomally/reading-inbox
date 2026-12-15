@@ -3,6 +3,7 @@ import { request } from "node:http";
 import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
+import { rss } from "../feeds/publisher.ts";
 import { draft, localFixture } from "../ai/qwen-fixture.ts";
 
 const tailnet = { host: "desk.private-lab.ts.net", login: "owner@example.com" };
@@ -92,7 +93,7 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await route.fulfill(response);
   });
   try {
-    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/journal", { body: rss("") });
     site.publisher.routes.set("/inlet", { status: 503 });
     await pairPage(page, site);
     const setup = await manage(page);
@@ -102,6 +103,9 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await expect(setup.getByText("Local generation is on.")).toBeVisible();
     await setup.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
+    expect(fixture.calls).toEqual([]);
+    await site.deliverJournal(fixtureFeed());
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.locator(".inbox-essence")).toContainText(
       draft.point.text,
       { timeout: 20000 },

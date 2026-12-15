@@ -165,11 +165,11 @@ export class PrivateBeta {
     const counts = db
       .prepare(
         `SELECT
-      count(*) FILTER (WHERE j.change_seq<=$cutoff AND json_extract(j.preview,'$.engine') IS NOT $engine) historical,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason IS NULL AND j.preview IS NULL) pending,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason='budget' AND j.preview IS NULL) budget,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason IS NOT NULL AND j.reason!='budget' AND j.preview IS NULL) unavailable
-      FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)<=$cutoff AND json_extract(j.preview,'$.engine') IS NOT $engine) historical,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason IS NULL AND j.preview IS NULL) pending,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason='budget' AND j.preview IS NULL) budget,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason IS NOT NULL AND j.reason!='budget' AND j.preview IS NULL) unavailable
+      FROM essence_jobs j JOIN article_origins o ON o.article_id=j.article_id JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
       WHERE j.owner=$owner AND f.active=1`,
       )
       .get({

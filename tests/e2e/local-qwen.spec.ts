@@ -1,3 +1,4 @@
+import { rss } from "../feeds/publisher.ts";
 import { test, expect } from "@playwright/test";
 import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
@@ -10,7 +11,7 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
   const site = await ownerPreview();
   const fixture = localFixture();
   try {
-    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/journal", { body: rss("") });
     site.publisher.routes.set("/inlet", { status: 503 });
     await site.upgradeService(false, false, undefined, fixture);
     await pairPage(page, site);
@@ -23,6 +24,9 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     await expect(dialog.getByText("Local generation is on.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
+    expect(fixture.calls).toEqual([]);
+    await site.deliverJournal(fixtureFeed());
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.locator(".inbox-essence")).toBeVisible({
       timeout: 15000,
     });

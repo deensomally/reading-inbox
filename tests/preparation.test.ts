@@ -1,3 +1,4 @@
+import { deliverUpdate } from "./ai/delivery.ts";
 import { it, beforeEach, afterEach, expect } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -18,7 +19,8 @@ import { ReadingSync } from "../service/reading-sync.ts";
 import { preparationDefaults, type Demand } from "../shared/preparation.ts";
 import { qwenEngine } from "../shared/summary.ts";
 import { localFixture } from "./ai/qwen-fixture.ts";
-import { source } from "./ai/terra-fixture.ts";
+import { fixtureFeed, source } from "./ai/terra-fixture.ts";
+import { privateUses } from "../service/private-policy.ts";
 import { example, rss } from "./feeds/publisher.ts";
 
 const owner = "local";
@@ -38,10 +40,16 @@ function restart() {
   db.close();
   db = new Catalog(path());
 }
-function deliver(count: number, start = 0, text = source, rights = "") {
+function deliver(
+  count: number,
+  start = 0,
+  text = source,
+  rights = "",
+  initial = false,
+) {
   const items = Array.from({ length: count }, (_, i) => {
     const n = start + i;
-    return `<item><guid>inlet${n}</guid><title>Inlet report ${n}</title><link>/inlet${n}</link><author>June Bell</author><description><![CDATA[${text.map((t) => "<p>" + t + "</p>").join("")}]]></description></item>`;
+    return `<item><guid>inlet${n}</guid><title>Inlet report ${n}</title><link>/inlet${n}</link><author>June Bell</author>${initial ? "<pubDate>Fri, 11 Jan 2019 12:00:00 GMT</pubDate>" : ""}<description><![CDATA[${text.map((t) => "<p>" + t + "</p>").join("")}]]></description></item>`;
   }).join("");
   const edition = {
     url: example,
@@ -55,9 +63,8 @@ function deliver(count: number, start = 0, text = source, rights = "") {
       example,
     ),
   };
-  const feed = db.find(owner, example);
-  if (feed) db.commit(db.claim(owner, feed.id, now, true)!, edition, now, 0);
-  else db.subscribe(owner, edition, now, 0);
+  if (initial && !db.find(owner, example)) db.subscribe(owner, edition, now, 0);
+  else deliverUpdate(db, owner, edition, now);
   const rows = db.db.prepare(
     "SELECT id,revision FROM articles WHERE json_extract(metadata,'$.title')=?",
   );
@@ -367,7 +374,7 @@ it("uses a single durable worker lease and recovers after an interruption withou
   });
 });
 it("excludes backlog cohorts and partial days and reads current edition availability with a read-only connection", async () => {
-  const [a, b] = deliver(2);
+  const [a, b] = deliver(2, 0, source, "", true);
   const { prep, enable, ai } = work();
   enable();
   prep.configure(owner, { ...history, fresh: false });
@@ -907,3 +914,418 @@ it("returns only changed cache ids to this reader after the first pass, replayin
   const newer = essenceIndex(db.db);
   expect(newer(owner, "", first.cursor).ids).toHaveLength(64);
 });
+
+it("does not automatically prepare a 1,000-entry initial subscription, even after midnight or restart", async () => {
+  const fake = localFixture();
+  const { queue, enable } = work(async (url, init) => {
+    const r = await fake.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 10000;
+    return r;
+  });
+  enable();
+  const seed = deliver(1000, 0, source, "", true);
+  const initial = await inspect();
+  await run(queue, 96);
+  const sameDay = (await inspect()).status;
+  restart();
+  now += 86400000;
+  const resumed = work();
+  await resumed.queue.tick();
+  const nextDay = (await inspect()).status;
+  expect({
+    eligible: initial.status.eligible,
+    excluded: initial.arrivals.excludedInitial,
+    queued: initial.status.queued,
+    first: sameDay.accepted,
+    pending: sameDay.queued,
+    second: nextDay.accepted,
+  }).toEqual({
+    eligible: 1000,
+    excluded: 1000,
+    queued: 0,
+    first: 0,
+    pending: 0,
+    second: 0,
+  });
+  expect(fake.calls).toHaveLength(0);
+  expect(resumed.calls).toHaveLength(0);
+  resumed.prep.configure(owner, { ...history, initial: 4, batch: 2 });
+  await resumed.prep.demand(owner, demand(seed.slice(0, 80)));
+  expect((await inspect()).status.queued).toBe(4);
+  const [added] = deliver(1, 1000);
+  now += 31000;
+  const [revised] = deliver(
+    1,
+    900,
+    [...source, "Another reading is due tomorrow."],
+    "",
+    true,
+  );
+  expect(revised.revision).not.toBe(seed[900].revision);
+  await run(resumed.queue, 2);
+  expect(resumed.queue.previews(owner, [added.id, revised.id])).toHaveLength(2);
+  await run(resumed.queue, 8);
+  expect((await inspect()).status).toMatchObject({ accepted: 6, queued: 0 });
+  expect(resumed.calls).toHaveLength(12);
+  await resumed.ai.request(owner, seed[12].id, seed[12].revision, "essence");
+  expect((await inspect()).status.accepted).toBe(7);
+}, 30000);
+
+it("keeps OPML seeds and the first successful reactivation poll historical across failed polls and restart", async () => {
+  const w = work();
+  w.enable();
+  const outline = {
+    xmlUrl: example,
+    title: "Harbour",
+    folders: ["Shore", "Journals"],
+  };
+  const edition = (ids: number[], author = "June Bell") => ({
+    url: example,
+    aliases: [example],
+    etag: null,
+    modified: null,
+    freshness: null,
+    noStore: false,
+    parsed: parseFeed(
+      rss(
+        ids
+          .map(
+            (i) =>
+              "<item><guid>note" +
+              i +
+              "</guid><link>/station" +
+              i +
+              "</link><title>Station " +
+              i +
+              "</title><author>" +
+              author +
+              "</author><description><![CDATA[<p>" +
+              source.join("</p><p>") +
+              "</p>]]></description></item>",
+          )
+          .join(""),
+      ),
+      example,
+    ),
+  });
+  const feed = db.subscribe(owner, edition([1, 2]), now, 0, outline);
+  expect(db.exportOutlines(owner)).toContainEqual(outline);
+  await w.queue.tick();
+  expect(w.calls).toHaveLength(0);
+  now += 40000;
+  // A byline and new metadata change the revision but not the source text.
+  deliverUpdate(db, owner, edition([1, 2], "News desk"), now);
+  expect((await inspect()).status.queued).toBe(0);
+  db.unsubscribe(owner, feed.id);
+  db.acceptKnown(owner, feed.id, now, outline);
+  now += 40000;
+  const { FeedError } = await import("../service/types.ts");
+  db.fail(
+    db.claim(owner, feed.id, now, true)!,
+    new FeedError("network", "Fictional outage"),
+    now,
+  );
+  restart();
+  const resumed = work();
+  now += 90000;
+  deliverUpdate(db, owner, edition([1, 2, 3, 4, 5]), now);
+  expect((await inspect()).arrivals.excludedInitial).toBe(5);
+  await resumed.queue.tick();
+  expect(resumed.calls).toHaveLength(0);
+  now += 40000;
+  db.acceptKnown(owner, feed.id, now, outline);
+  deliverUpdate(db, owner, edition([5, 6]), now);
+  expect((await inspect()).status.queued).toBe(1);
+  await resumed.queue.tick();
+  expect(resumed.calls).toEqual(["essence", "review"]);
+  now += 40000;
+  deliverUpdate(db, owner, edition([1, 2, 3, 4, 5, 6], "Another byline"), now);
+  expect((await inspect()).status.queued).toBe(0);
+  expect((await inspect()).arrivals.byDay).toEqual([
+    expect.objectContaining({ arrivals: 1 }),
+  ]);
+});
+it("records actual collection boundaries even with timestamp ties, empty snapshots and legacy libraries", async () => {
+  const w = work();
+  w.enable();
+  const [a, b] = deliver(2, 0, source, "", true);
+  // Emulate a previous service without the additive provenance tables.
+  db.db.exec("DROP TABLE article_origins; DROP TABLE pending_snapshots;");
+  expect((await inspect()).status.queued).toBe(0);
+  restart();
+  const resumed = work();
+  expect((await inspect()).arrivals.excludedInitial).toBe(2);
+  expect((await inspect()).status.queued).toBe(0);
+  const stamp = now;
+  now += 3600000;
+  const [fresh] = deliver(1, 2);
+  db.db
+    .prepare("UPDATE articles SET first_seen=? WHERE id=?")
+    .run(stamp, fresh.id);
+  restart();
+  expect((await inspect()).arrivals.excludedInitial).toBe(2);
+  expect((await inspect()).status.queued).toBe(1);
+  const next = work();
+  await next.queue.tick();
+  expect(
+    next.queue.previews(owner, [a.id, b.id, fresh.id]).map((r) => r.id),
+  ).toEqual([fresh.id]);
+  expect(resumed.calls).toHaveLength(0);
+});
+
+function publisherEdition(body: string, headerDirectives?: string) {
+  const parsed = parseFeed(body, example, { headerDirectives });
+  return {
+    url: example,
+    parsed,
+    aliases: [example],
+    freshness: null,
+    etag: null,
+    modified: null,
+    noStore: false,
+    useLimits: parsed.useLimits,
+  };
+}
+it("does not manufacture revisions from repeated GUIDs, image metadata or weak byline changes", async () => {
+  const w = work();
+  w.enable();
+  const entry = (link: string, author: string, extra: string) =>
+    "<item>" +
+    link +
+    "<title>Inlet report</title><author>" +
+    author +
+    "</author><description><![CDATA[<p>" +
+    source.join("</p><p>") +
+    "</p>" +
+    extra +
+    "]]></description></item>";
+  const repeated = (name: string, alt: string) => {
+    const link = "<guid>inlet0</guid><link>/inlet0</link>";
+    return publisherEdition(
+      rss(
+        entry(link, name, "<p>Earlier copy.</p>") +
+          entry(link, name, '<img src="/coast.png" alt="' + alt + '"/>') +
+          entry("", name, "<p>News from the coast.</p>"),
+      ),
+    );
+  };
+  db.subscribe(owner, repeated("June", "Gauge"), now, 0);
+  expect((await inspect()).status.total).toBe(2);
+  for (const edition of [
+    repeated("June", "Gauge"),
+    repeated("June Bell", "Coast gauge"),
+  ]) {
+    now += 3600000;
+    deliverUpdate(db, owner, edition, now);
+    await w.queue.tick();
+    expect((await inspect()).status.queued).toBe(0);
+  }
+  expect(w.calls).toEqual([]);
+  // Ambiguous anonymous rows remain distinct. We deduplicate work only.
+  expect((await inspect()).status.total).toBe(3);
+  expect((await inspect()).arrivals.excludedInitial).toBe(3);
+});
+
+it("keeps a pending new delivery through metadata changes without restarting completed work on license or policy edits", async () => {
+  const w = work();
+  w.enable();
+  const poll = (body: string, policy?: string) => {
+    now += 3600000;
+    deliverUpdate(db, owner, publisherEdition(body, policy), now);
+  };
+  poll(fixtureFeed());
+  const first = w.queue.tick();
+  poll(fixtureFeed("Updated headline"));
+  await first;
+  await w.queue.tick();
+  expect((await inspect()).status.accepted).toBe(1);
+  poll(
+    fixtureFeed(
+      "Updated headline",
+      source,
+      "https://creativecommons.org/licenses/by-sa/4.0/",
+    ),
+  );
+  expect((await inspect()).status.queued).toBe(0);
+  poll(fixtureFeed("Updated headline"), "no external ai");
+  await w.queue.tick();
+  expect((await inspect()).status.queued).toBe(0);
+  expect(w.calls).toEqual(["essence", "review"]);
+});
+
+it.each([true, false])(
+  "only carries real arrival eligibility into first page recovery, then allows a revised page (historical %s)",
+  async (historical) => {
+    const w = work();
+    w.enable();
+    const edition = publisherEdition(fixtureFeed("Inlet report", []));
+    if (historical) db.subscribe(owner, edition, now, 0);
+    else deliverUpdate(db, owner, edition, now);
+    await w.queue.tick();
+    const { id, revision } = db.articles(owner, 1).items[0];
+    const page = (last: string) => {
+      now += 3600000;
+      db.recordPage(
+        owner,
+        id,
+        revision,
+        {
+          document: {
+            nodes: [...source, last].map((t) => ({
+              tag: "p" as const,
+              children: [t],
+            })),
+            limitations: [],
+          },
+          coverage: "complete",
+          provenance: "publisher-page",
+          permissions: privateUses(true, null),
+          reason: "Fictional recovery",
+        },
+        now,
+      );
+    };
+    page("A follow-up survey is scheduled for May.");
+    expect((await inspect()).status.queued).toBe(historical ? 0 : 1);
+    await w.queue.tick();
+    expect(w.calls).toHaveLength(historical ? 0 : 2);
+    page("The follow-up survey was postponed until June.");
+    expect((await inspect()).status.queued).toBe(1);
+    await w.queue.tick();
+    expect(w.calls).toHaveLength(historical ? 2 : 4);
+  },
+);
+
+it("keeps all aliases of a repeated GUID, ignores linked image descriptions and only schedules a subsequent change of prose", async () => {
+  const w = work();
+  w.enable();
+  function edition(alt: string, last: string) {
+    const post = (url: string, note: string) =>
+      "<item><guid>station</guid><link>/" +
+      url +
+      "</link><title>Gauge report</title><description><![CDATA[<p>" +
+      source.join("</p><p>") +
+      "</p><p>" +
+      note +
+      '</p><p><a href="/camera"><img alt="' +
+      alt +
+      '" src="/coast.png"/></a></p><ol start="' +
+      (alt === "Harbour" ? 3 : 4) +
+      '"><li>First note.</li></ol>]]></description></item>';
+    return publisherEdition(
+      rss(post("old", "Earlier report.") + post("new", last)),
+    );
+  }
+  const first = edition("Harbour", "Later observation.");
+  db.subscribe(owner, first, now, 0);
+  for (const input of [first, edition("Coast", "Later observation.")]) {
+    now += 3600000;
+    deliverUpdate(db, owner, input, now);
+    await w.queue.tick();
+    expect((await inspect()).status.queued).toBe(0);
+  }
+  expect(w.calls).toEqual([]);
+  expect(
+    db.db
+      .prepare(
+        "SELECT DISTINCT alias FROM item_aliases WHERE alias LIKE 'url:%'",
+      )
+      .all(),
+  ).toHaveLength(2);
+  now += 3600000;
+  deliverUpdate(
+    db,
+    owner,
+    edition("Coast", "The staff checked both instruments."),
+    now,
+  );
+  expect((await inspect()).status).toMatchObject({ total: 1, queued: 1 });
+});
+
+it("retains weak observations independently but does not classify new permalinks as new work for identical reports", async () => {
+  const w = work();
+  w.enable();
+  const item = (path: string, extra = "") =>
+    "<item><title>Station bulletin</title>" +
+    (path ? "<link>/" + path + "</link>" : "") +
+    "<description><![CDATA[<p>" +
+    source.join("</p><p>") +
+    "</p>" +
+    extra +
+    "]]></description></item>";
+  db.subscribe(owner, publisherEdition(rss(item(""))), now, 0);
+  now += 3600000;
+  deliverUpdate(
+    db,
+    owner,
+    publisherEdition(
+      rss(item("").replace("Station bulletin", "A new headline")),
+    ),
+    now,
+  );
+  await w.queue.tick();
+  for (const path of ["old", "new"]) {
+    now += 3600000;
+    deliverUpdate(db, owner, publisherEdition(rss(item(path))), now);
+    await w.queue.tick();
+  }
+  expect(w.calls).toEqual([]);
+  expect((await inspect()).status.total).toBe(4);
+  now += 3600000;
+  deliverUpdate(
+    db,
+    owner,
+    publisherEdition(
+      rss(
+        item("shared", "<p>Tuesday survey.</p>") +
+          item("shared", "<p>Wednesday survey.</p>"),
+      ),
+    ),
+    now,
+  );
+  expect((await inspect()).status).toMatchObject({ total: 6, queued: 2 });
+});
+
+it("treats the preceding subscription interval as history on reactivation, even before the first successful refresh", async () => {
+  const w = work();
+  w.enable();
+  const [a] = deliver(1);
+  expect((await inspect()).status.queued).toBe(1);
+  const feed = db.find(owner, example)!;
+  db.unsubscribe(owner, feed.id);
+  db.acceptKnown(owner, feed.id, now);
+  await w.queue.tick();
+  now += 3600000;
+  expect(deliver(1)).toEqual([a]);
+  await w.queue.tick();
+  expect(w.calls).toEqual([]);
+  expect((await inspect()).status.queued).toBe(0);
+  now += 3600000;
+  deliver(1, 1);
+  expect((await inspect()).status.queued).toBe(1);
+});
+
+it.each([true, false])(
+  "the first RSS body retains the new article cutoff, even if the worker saw an empty headline (initial %s)",
+  async (initial) => {
+    const w = work();
+    w.enable();
+    deliver(1, 0, [], "", initial);
+    await w.queue.tick();
+    expect(w.calls).toEqual([]);
+    now += 3600000;
+    const headline = publisherEdition(
+      fixtureFeed("Inlet report 0", [])
+        .replaceAll("inlet", "inlet0")
+        .replace("June Bell", "Editorial team"),
+    );
+    deliverUpdate(db, owner, headline, now);
+    await w.queue.tick();
+    expect(w.calls).toEqual([]);
+    now += 3600000;
+    deliver(1, 0, source, "", initial);
+    expect((await inspect()).status.queued).toBe(initial ? 0 : 1);
+    await w.queue.tick();
+    expect(w.calls).toEqual(initial ? [] : ["essence", "review"]);
+  },
+);

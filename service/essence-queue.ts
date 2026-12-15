@@ -6,7 +6,7 @@ import { LocalQwen } from "./local-qwen.ts";
 import { randomUUID } from "node:crypto";
 import { Catalog } from "./catalog.ts";
 import { FeedError } from "./types.ts";
-import type { Summaries } from "./summaries.ts";
+import { Summaries } from "./summaries.ts";
 import type { StageSummary } from "../shared/summary.ts";
 
 // One background dispatch at a time, on a separate timer from the feed collector.
@@ -41,8 +41,8 @@ export class EssenceQueue {
         const enrolled =
           summaries instanceof PrivateBeta
             ? ` WHERE EXISTS (
-          SELECT 1 FROM beta_preferences p WHERE p.owner=essence_jobs.owner AND p.enabled=1
-          AND p.policy=? AND essence_jobs.change_seq>p.after_seq)`
+          SELECT 1 FROM beta_preferences p JOIN article_origins o ON o.article_id=essence_jobs.article_id WHERE p.owner=essence_jobs.owner AND p.enabled=1
+          AND p.policy=? AND min(essence_jobs.change_seq,o.fresh_seq)>p.after_seq)`
             : "";
         db.db
           .prepare(
@@ -88,10 +88,11 @@ export class EssenceQueue {
       ? `
       SELECT j.article_id FROM beta_preferences p CROSS JOIN essence_jobs j ON j.owner=p.owner AND j.change_seq>p.after_seq
       CROSS JOIN articles a ON a.id=j.article_id CROSS JOIN feeds f ON f.id=a.feed_id
+      CROSS JOIN article_origins o ON o.article_id=j.article_id AND o.fresh_seq>p.after_seq
       WHERE p.enabled=1 AND p.policy=? AND f.active=1 AND j.preview IS NULL AND j.due<=?
       ORDER BY a.first_seen DESC,j.priority DESC,j.change_seq DESC LIMIT 1`
-      : `SELECT j.article_id FROM essence_jobs j LEFT JOIN ai_preferences p ON j.owner=p.owner
-      WHERE j.preview IS NULL AND j.due<=? AND coalesce(p.enabled,1)=1
+      : `SELECT j.article_id FROM essence_jobs j JOIN article_origins o ON o.article_id=j.article_id LEFT JOIN ai_preferences p ON j.owner=p.owner
+      WHERE min(o.fresh_seq,j.change_seq)>0 AND j.preview IS NULL AND j.due<=? AND coalesce(p.enabled,1)=1
       ORDER BY j.priority DESC,j.article_id LIMIT 1`;
     // Avoid taking a write lock when there is no eligible work.
     const args = beta ? [betaPolicy, now] : [now];
@@ -174,9 +175,12 @@ export class EssenceQueue {
     );
     return ids.flatMap((id) => {
       const row = ready.get(owner, id);
-      if (!row) return [];
-      const summary = JSON.parse(String(row.preview)) as StageSummary;
-      return [{ id, summary }];
+      const summary: StageSummary | undefined = row
+        ? JSON.parse(String(row.preview))
+        : this.summaries instanceof Summaries
+          ? this.summaries.savedSimulation(owner, id)
+          : undefined;
+      return summary ? [{ id, summary }] : [];
     });
   }
 }

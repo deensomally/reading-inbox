@@ -91,7 +91,8 @@ export class Preparation {
     catalog.transaction(() => installPreparation(db));
     this.fresh = db.prepare(`SELECT j.article_id FROM essence_jobs j
       JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
-      WHERE j.owner=? AND j.change_seq>? AND j.preview IS NULL AND j.due<=? AND f.active=1
+      JOIN article_origins o ON o.article_id=j.article_id
+      WHERE j.owner=? AND min(j.change_seq,o.fresh_seq)>? AND j.preview IS NULL AND j.due<=? AND f.active=1
       ORDER BY a.first_seen DESC,j.priority DESC,j.change_seq DESC LIMIT 1`);
     this.historical = db.prepare(`SELECT j.article_id FROM preparation_window w
       JOIN essence_jobs j ON j.article_id=w.article_id AND j.owner=w.owner AND j.change_seq=w.change_seq
@@ -345,9 +346,10 @@ export class Preparation {
       .prepare(
         `SELECT 1 FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
       JOIN preparation_worker w ON w.lease=j.lease AND w.expires>?
-      WHERE j.owner=? AND j.article_id=? AND j.change_seq=? AND j.lease=? AND f.active=1`,
+      JOIN article_origins o ON o.article_id=j.article_id
+      WHERE j.owner=? AND j.article_id=? AND j.change_seq=? AND j.lease=? AND f.active=1 AND (? OR o.fresh_seq>?)`,
       )
-      .get(now, owner, id, seq, lease);
+      .get(now, owner, id, seq, lease, Number(history), freshAfter);
   }
 
   async work() {

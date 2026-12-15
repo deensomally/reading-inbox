@@ -43,8 +43,11 @@ beforeEach(async () => {
   now = Date.UTC(2026, 10, 30);
   db = new Catalog(join(dir, "feeds.sqlite"));
   poller = new Poller(db, { download: remote.download, now: () => now });
-  remote.routes.set("/feed", { body: xml() });
+  remote.routes.set("/feed", { body: rss("") });
   feed = (await poller.subscribe("owner", example)).subscription.id;
+  now += INTERVAL + 1;
+  remote.routes.set("/feed", { body: xml() });
+  await poller.refresh("owner", feed);
   ({ id, revision } = db.articles("owner", 10).items[0]);
 });
 afterEach(async () => {

@@ -265,7 +265,7 @@ export class LocalQwen {
         (depth !== "essence" ||
           !this.catalog.db
             .prepare(
-              "SELECT 1 FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id WHERE j.owner=? AND j.article_id=? AND j.change_seq>? AND f.active=1",
+              "SELECT 1 FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id JOIN article_origins o ON o.article_id=j.article_id WHERE j.owner=? AND j.article_id=? AND min(j.change_seq,o.fresh_seq)>? AND f.active=1",
             )
             .get(owner, id, p.after))
       )

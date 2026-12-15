@@ -109,11 +109,16 @@ export async function verifyInboxUpgrade(
   ).toContainText("Engineers surveyed");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const cache = () =>
+    site.catalog().db.prepare("SELECT * FROM ai_cache ORDER BY key").all();
+  const before = cache();
+  expect(before).toHaveLength(1);
   await site.publishCurrent();
   await page.goto(site.url + "/api/open.html");
   await expect(page.locator(".inbox-essence")).toContainText(
     "Engineers surveyed",
   );
+  expect(cache()).toEqual(before);
   await expect(page.locator(".row-link")).toHaveAttribute("href", /\/brief$/);
   await page.locator(".row-link").click();
   await expect(

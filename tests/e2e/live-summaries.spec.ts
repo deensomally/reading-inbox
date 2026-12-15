@@ -20,17 +20,18 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
 }) => {
   const site = await ownerPreview();
   try {
-    site.publisher.routes.set("/journal", {
-      body: rss(
-        "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
-      ),
-    });
+    site.publisher.routes.set("/journal", { body: rss("") });
+    const edition = rss(
+      "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
+    );
     const calls: string[] = [];
     page.on("request", (r) => {
       if (r.url().endsWith("/summary")) calls.push(r.postDataJSON().depth);
     });
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
+    await site.deliverJournal(edition);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.locator(".row-link")).toContainText("Tide report");
     await expect(page.locator(".inbox-essence")).toContainText(
       "The evening tide is forecast to arrive late.",

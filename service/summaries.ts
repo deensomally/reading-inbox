@@ -290,6 +290,46 @@ export class Summaries {
     checkSummarySource(a, revision, this.provider, this.bases, this.now());
     return a;
   }
+  // Earlier simulated readers saved on-demand Essences before there was
+  // a delivery queue. Never rely on historical regeneration to surface a
+  // permitted result, or promote a simulation to a personal reading.
+  savedSimulation(owner: string, id: string): StageSummary | undefined {
+    if (this.provider.id !== "simulation") return;
+    const rows = this.catalog.db
+      .prepare(
+        `SELECT c.key,c.revision,c.result FROM ai_cache c
+      JOIN essence_jobs j ON j.article_id=c.article_id
+      WHERE j.owner=? AND c.article_id=? AND json_extract(c.result,'$.depth')='essence'
+      ORDER BY c.rowid DESC`,
+      )
+      .all(owner, id);
+    for (const row of rows) {
+      const s: StageSummary = JSON.parse(String(row.result));
+      if (
+        s.engine !== this.engine &&
+        s.engine !== "simulation/" + this.provider.model + "/source-passages-v2"
+      )
+        continue;
+      const revision = String(row.revision);
+      try {
+        const a = this.source(owner, id, revision);
+        if (
+          row.key ===
+            summaryCacheKey(owner, id, revision, a, "essence", s.engine) &&
+          displayableSummary(
+            s,
+            revision,
+            a.coverage,
+            "essence",
+            a.paragraphs.length,
+          )
+        )
+          return s;
+      } catch (error) {
+        if (!(error instanceof FeedError)) throw error;
+      }
+    }
+  }
   request(
     owner: string,
     id: string,

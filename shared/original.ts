@@ -67,8 +67,12 @@ export interface OriginalCheck {
   issue?: PublisherCheckIssue;
 }
 // Build paragraphs rather than normalising the finished text. Whitespace inside a
-// preformatted passage is part of the publisher's edition.
-export function originalText(nodes: OriginalNode[]): string {
+// preformatted passage is part of the publisher's edition. Only the queue's
+// prose comparison omits generated list labels and image descriptions.
+export function originalText(
+  nodes: OriginalNode[],
+  includeAnnotations = true,
+): string {
   function series(children: OriginalNode[]) {
     const parts: string[] = [];
     let line = "";
@@ -86,7 +90,7 @@ export function originalText(nodes: OriginalNode[]): string {
         continue;
       }
       if (n.tag === "img") {
-        if (n.alt) line += "[" + n.alt + "]";
+        if (includeAnnotations && n.alt) line += "[" + n.alt + "]";
         continue;
       }
       if (
@@ -117,8 +121,11 @@ export function originalText(nodes: OriginalNode[]): string {
               typeof i !== "string" && i.tag === "li",
           )
           .map((item, i) => {
-            const label =
-              tag === "ul" ? "• " : String((n.start ?? 1) + i) + ". ";
+            const label = !includeAnnotations
+              ? ""
+              : tag === "ul"
+                ? "• "
+                : String((n.start ?? 1) + i) + ". ";
             const lines = series(item.children).split("\n");
             return label + lines.filter(Boolean).join("\n  ");
           })
@@ -150,7 +157,7 @@ export function originalText(nodes: OriginalNode[]): string {
           : n.tag === "br"
             ? "\n"
             : n.tag === "img"
-              ? n.alt
+              ? includeAnnotations && n.alt
                 ? "[" + n.alt + "]"
                 : ""
               : inline(n.children),

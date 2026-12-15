@@ -1,3 +1,4 @@
+import { deliverUpdate } from "./ai/delivery.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -43,10 +44,8 @@ function deliver(slug: string, parts = source, license?: string) {
     noStore: false,
     parsed: parseFeed(fixtureFeed(slug, parts, license), url),
   };
-  const feed = db.find(owner, url);
   now += 3600000;
-  if (feed) db.commit(db.claim(owner, feed.id, now, true)!, edition, now, 0);
-  else db.subscribe(owner, edition, now, 0);
+  deliverUpdate(db, owner, edition, now);
   return db.articles(owner, 100).items.find((row) => row.title === slug)!;
 }
 

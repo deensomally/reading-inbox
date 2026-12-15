@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { essenceInventory } from "../service/essence-inventory.ts";
 import { preparationDefaults } from "../shared/preparation.ts";
 import { randomUUID } from "node:crypto";
 import { Catalog } from "../service/catalog.ts";
@@ -24,7 +25,7 @@ import { localFixture } from "./ai/qwen-fixture.ts";
 import { fixtureFeed, source } from "./ai/terra-fixture.ts";
 import { example, rss, item } from "./feeds/publisher.ts";
 import type { ReadingEdit } from "../shared/reading-sync.ts";
-import type { Download } from "../service/types.ts";
+import { FeedError, type Download } from "../service/types.ts";
 
 const host = "computer.example.ts.net",
   login = "owner@example.org",
@@ -41,9 +42,10 @@ let dir: string,
   now: number;
 let content: string, store: boolean, offline: boolean;
 let interrupt: ((wire: Wire) => boolean) | undefined;
+let failBefore: typeof interrupt;
 let packets: string[];
 async function transmit(wire: Wire) {
-  if (offline) throw Error("Disconnected");
+  if (offline || failBefore?.(wire)) throw Error("Disconnected");
   const res = await home.app.inject({
     method: "POST",
     url: "/api/peer",
@@ -51,6 +53,10 @@ async function transmit(wire: Wire) {
     payload: wire,
   });
   packets.push(JSON.stringify(wire) + res.body);
+  // Match privateTransport's authentication boundary, including when
+  // the home process restarted but the laptop still holds a session.
+  if (res.statusCode === 401)
+    throw new FeedError("unpaired_replica", "Reauthenticate.", 401);
   if (res.statusCode !== 200)
     throw Error("Refused " + res.statusCode + " " + res.body);
   if (interrupt?.(wire)) throw Error("Interrupted after server commit");
@@ -157,6 +163,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "rb-three-"));
   now = Date.UTC(2026, 11, 13);
   packets = [];
+  failBefore = undefined;
   interrupt = undefined;
   offline = false;
   content = fixtureFeed();
@@ -571,6 +578,22 @@ it("queues genuine offline discoveries at home after cache exchange and never re
   await laptop.poller.subscribe(owner, example);
   offline = false;
   await sync();
+  now += 120001;
+  await queue.tick();
+  expect(home.mock.calls).toEqual([]);
+  expect(home.db.arrivals.origin(home.a().id)).toEqual({
+    initial: true,
+    fresh: false,
+  });
+  offline = true;
+  now += 3600000;
+  content = fixtureFeed("Revised inlet report", [
+    ...source,
+    "The harbour is scheduled for another survey.",
+  ]);
+  await laptop.rep.refresh(laptop.a().feedId);
+  offline = false;
+  await sync();
   await queue.tick();
   expect(home.mock.calls).toEqual([]);
   now += 120001;
@@ -797,3 +820,119 @@ it("rejects a delayed browser hint after a laptop withdrawal that has not yet be
   expect(home.mock.calls).toEqual([]);
   expect(laptop.mock.calls).toEqual([]);
 });
+
+const issues = (count: number, start = 0) =>
+  rss(
+    Array.from({ length: count }, (_, i) => {
+      const n = start + i;
+      return (
+        "<item><guid>issue-" +
+        n +
+        "</guid><title>Inlet " +
+        n +
+        "</title><link>/issue-" +
+        n +
+        "</link><description><![CDATA[<p>" +
+        source.join("</p><p>") +
+        "</p><p>Station " +
+        n +
+        "</p>]]></description></item>"
+      );
+    }).join(""),
+  );
+it.each([1, 2])(
+  "an interrupted laptop subscription before article page %i stays historical across home restart, poll and retry",
+  async (page) => {
+    home.enable();
+    await pair();
+    content = issues(43);
+    await laptop.poller.subscribe(owner, example);
+    let sent = 0;
+    failBefore = (w) =>
+      w.action === "exchange" &&
+      w.op.action === "push" &&
+      w.op.topic === "article" &&
+      ++sent === page;
+    await laptop.rep.sync();
+    expect(laptop.rep.status().issue).toBeTruthy();
+    expect(home.db.articles(owner, 100).items).toHaveLength((page - 1) * 40);
+    failBefore = undefined;
+    await home.app.close();
+    home = machine("home");
+    const poll = async () => {
+      now += 3600000;
+      await home.poller.refresh(owner, home.db.find(owner, example)!.id);
+    };
+    await poll();
+    await sync();
+    await sync();
+    now += 120001;
+    const queue = new EssenceQueue(home.db, home.ai, () => now);
+    await queue.tick();
+    const inventory = await essenceInventory(home.db.db, owner, now);
+    expect(inventory.status).toMatchObject({
+      total: 43,
+      eligible: 43,
+      queued: 0,
+    });
+    expect(inventory.arrivals.excludedInitial).toBe(43);
+    expect(home.mock.calls).toEqual([]);
+    content = issues(44);
+    await poll();
+    await queue.tick();
+    expect(home.mock.calls).toEqual(["essence", "review"]);
+  },
+  30000,
+);
+
+it.each([true, false])(
+  "does not use unrelated article counts to end a reactivation snapshot (cooldown %s)",
+  async (cooldown) => {
+    home.enable();
+    content = issues(5);
+    const f = await home.poller.subscribe(owner, example);
+    home.db.unsubscribe(owner, f.subscription.id);
+    await pair();
+    if (!cooldown) {
+      failBefore = (w) =>
+        w.action === "exchange" &&
+        w.op.action === "pull" &&
+        w.op.topic === "article";
+      await laptop.rep.sync();
+      expect(laptop.rep.status().issue).toBeTruthy();
+      failBefore = undefined;
+      now += 3600000;
+    } else await sync();
+    content = issues(2, 5);
+    const reactivated = await laptop.poller.subscribe(owner, example);
+    if (cooldown) {
+      expect(reactivated.status).toBe("cooldown");
+      await sync();
+      now += 3600000;
+      await laptop.poller.refresh(owner, laptop.db.find(owner, example)!.id);
+    }
+    failBefore = (w) =>
+      w.action === "exchange" &&
+      w.op.action === "push" &&
+      w.op.topic === "article";
+    await laptop.rep.sync();
+    expect(laptop.rep.status().issue).toBeTruthy();
+    failBefore = undefined;
+    now += 3600000;
+    await home.poller.refresh(owner, f.subscription.id);
+    await sync();
+    now += 120001;
+    const queue = new EssenceQueue(home.db, home.ai, () => now);
+    await queue.tick();
+    expect(home.mock.calls).toEqual([]);
+    expect(
+      (await essenceInventory(home.db.db, owner, now)).arrivals.excludedInitial,
+    ).toBe(7);
+    content = issues(3, 5);
+    now += 3600000;
+    await home.poller.refresh(owner, f.subscription.id);
+    await queue.tick();
+    expect(home.mock.calls).toEqual(["essence", "review"]);
+  },
+  30000,
+);

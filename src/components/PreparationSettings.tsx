@@ -272,6 +272,10 @@ export function PreparationSettings({
                     />
                     New articles and revisions
                   </label>
+                  <p>
+                    The first batch from a new or reactivated subscription
+                    counts as older articles.
+                  </p>
                   <label>
                     <input
                       type="checkbox"

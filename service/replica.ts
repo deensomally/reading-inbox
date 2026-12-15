@@ -15,7 +15,7 @@ import type { LocalQwen } from "./local-qwen.ts";
 import { summaryDepths, type Depth } from "../shared/summary.ts";
 
 export type Operation =
-  | { action: "head" }
+  | { action: "head"; complete?: boolean }
   | { action: "window-hint" }
   | { action: "prepare"; demand: Demand }
   | { action: "pull"; topic: Topic; cursor: number; until: number }
@@ -206,7 +206,10 @@ export class Replica extends Records {
   }
   serve(message: Wire) {
     return this.link.accept(message, (op, client) => {
-      if (op.action === "head") return { head: this.head() };
+      if (op.action === "head") {
+        if (op.complete === true) this.catalog.arrivals.peerComplete(client);
+        return { head: this.head() };
+      }
       if (op.action === "window-hint" || op.action === "prepare") {
         const prep = this.preparation;
         if (!prep || this.laptop)
@@ -254,7 +257,8 @@ export class Replica extends Records {
         );
         return op.items.map((i) => this.receive(client, op.topic, i));
       });
-      this.write("updated", Date.now());
+      this.catalog.arrivals.peerComplete("home");
+    this.write("updated", Date.now());
       return result;
     });
   }
@@ -293,8 +297,9 @@ export class Replica extends Records {
         409,
       );
     for (const topic of topics) await this.push(topic);
-    const until = (await this.link.call<{ head: number }>({ action: "head" }))
-      .head;
+    const until = (
+      await this.link.call<{ head: number }>({ action: "head", complete: true })
+    ).head;
     requirePeer(safe(until) && until >= head);
     for (const topic of topics) {
       let cursor = this.read<number>(topic) ?? 0;
@@ -332,6 +337,7 @@ export class Replica extends Records {
         cursor = page.cursor;
       }
     }
+    this.catalog.arrivals.peerComplete("home");
     this.write("updated", Date.now());
   }
   rescan() {
