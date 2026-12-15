@@ -10,54 +10,54 @@ export async function checkReadingControls(
   forward?: (port: number, enable: boolean) => void,
 ) {
   const site = await readingPreview("dist", true);
-  const use = (el: Locator) => (touch ? el.tap() : el.click());
+  const activate = (el: Locator) => (touch ? el.tap() : el.click());
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const rows = page.locator(".feed-entry");
   const settings = async () => {
-    await use(button("Open menu"));
-    await use(button("Application settings"));
+    await activate(button("Open menu"));
+    await activate(button("Application settings"));
     return page.getByLabel("Load more articles as I scroll");
   };
   try {
     forward?.(site.port, true);
     await pairPage(page, site);
     await expect(rows).toHaveCount(40);
-    await use(button("Open menu"));
-    await use(button("Essence preparation"));
+    await activate(button("Open menu"));
+    await activate(button("Essence preparation"));
     await expect(page.getByRole("dialog")).toContainText("35 of 46 articles");
     await expect(
       page.getByLabel("Prepare older articles as I read"),
     ).not.toBeChecked();
-    await use(button("Close dialog"));
-    await use(rows.first().locator(".entry-actions"));
-    await use(button("Archive"));
+    await activate(button("Close dialog"));
+    await activate(rows.first().locator(".entry-actions"));
+    await activate(button("Archive"));
     await expect(rows.first()).toContainText("reading the same book twice");
-    await use(button("Undo"));
+    await activate(button("Undo"));
     await expect(rows.first()).toContainText("uncovers a river");
-    await use(await settings());
-    await use(button("Close dialog"));
+    await activate(await settings());
+    await activate(button("Close dialog"));
     await page.reload();
     await expect(rows).toHaveCount(40);
     await expect(await settings()).not.toBeChecked();
-    await use(button("Close dialog"));
+    await activate(button("Close dialog"));
     const more = button("Show more articles");
     await more.scrollIntoViewIfNeeded();
     await expect(page.locator(".feed-screen[data-away]")).toBeVisible();
-    await use(more);
+    await activate(more);
     await expect(rows).toHaveCount(46);
     await expect(page.locator(".inbox-essence")).toHaveCount(35);
     await page.locator(".list-scroll").evaluate((el) => {
       el.scrollTop = 0;
     });
-    await use(await settings());
-    await use(button("Close dialog"));
+    await activate(await settings());
+    await activate(button("Close dialog"));
     // Reload retains the pages already read. Switch collections to try
     // automatic loading again from a fresh first page.
     await page.reload();
     await expect(rows).toHaveCount(46);
-    await use(button("Open menu"));
-    await use(page.getByRole("link", { name: "Unread", exact: true }));
+    await activate(button("Open menu"));
+    await activate(page.getByRole("link", { name: "Unread", exact: true }));
     await expect(rows).toHaveCount(40);
     await page.locator(".list-scroll").evaluate((el) => {
       el.scrollTop = el.scrollHeight;
