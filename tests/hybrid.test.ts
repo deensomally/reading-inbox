@@ -3,6 +3,11 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  defaultDepths,
+  setDepth,
+  type OptionalDepth,
+} from "../shared/reading-preferences.ts";
 import { essenceInventory } from "../service/essence-inventory.ts";
 import { preparationDefaults } from "../shared/preparation.ts";
 import { randomUUID } from "node:crypto";
@@ -821,6 +826,98 @@ it("rejects a delayed browser hint after a laptop withdrawal that has not yet be
   expect(laptop.mock.calls).toEqual([]);
 });
 
+function choose(m: typeof home, depth: OptionalDepth, enabled: boolean) {
+  const preferences = m.db.depths;
+  return preferences.exchange(
+    owner,
+    setDepth(preferences.read(owner), depth, enabled),
+  );
+}
+it("merges separate offline depth edits after restart and a lost handshake with no article edits or activation", async () => {
+  await pair();
+  await sync();
+  home.enable();
+  const install = home.ai.settings(owner);
+  offline = true;
+  choose(home, "brief", false);
+  choose(laptop, "understanding", true);
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeTruthy();
+  await laptop.app.close();
+  laptop = machine("laptop");
+  expect(laptop.db.depths.read(owner).understanding.enabled).toBe(true);
+  offline = false;
+  interrupt = (w) => w.action === "exchange" && w.op.action === "head";
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeTruthy();
+  interrupt = undefined;
+  await home.app.close();
+  home = machine("home");
+  await sync();
+  await sync();
+  const desired = {
+    brief: { enabled: false, clock: 1 },
+    understanding: { enabled: true, clock: 1 },
+  };
+  expect(home.db.depths.read(owner)).toEqual(desired);
+  expect(laptop.db.depths.read(owner)).toEqual(desired);
+  expect(home.db.depths.read("other")).toEqual(defaultDepths);
+  expect(home.ai.settings(owner)).toEqual(install);
+  expect(laptop.ai.settings(owner).enabled).toBe(false);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.mock.calls).toEqual([]);
+  choose(laptop, "brief", true);
+  choose(home, "understanding", false);
+  await sync();
+  expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+  expect(home.db.depths.read(owner)).toEqual({
+    brief: { enabled: true, clock: 2 },
+    understanding: { enabled: false, clock: 2 },
+  });
+}, 30000);
+
+it.each(["disabled", "changed interval", "lost reply"])(
+  "checks the laptop request clock with home before inference (%s)",
+  async (scenario) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    laptop.enable();
+    choose(home, "brief", false);
+    if (scenario === "changed interval") choose(home, "brief", true);
+    if (scenario === "lost reply")
+      interrupt = (w) => w.action === "exchange" && w.op.action === "claim";
+    const refused = await laptop.req("brief");
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe("depth_disabled");
+    expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+    expect(laptop.mock.calls).toEqual([]);
+    expect(home.mock.calls).toEqual([]);
+  },
+  30000,
+);
+
+it("cancels in-flight laptop generation and permits a new explicit request after re-enabling without waiting for an old claim", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  laptop.mock.data.change = () => {
+    choose(laptop, "brief", false);
+  };
+  expect((await laptop.req("brief")).json().error).toBe("depth_disabled");
+  expect(laptop.mock.calls).toEqual(["brief"]);
+  await sync();
+  expect((await home.req("brief")).json().error).toBe("depth_disabled");
+  choose(home, "brief", true);
+  await sync();
+  expect((await home.req("brief")).statusCode).toBe(200);
+  expect((await laptop.req("brief")).statusCode).toBe(200);
+  expect(home.mock.calls).toEqual(["brief", "review"]);
+  expect(laptop.mock.calls).toEqual(["brief"]);
+}, 30000);
+
 const issues = (count: number, start = 0) =>
   rss(
     Array.from({ length: count }, (_, i) => {
@@ -936,3 +1033,65 @@ it.each([true, false])(
   },
   30000,
 );
+
+it.each([true, false])(
+  "losing the claim acknowledgement reuses a home reading or renews the same claim (cached %s)",
+  async (cached) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    home.enable();
+    laptop.enable();
+    if (cached) expect((await home.req("brief")).statusCode).toBe(200);
+    for (const machine of [laptop, home]) {
+      choose(machine, "brief", false);
+      choose(machine, "brief", true);
+    }
+    let dropped = false;
+    interrupt = (w) => {
+      if (!dropped && w.action === "exchange" && w.op.action === "claim")
+        return (dropped = true);
+      return false;
+    };
+    expect((await laptop.req("brief")).statusCode).toBe(200);
+    expect(dropped).toBe(true);
+    expect(laptop.mock.calls).toEqual(cached ? [] : ["brief", "review"]);
+    expect(home.mock.calls).toEqual(cached ? ["brief", "review"] : []);
+  },
+  30000,
+);
+
+it("a separate profile cannot start a configured laptop's exchange by changing reading depths", async () => {
+  await pair();
+  await sync();
+  const count = packets.length;
+  const res = await laptop.app.inject({
+    method: "POST",
+    url: "/api/reading-depths",
+    headers: { authorization: "Bearer " + laptop.db.credential("other") },
+    payload: setDepth(defaultDepths, "understanding", true),
+  });
+  expect(res.statusCode).toBe(200);
+  expect(laptop.db.depths.read("other").understanding.enabled).toBe(true);
+  expect(laptop.rep.status().syncing).toBe(false);
+  expect(packets).toHaveLength(count);
+  expect(home.db.depths.read(owner)).toEqual(defaultDepths);
+}, 30000);
+
+it("checks a changed home preference after a lost handshake for a new unsynchronised laptop edition", async () => {
+  await pair();
+  await sync();
+  laptop.enable();
+  await laptop.poller.subscribe(owner, example);
+  expect(home.db.articles(owner, 1).items).toHaveLength(0);
+  choose(home, "brief", false);
+  let heads = 0;
+  interrupt = (w) =>
+    w.action === "exchange" && w.op.action === "head" && ++heads === 1;
+  const result = await laptop.req("brief");
+  expect(heads).toBe(2);
+  expect(result.json().error).toBe("depth_disabled");
+  expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.mock.calls).toEqual([]);
+}, 30000);

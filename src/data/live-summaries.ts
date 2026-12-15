@@ -1,3 +1,4 @@
+import { readDepths, syncDepths } from "./reading-preferences";
 import {
   acceptSnapshots,
   readingRequest,
@@ -21,8 +22,21 @@ export async function liveStageSummary(
   depth: Depth,
   offline: boolean,
   intent?: DepthIntent,
+  openedAt?: number,
 ): Promise<StageSummary> {
+  let clock = openedAt;
   async function permitted() {
+    if (depth !== "essence") {
+      const { choices } = await readDepths(db);
+      const current = choices[depth];
+      if (!current.enabled || (clock !== undefined && current.clock !== clock))
+        throw new ServiceError(
+          409,
+          "depth_disabled",
+          "Reading preferences changed. Return to Essence or Original.",
+        );
+      clock = current.clock;
+    }
     const current = await db.articles.get(a.id);
     if (
       !current ||
@@ -42,6 +56,10 @@ export async function liveStageSummary(
   let unavailable: ServiceError | undefined;
   if (!offline) {
     try {
+      if (depth !== "essence" && (await readDepths(db)).pending) {
+        await syncDepths(db, session);
+        await permitted();
+      }
       const { value: result, snapshot } = await readingRequest<StageSummary>(
         db,
         session,
@@ -49,6 +67,7 @@ export async function liveStageSummary(
         {
           revision: a.bodyHash,
           depth,
+          ...(clock !== undefined && { depthClock: clock }),
           ...(intent === "cached" && { cachedOnly: true }),
           ...(intent === "detail" && { moreDetail: true }),
         },

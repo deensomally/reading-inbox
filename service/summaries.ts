@@ -336,6 +336,7 @@ export class Summaries {
     revision: string,
     depth: Depth,
   ): Promise<StageSummary> {
+    this.catalog.depths.check(owner, depth);
     if (
       this.external &&
       (!this.externalFor ||
@@ -493,10 +494,12 @@ export class Summaries {
         "AI summaries are switched off. Enable them in Manage subscriptions.",
       );
     const a = this.source(owner, id, revision);
+    const access = this.catalog.depths.guard(owner, depth);
     const coverage = a.coverage as Coverage;
     const input = summaryInput(a.paragraphs, depth, coverage);
     const max = this.provider.maxOutputTokens;
     for (let attempt = 0; ; attempt++) {
+      access.check();
       this.source(owner, id, revision);
       const reservation = this.reserve(owner, key, input, pref.generation);
       if (reservation.hit) {
@@ -521,7 +524,12 @@ export class Summaries {
       let result: ProviderOutput;
       try {
         result = await Promise.race([
-          this.provider.generate(reservation.request!, controller.signal),
+          this.provider.generate(
+            reservation.request!,
+            access.signal
+              ? AbortSignal.any([controller.signal, access.signal])
+              : controller.signal,
+          ),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               controller.abort();
@@ -601,6 +609,7 @@ export class Summaries {
           micros: this.price(result.inputTokens, result.outputTokens),
         });
         try {
+          access.check();
           if (result.refused)
             throw blocked(
               "insufficient_evidence",

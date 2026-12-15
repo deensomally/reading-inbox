@@ -95,8 +95,8 @@ export function SummarySettings({
             {laptop
               ? "This laptop generates only when you request a reading."
               : "Use Essence preparation to manage new deliveries and reading ahead."}{" "}
-            Open a headline for Brief or choose Understanding for more detail.
-            Deeper readings are always on demand.
+            Choose reading depths in Application settings. Deeper readings are
+            always on demand.
           </p>
           <p>
             No paid requests. Pausing local generation keeps saved readings
@@ -152,10 +152,10 @@ export function SummarySettings({
               publisher passage or Original.
             </p>
             <p>
-              With paid AI on, new deliveries and revisions get an Essence while
-              the service runs. A new subscription’s first delivery counts too.
-              Older editions stay on demand. Brief and Understanding run when
-              selected on editions with enough distinct detail.
+              With paid AI on, the service prepares Essence for eligible new
+              articles and text revisions. The first batch from a subscription
+              or reactivation stays on demand. Choose optional reading depths in
+              Application settings.
             </p>
             <p>
               Standard API pricing used here is $1 per million input tokens and
@@ -167,8 +167,8 @@ export function SummarySettings({
           </>
         ) : (
           <p>
-            The running feed service prepares inbox Essences, newest articles
-            first. Opening a headline requests Brief.
+            The running feed service prepares eligible new Essences, newest
+            articles first. Choose reading depths in Application settings.
           </p>
         )}
         {settings && (

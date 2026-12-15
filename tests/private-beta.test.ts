@@ -1,3 +1,4 @@
+import { fullDepths } from "../shared/reading-preferences.ts";
 import { deliverUpdate } from "./ai/delivery.ts";
 import { spawnSync } from "node:child_process";
 import {
@@ -38,6 +39,7 @@ const owner = "local";
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "rb-personal-beta-"));
   db = new Catalog(join(dir, "feeds.sqlite"));
+  db.depths.exchange(owner, fullDepths);
   now = Date.UTC(2026, 11, 10);
 });
 afterEach(() => {

@@ -17,6 +17,7 @@ type Story = {
   paragraphs: string[];
   essence?: string;
   brief?: string;
+  understanding?: string[];
   excerpt?: boolean;
 };
 const stories: Story[] = [
@@ -28,6 +29,11 @@ const stories: Story[] = [
       "Opening a buried stretch of the Lark gave floodwater somewhere to go and made a neighbourhood cooler on summer afternoons.",
     brief:
       "For a century the Lark ran under a road in East Bracken. Engineers opened three blocks of the river and gave the water room to spread into a park. The first two summers brought cooler afternoons along the banks, although the city has yet to test the new floodplain in a severe storm.",
+    understanding: [
+      "East Bracken used to keep the Lark out of sight in a brick tunnel. Removing three blocks of road made space for a low park where rising water can spread through grass and reeds before reaching the streets.",
+      "The first two summers suggest a benefit on ordinary days. Afternoons along the banks were cooler than on nearby streets. How the park will handle a severe storm remains an open question.",
+      "The new footbridge has also become a meeting place for people counting swifts, a use the planners never anticipated.",
+    ],
     paragraphs: [
       "For a century, the Lark ran through a brick tunnel under East Bracken. Two years ago the city removed three blocks of road and opened the river to the sky again.",
       "The engineers designed a low park beside the channel. When water rises, the grass and reeds take the overflow before it reaches the streets.",
@@ -256,6 +262,15 @@ export async function readingPreview(directory = "dist", extended = false) {
           coverage: article.coverage,
           revision: article.revision,
           evidence: [s.brief ? [1, 2, 3] : [1, 2]],
+        });
+      if (s.understanding)
+        insert({
+          depth: "understanding",
+          engine: qwenEngine,
+          paragraphs: s.understanding,
+          coverage: article.coverage,
+          revision: article.revision,
+          evidence: [[1, 2], [3], [4]],
         });
       if (s.brief)
         insert({

@@ -1,3 +1,4 @@
+import { setReadingDepths } from "../reading/depths.ts";
 import { test, expect } from "@playwright/test";
 import { machines, verifyPixel } from "../owner/hybrid.ts";
 import { manage, pairPage } from "../owner/journey.ts";
@@ -28,6 +29,7 @@ test("laptop uses loopback Qwen with no internet, then returns a cached depth to
     const dialog = await manage(page);
     await expect(dialog).toContainText("Local Reading Box · Laptop");
     await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await setReadingDepths(page);
     // The laptop retains loopback access when Windows reports no internet.
     await page.route("**/*", (route) =>
       new URL(route.request().url()).hostname === "localhost"

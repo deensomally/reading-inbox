@@ -225,6 +225,7 @@ export function FeedPages({
   session,
   offline,
   personal,
+  brief,
   page,
   options,
   action,
@@ -239,6 +240,7 @@ export function FeedPages({
   session?: BrowserSession;
   offline: boolean;
   personal: boolean;
+  brief: boolean;
   page: Page;
   options: SearchOptions;
   action: EntryAction;
@@ -422,6 +424,7 @@ export function FeedPages({
             return (
               <FeedEntry
                 row={row}
+                brief={brief}
                 key={row.a.id}
                 collection={page.collection}
                 returnHeight={

@@ -5,6 +5,7 @@ import { rss, example } from "../feeds/publisher.ts";
 import { LocalQwen } from "../../service/local-qwen.ts";
 import { qwenEngine } from "../../shared/summary.ts";
 import { checkReadingControls } from "../reading/controls.ts";
+import { depthSettings } from "../reading/depths.ts";
 import { readingPreview } from "../reading/fixture.ts";
 import { pairPage, menu, manage, addFeed } from "../owner/journey.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
@@ -290,6 +291,10 @@ test("personal AI beta upgrades the released hybrid PWA with pairing, local acti
     await expect(page.getByLabel("New articles and revisions")).toBeChecked();
     await expect(page.getByLabel("Daily minutes")).toHaveValue("30");
     await close(page);
+    const depths = await depthSettings(page);
+    await expect(depths.brief).toBeChecked();
+    await expect(depths.understanding).not.toBeChecked();
+    await depths.close();
     await page.context().setOffline(true);
     await page.reload();
     await expect(entries(page).first()).toContainText(draft.point.text);

@@ -82,3 +82,74 @@ export async function checkReadingControls(
     await site.close();
   }
 }
+
+export async function checkReadingDepths(
+  page: Page,
+  touch: boolean,
+  forward?: (port: number, enable: boolean) => void,
+) {
+  const site = await readingPreview();
+  const activate = (el: Locator) => (touch ? el.tap() : el.click());
+  const rows = page.locator(".feed-entry");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const settings = async () => {
+    await activate(button("Open menu"));
+    await activate(button("Application settings"));
+  };
+  try {
+    forward?.(site.port, true);
+    await pairPage(page, site);
+    await expect(rows.first()).toContainText("uncovers a river");
+    const depths = page.getByRole("navigation", { name: "Reading depth" });
+    const choice = (name: string) =>
+      page.getByRole("checkbox", { name: "Enable " + name });
+    const brief = choice("Brief"),
+      understanding = choice("Understanding");
+    await settings();
+    await expect(brief).toBeChecked();
+    await expect(understanding).not.toBeChecked();
+    await activate(button("Close dialog"));
+    for (const [b, u, names] of [
+      [true, false, ["Essence", "Brief", "Original"]],
+      [false, false, ["Essence", "Original"]],
+      [false, true, ["Essence", "Understanding", "Original"]],
+      [true, true, ["Essence", "Brief", "Understanding", "Original"]],
+    ] as const) {
+      await settings();
+      for (const [el, enabled] of [
+        [brief, b],
+        [understanding, u],
+      ] as const) {
+        if ((await el.isChecked()) !== enabled) await activate(el);
+        await expect(el).toBeChecked({ checked: enabled });
+      }
+      await expect(page.locator(".depth-settings [role=status]")).toContainText(
+        "Shared with your paired readers",
+      );
+      await activate(button("Close dialog"));
+      await activate(rows.first().locator(".row-link"));
+      await expect(depths.getByRole("button")).toHaveText(
+        names.map((name, i) => String(i + 1) + name),
+      );
+      await expect(page.locator("#stage-name")).toHaveText(
+        b ? "Brief" : "Essence",
+      );
+      await expect(page.locator(".summary-text")).toContainText("Lark");
+      if (u) {
+        await activate(button("More detail"));
+        await expect(page.locator("#stage-name")).toHaveText("Understanding");
+        await expect(page.locator(".summary-text")).toContainText(
+          "counting swifts",
+        );
+      }
+      await expect(button("More detail")).toHaveCount(0);
+      await activate(button("Read original"));
+      await expect(page.locator(".original-body")).toContainText("footbridge");
+      await activate(button("Back to list"));
+    }
+  } finally {
+    forward?.(site.port, false);
+    await site.close();
+  }
+}

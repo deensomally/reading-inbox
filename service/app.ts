@@ -421,6 +421,19 @@ export function feedApp(
   const boot = randomUUID();
   let snapshot = 0;
   const order = () => boot + "/" + ++snapshot;
+  // Two booleans with independent clocks. Available to every authenticated
+  // browser, including standalone installations without article-state sync.
+  app.post("/api/reading-depths", { bodyLimit: 512 }, async (req) => {
+    const before = catalog.depths.read(req.installation);
+    const choices = catalog.depths.exchange(req.installation, req.body);
+    if (
+      replica?.laptop &&
+      req.installation === replica.owner &&
+      JSON.stringify(before) !== JSON.stringify(choices)
+    )
+      void replica.sync();
+    return choices;
+  });
   let index: ReturnType<typeof essenceIndex> | undefined;
   app.get<{ Querystring: { after?: string; since?: string } }>(
     "/api/essence-index",
@@ -482,6 +495,7 @@ export function feedApp(
       depth: Depth;
       cachedOnly?: boolean;
       moreDetail?: boolean;
+      depthClock?: number;
     };
   }>(
     "/api/articles/:id/summary",
@@ -496,6 +510,7 @@ export function feedApp(
             depth: { enum: summaryDepths },
             cachedOnly: { type: "boolean" },
             moreDetail: { type: "boolean" },
+            depthClock: { type: "integer", minimum: 0, maximum: 1_000_000_000 },
           },
         },
       },
@@ -503,6 +518,7 @@ export function feedApp(
     async (req, reply) => {
       requireSummaries();
       const { cachedOnly, moreDetail, revision, depth } = req.body;
+      catalog.depths.check(req.installation, depth, req.body.depthClock);
       if (cachedOnly && summaries instanceof Summaries)
         throw new FeedError(
           "cache_miss",

@@ -1,3 +1,4 @@
+import { setReadingDepths } from "../reading/depths.ts";
 import { betaEngine } from "../../shared/summary.ts";
 import { debianReview } from "../../shared/reviewed-article.ts";
 import { expect, type Page } from "@playwright/test";
@@ -69,6 +70,7 @@ export async function verifyPrivateBeta(
     await expect(dialog).toContainText("Paid personal beta enabled.");
     await dialog.getByRole("button", { name: "Close dialog" }).click();
 
+    await setReadingDepths(page);
     await page
       .getByRole("button", { name: "Actions for Inlet report" })
       .click();

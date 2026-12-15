@@ -1,3 +1,4 @@
+import { fullDepths } from "../shared/reading-preferences.ts";
 import { groundedVersion } from "../service/grounded-summary.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -42,6 +43,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "rb-ai-"));
   now = Date.UTC(2026, 10, 30);
   db = new Catalog(join(dir, "feeds.sqlite"));
+  db.depths.exchange("owner", fullDepths);
   poller = new Poller(db, { download: remote.download, now: () => now });
   remote.routes.set("/feed", { body: rss("") });
   feed = (await poller.subscribe("owner", example)).subscription.id;

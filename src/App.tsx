@@ -6,6 +6,7 @@ import {
   type DepthIntent,
 } from "../shared/summary";
 import { readableEdition } from "../shared/edition";
+import { depthEnabled, fullDepths } from "../shared/reading-preferences";
 import { usefulDepth } from "../shared/reading-depth";
 import {
   useEffect,
@@ -51,7 +52,7 @@ import { ArticleBody } from "./components/ArticleBody";
 
 import { LibraryActions } from "./components/LibraryActions";
 import { collect, LiveLibrary } from "./data/live-library";
-import { connections, BrowserSession } from "./data/connection";
+import { connections, BrowserSession, type Pairing } from "./data/connection";
 import { Subscriptions, useCollector } from "./components/Subscriptions";
 import { LibraryContext } from "./data/library-context";
 import {
@@ -140,6 +141,31 @@ function LiveWorkspace({ hash }: { hash: string }) {
     async () => (await connections.pairing.get("browser")) ?? null,
     [],
   );
+  if (pairing === undefined) return <OpeningLibrary />;
+  // Do not resolve a restored link using the unpaired store's defaults
+  // while the paired library's live queries are still opening.
+  return (
+    <SubscriptionWorkspace
+      key={pairing?.libraryId ?? "unpaired"}
+      pairing={pairing}
+      hash={hash}
+    />
+  );
+}
+function OpeningLibrary() {
+  return (
+    <main className="fallback" role="status">
+      Opening your subscriptions…
+    </main>
+  );
+}
+function SubscriptionWorkspace({
+  hash,
+  pairing,
+}: {
+  hash: string;
+  pairing: Pairing | null;
+}) {
   const session = useMemo(
     () => (pairing ? new BrowserSession(pairing) : undefined),
     [pairing],
@@ -157,12 +183,8 @@ function LiveWorkspace({ hash }: { hash: string }) {
     const engine = (mode ?? previous)?.engine;
     return engine ?? "standard";
   }, [library]);
-  if (pairing === undefined || mode === undefined)
-    return (
-      <main className="fallback" role="status">
-        Opening your subscriptions…
-      </main>
-    );
+  if (mode === undefined || !collector.depths.choices)
+    return <OpeningLibrary />;
   return (
     <Workspace
       key={library.name}
@@ -195,7 +217,7 @@ function Workspace({
     collection,
     id,
     stage: requested,
-    intent,
+    intent: requestedIntent,
     publisher,
     discussion,
   } = route(hash);
@@ -362,22 +384,32 @@ function Workspace({
         : undefined,
     [adaptive, article, id],
   );
-  const stage =
+  const depths = feeds?.collector.depths.choices ?? fullDepths;
+  const disabled =
+    live && !publisherPassagesOnly && !depthEnabled(depths, requested);
+  // A stale link or an active depth being turned off may display a saved
+  // Essence. It must not start a different inference as a side effect.
+  const intent = disabled ? "cached" : requestedIntent;
+  const recommended =
     !intent &&
     limitDepth &&
     requested !== "original" &&
     summaryDepths.indexOf(requested) > summaryDepths.indexOf(limitDepth)
       ? limitDepth
       : requested;
+  const stage =
+    disabled || (!publisherPassagesOnly && !depthEnabled(depths, recommended))
+      ? "essence"
+      : recommended;
   useEffect(() => {
     if (id && stage !== requested)
       navigate(
-        readerUrl(collection, id, stage, live),
+        readerUrl(collection, id, stage, live, intent),
         true,
         !!history.state?.fromList,
         history.state?.listContext,
       );
-  }, [collection, id, stage, requested, live]);
+  }, [collection, id, stage, requested, live, intent]);
   const ready = loaded && !!page;
   const rememberFeed = useCallback(() => {
     if (!list.current || location.hash !== hash || id || !live) return;
@@ -828,6 +860,7 @@ function Workspace({
               (current ? (
                 <Reader
                   key={current.a.id + "/" + (id ? stage : "preview")}
+                  depths={depths}
                   limitDepth={limitDepth}
                   intent={intent}
                   liveSummary={feeds?.collector.summary}

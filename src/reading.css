@@ -578,3 +578,74 @@
     height: 56px;
   }
 }
+
+.depth-settings {
+  border: 0;
+  padding: 0 0 0.4rem;
+  margin: 0.9rem 0;
+  min-width: 0;
+  border-bottom: 1px solid var(--rule);
+}
+.depth-settings legend {
+  padding: 0;
+  font: 500 1.35rem/1.25 var(--serif);
+  letter-spacing: -0.025em;
+}
+.depth-settings label {
+  display: flex;
+  gap: 1rem;
+  justify-content: space-between;
+  align-items: center;
+  padding-block: 0.65rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.depth-settings strong {
+  font-weight: 600;
+}
+.depth-settings small,
+.dialog-inner .depth-settings p {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin-top: 0.22rem;
+}
+.depth-settings input {
+  flex: none;
+  appearance: none;
+  width: 2.7rem;
+  height: 1.6rem;
+  margin: 0;
+  background: var(--muted);
+  border: 2px solid transparent;
+  border-radius: 1rem;
+  cursor: pointer;
+}
+.depth-settings input::before {
+  content: "";
+  display: block;
+  border-radius: 50%;
+  background: var(--linen);
+  height: 100%;
+  aspect-ratio: 1;
+}
+.depth-settings input:checked {
+  background: var(--accent);
+}
+.depth-settings input:checked::before {
+  margin-inline-start: auto;
+  background: var(--on-accent);
+}
+.depth-settings input:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .depth-settings input {
+    appearance: auto;
+  }
+  .depth-settings input::before {
+    display: none;
+  }
+}

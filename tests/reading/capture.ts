@@ -1,3 +1,4 @@
+import { setReadingDepths } from "./depths.ts";
 import { chromium } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -113,7 +114,31 @@ try {
         await button("Application settings").click();
         await snap("application-settings");
         await close();
+        for (const [brief, understanding, label] of [
+          [false, false, "essence-original"],
+          [false, true, "independent-understanding"],
+          [true, true, "full-depths"],
+        ] as const) {
+          await setReadingDepths(page, brief, understanding);
+          await page.locator(".row-link").first().click();
+          await page.locator(".summary-text p").first().waitFor();
+          if (understanding) {
+            await button("More detail").click();
+            await page
+              .getByRole("region", { name: "Understanding", exact: true })
+              .locator(".summary-text p")
+              .first()
+              .waitFor();
+          }
+          await snap(label);
+          await button("Back to list").click();
+        }
+        await setReadingDepths(page, true, false);
         await page.emulateMedia({ colorScheme: "light" });
+        await menu();
+        await button("Application settings").click();
+        await snap("depths-light");
+        await close();
       }
       if (!baseline) {
         await page.setViewportSize({ width: 360, height: 760 });

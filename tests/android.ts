@@ -7,7 +7,10 @@ import {
 import { recoverLegacy } from "./upgrade/recovery.ts";
 import { verifyPassageUpgrade } from "./upgrade/passages.ts";
 import { backupJourney } from "./archive/journey.ts";
-import { checkReadingControls } from "./reading/controls.ts";
+import {
+  checkReadingControls,
+  checkReadingDepths,
+} from "./reading/controls.ts";
 import { compareFeeds } from "./reading/performance.ts";
 import { largeLibrary } from "./search/journey.ts";
 import { verifyPortability } from "./opml/journey.ts";
@@ -203,6 +206,10 @@ try {
   const controls = await context.newPage();
   try {
     await checkReadingControls(controls, true, forward);
+    await checkReadingDepths(controls, true, forward);
+    console.log(
+      "Android four reading-depth configurations, cached readings and Original passed",
+    );
     console.log(
       "Android paired menu, availability, tap actions, Undo, manual and automatic loading passed",
     );

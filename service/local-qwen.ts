@@ -160,7 +160,9 @@ export class LocalQwen {
     intent?: DepthIntent,
     permit?: BackgroundPermit,
   ): Promise<StageSummary> {
+    const access = this.catalog.depths.guard(owner, depth);
     const current = () => {
+      access.check();
       const a = this.catalog.article(owner, id);
       checkSummarySource(
         a,
@@ -232,18 +234,25 @@ export class LocalQwen {
     const signal = AbortSignal.any([
       abort.signal,
       AbortSignal.timeout(180000),
+      ...(access.signal ? [access.signal] : []),
       ...(permit ? [permit.signal] : []),
     ]);
     const interrupted = () =>
-      permit?.signal.aborted && permit.signal.reason instanceof FeedError
-        ? permit.signal.reason
-        : abort.signal.aborted
-          ? new FeedError("cancelled", "Local generation was interrupted.", 409)
-          : new FeedError(
-              "provider_timeout",
-              "Local Qwen timed out. Try again or read Original.",
-              503,
-            );
+      access.signal?.aborted
+        ? access.signal.reason
+        : permit?.signal.aborted && permit.signal.reason instanceof FeedError
+          ? permit.signal.reason
+          : abort.signal.aborted
+            ? new FeedError(
+                "cancelled",
+                "Local generation was interrupted.",
+                409,
+              )
+            : new FeedError(
+                "provider_timeout",
+                "Local Qwen timed out. Try again or read Original.",
+                503,
+              );
     const guard = () => {
       if (signal.aborted) throw interrupted();
       const latest = current();

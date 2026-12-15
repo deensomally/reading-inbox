@@ -1,3 +1,4 @@
+import { setReadingDepths } from "../reading/depths.ts";
 import { test, expect } from "@playwright/test";
 import { verifySummaryUpgrade, verifyInboxUpgrade } from "../upgrade/summaries";
 import { subscriptionUpgradePreview } from "../upgrade/preview";
@@ -29,6 +30,7 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
       if (r.url().endsWith("/summary")) calls.push(r.postDataJSON().depth);
     });
     await pairPage(page, site);
+    await setReadingDepths(page);
     await addFeed(page, site.testSource, "Field reports");
     await site.deliverJournal(edition);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
@@ -149,6 +151,7 @@ test("measures first and cached reading-depth opens on the paired local service"
     });
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
+    await setReadingDepths(page);
     for (const pass of ["first-open", "cached"]) {
       const times: Record<string, number[]> = {};
       for (const id of ids) {

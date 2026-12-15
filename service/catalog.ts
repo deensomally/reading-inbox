@@ -1,3 +1,4 @@
+import { ReadingPreferencesStore } from "./reading-preferences.ts";
 import {
   Arrivals,
   changedText,
@@ -184,6 +185,7 @@ export function retainedEdition(
 export class Catalog {
   readonly db: DatabaseSync;
   readonly arrivals: Arrivals;
+  readonly depths = new ReadingPreferencesStore(this);
   private statements = new Map<string, StatementSync>();
   private key: Buffer;
   constructor(path: string) {

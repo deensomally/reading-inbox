@@ -4,6 +4,7 @@ import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
 import { rss } from "../feeds/publisher.ts";
+import { setReadingDepths } from "../reading/depths.ts";
 import { draft, localFixture } from "../ai/qwen-fixture.ts";
 
 const tailnet = { host: "desk.private-lab.ts.net", login: "owner@example.com" };
@@ -164,6 +165,19 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await check(page);
     await expect(page.locator(".row-link")).not.toHaveAccessibleName(/Saved/);
     await expect(page.locator(".row-link")).toContainText("Inlet report");
+    await setReadingDepths(laptop, false, true);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator(".row-link")).toHaveAttribute("href", /essence$/);
+    await setReadingDepths(page, true, false);
+    await laptop.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(laptop.locator(".row-link")).toHaveAttribute("href", /brief$/);
+    await laptop.locator(".row-link").click();
+    await expect(laptop.locator(".summary-text")).toContainText(
+      draft.meaning.text,
+    );
+    await expect(laptop.locator(".depth-nav")).not.toContainText(
+      "Understanding",
+    );
     expect(fixture.calls).toEqual(["essence", "review", "brief", "review"]);
     expect(site.catalog().db.prepare("SELECT * FROM ai_usage").all()).toEqual(
       [],

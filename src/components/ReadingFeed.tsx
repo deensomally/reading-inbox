@@ -380,6 +380,9 @@ export function ReadingFeed({
             restore={() => restore(true)}
             session={collector.session}
             personal={feeds.personalBeta}
+            brief={
+              publisherPassagesOnly || !!collector.depths.choices?.brief.enabled
+            }
             offline={disconnected || publisherPassagesOnly}
             options={options}
             resize={resize}

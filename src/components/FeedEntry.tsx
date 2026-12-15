@@ -23,6 +23,7 @@ type Touch = {
 
 export const FeedEntry = memo(function FeedEntry({
   row,
+  brief,
   essence,
   collection,
   showLength,
@@ -30,6 +31,7 @@ export const FeedEntry = memo(function FeedEntry({
   action,
 }: {
   row: Row;
+  brief: boolean;
   essence?: StageSummary;
   collection: Collection;
   showLength: boolean;
@@ -135,7 +137,7 @@ export const FeedEntry = memo(function FeedEntry({
         <a
           id={"row-" + a.id}
           className="row-link"
-          href={readerUrl(collection, a.id, "brief", true)}
+          href={readerUrl(collection, a.id, brief ? "brief" : "essence", true)}
         >
           <h2>{a.title}</h2>
           {essence && (

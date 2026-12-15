@@ -1,3 +1,4 @@
+import { optionalDepths } from "../../shared/reading-preferences";
 import { useState } from "react";
 import {
   Archive,
@@ -79,6 +80,43 @@ export function ReadingMenu({
   if (panel === "settings")
     return (
       <Dialog key={panel} title="Application settings" onClose={close}>
+        {paired && c.depths.choices && !publisherPassagesOnly && (
+          <fieldset className="depth-settings">
+            <legend>Reading depths</legend>
+            <p>
+              Choose the summaries you can open alongside Essence and Original.
+            </p>
+            {optionalDepths.map((depth) => {
+              const name = depth === "brief" ? "Brief" : "Understanding";
+              return (
+                <label key={depth}>
+                  <span>
+                    <strong>Enable {name}</strong>
+                    <small id={"about-" + depth}>
+                      {depth === "brief"
+                        ? "A short account of the main points and why they matter."
+                        : "A closer look at the argument, evidence and caveats. This can take longer."}
+                    </small>
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label={"Enable " + name}
+                    aria-describedby={"about-" + depth}
+                    checked={c.depths.choices![depth].enabled}
+                    onChange={(e) => c.depths.change(depth, e.target.checked)}
+                  />
+                </label>
+              );
+            })}
+            <p role="status">
+              {c.depths.error
+                ? "Couldn’t save the change. Try again."
+                : c.depths.pending
+                  ? "Saved here. Waiting to sync."
+                  : "Shared with your paired readers. AI activation and Essence preparation are separate."}
+            </p>
+          </fieldset>
+        )}
         <label className="group-filter">
           <input
             type="checkbox"
@@ -91,10 +129,6 @@ export function ReadingMenu({
           Swipe right to save or left to archive. Hold a headline or choose its
           date for actions, including Read Original. With a keyboard use Tab or
           Shift + F10. Press Ctrl + Z or ⌘ + Z while Undo is visible.
-        </p>
-        <p>
-          Opening a headline shows the next useful reading depth. Check
-          generated readings against the supporting passages in the article.
         </p>
         <a
           className="plain library-switch"
@@ -122,7 +156,7 @@ export function ReadingMenu({
               ? "Waiting to reconnect. Your changes stay on this device."
               : c.busy
                 ? "Checking for deliveries…"
-                : c.pendingReading
+                : c.pendingReading || c.depths.pending
                   ? "Reading changes waiting to sync."
                   : c.waitingForArticle
                     ? "Waiting for matching articles."
@@ -232,7 +266,7 @@ export function ReadingMenu({
               ? "Offline"
               : c.status || c.readingIssue
                 ? "Check"
-                : c.pendingReading
+                : c.pendingReading || c.depths.pending
                   ? "Pending"
                   : ""}
           </small>

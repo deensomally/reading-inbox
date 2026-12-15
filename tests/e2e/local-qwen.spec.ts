@@ -1,4 +1,5 @@
 import { rss } from "../feeds/publisher.ts";
+import { setReadingDepths } from "../reading/depths.ts";
 import { test, expect } from "@playwright/test";
 import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
@@ -23,6 +24,7 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     await dialog.getByRole("button", { name: "Save local settings" }).click();
     await expect(dialog.getByText("Local generation is on.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await setReadingDepths(page);
     await addFeed(page, site.testSource, "Field reports");
     expect(fixture.calls).toEqual([]);
     await site.deliverJournal(fixtureFeed());

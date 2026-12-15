@@ -1,3 +1,4 @@
+import { setReadingDepths } from "../reading/depths.ts";
 import { expect, type Page } from "@playwright/test";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
 import { rss } from "../feeds/publisher.ts";
@@ -42,6 +43,7 @@ export async function verifySummaryUpgrade(
   const dialog = await manage(page);
   await dialog.getByRole("button", { name: "Check for deliveries" }).click();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await setReadingDepths(page);
   await page.getByRole("button", { name: "Actions for Canal survey" }).click();
   await page
     .getByRole("link", { name: "Read original of Canal survey" })
