@@ -28,6 +28,7 @@
     "test:e2e": "playwright test",
     "test:ai-eligibility": "node tests/feeds/ai-eligibility.ts",
     "ai:evaluate": "node --experimental-strip-types --experimental-sqlite evaluation/run.ts",
+    "essence:report": "node --experimental-strip-types --experimental-sqlite service/essence-report.ts",
     "ai:diagnostics": "node --experimental-strip-types --experimental-sqlite service/diagnostic-cli.ts",
     "ai:billing": "node --experimental-strip-types --experimental-sqlite service/billing.ts"
   },

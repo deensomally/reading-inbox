@@ -1,3 +1,4 @@
+import { preparationRoutes } from "./preparation-api.ts";
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
 import { EssenceQueue } from "./essence-queue.ts";
 import { Summaries, type AIOptions } from "./summaries.ts";
@@ -192,6 +193,8 @@ export function feedApp(
       );
     req.installation = installation;
   });
+  if (essences?.preparation)
+    preparationRoutes(app, catalog, essences.preparation, replica, options.now);
   if (replica) {
     if (!replica.laptop)
       app.post<{ Body: Wire }>(
@@ -407,6 +410,36 @@ export function feedApp(
       );
     },
   );
+  // The optional Essence-only filter must work beyond the currently visible
+  // rows. Page through cache IDs only, then use the same edition checks as the
+  // ordinary inbox. Never use this route to request new work.
+  app.get<{ Querystring: { after?: string } }>(
+    "/api/essence-index",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { after: { type: "string", maxLength: 80 } },
+        },
+      },
+    },
+    async (req) => {
+      const rows = catalog.db
+        .prepare(
+          `SELECT DISTINCT c.article_id id FROM ai_cache c
+      JOIN articles a ON a.id=c.article_id JOIN feeds f ON f.id=a.feed_id
+      WHERE f.owner=? AND c.article_id>? AND json_extract(c.result,'$.depth')='essence'
+      ORDER BY c.article_id LIMIT 65`,
+        )
+        .all(req.installation, req.query.after ?? "");
+      const ids = rows.slice(0, 64).map((r) => String(r.id));
+      return {
+        items: essences?.previews(req.installation, ids) ?? [],
+        after: rows.length > 64 ? ids.at(-1) : undefined,
+      };
+    },
+  );
   app.post<{ Body: { ids: string[] } }>(
     "/api/inbox-essences",
     {
@@ -426,35 +459,7 @@ export function feedApp(
       },
     },
     async (req) => {
-      const previews = essences?.previews(req.installation, req.body.ids) ?? [];
-      if ((!options.tailnet && !replica) || !(summaries instanceof LocalQwen))
-        return previews;
-      // Opening an older article can cache an Essence without ever creating
-      // a queue preview. Let the other browser discover it without generation.
-      const ready = new Set(previews.map((p) => p.id));
-      const cached = catalog.db
-        .prepare(`SELECT c.revision FROM ai_cache c JOIN articles a ON a.id=c.article_id JOIN feeds f ON a.feed_id=f.id
-         WHERE f.owner=? AND c.article_id=? AND json_extract(c.result,'$.depth')='essence' LIMIT 1`);
-      for (const id of new Set(req.body.ids)) {
-        if (ready.has(id)) continue;
-        const row = cached.get(req.installation, id);
-        if (!row) continue;
-        try {
-          const summary = await summaries.request(
-            req.installation,
-            id,
-            String(row.revision),
-            "essence",
-            false,
-            "cached",
-          );
-          previews.push({ id, summary });
-        } catch (error) {
-          if (!(error instanceof FeedError)) throw error;
-          // An obsolete or restricted reading must never supply the inbox.
-        }
-      }
-      return previews;
+      return essences?.previews(req.installation, req.body.ids) ?? [];
     },
   );
   app.post<{

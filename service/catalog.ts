@@ -136,6 +136,43 @@ CREATE INDEX deliveries ON changes(feed_id,seq);
 CREATE INDEX revisions ON changes(article_id,seq);
 PRAGMA user_version=1;`;
 
+// The offline diagnostic can read the same effective edition without opening a
+// writable catalog, applying migrations or obtaining the installation key.
+export function retainedEdition(
+  feed: Record<string, unknown>,
+  body: string,
+  page?: { metadata: string; body: string | null },
+) {
+  const data = JSON.parse(body);
+  const article = {
+    ...feed,
+    ...(Array.isArray(data) ? { paragraphs: data } : data),
+    ...(page && JSON.parse(page.metadata)),
+    ...(page?.body && JSON.parse(page.body)),
+  };
+  if (
+    article.policyVersion === 2 &&
+    article.permissions.externalReviewable === undefined &&
+    article.provenance &&
+    !article.pageUrl &&
+    !article.withdrawn &&
+    article.permissions.retain &&
+    article.permissions.copy &&
+    !article.useLimits?.copy &&
+    !article.useLimits?.externalAI
+  ) {
+    // Older syndicated editions retain their private body and recorded use
+    // limits. Only derive local eligibility here. Page headers need a fresh check.
+    article.permissions.summarise = privateUses(
+      true,
+      article.license,
+      "",
+      article.paragraphs.join(" "),
+    ).summarise;
+  }
+  return article;
+}
+
 export class Catalog {
   readonly db: DatabaseSync;
   private statements = new Map<string, StatementSync>();
@@ -976,40 +1013,11 @@ export class Catalog {
     const portableId = digest(
       JSON.stringify([sourceRef, row.first_alias ?? id]),
     );
-    const data = JSON.parse(row.body);
     const page = this.one<{ metadata: string; body: string | null }>(
       "SELECT metadata,body FROM page_editions WHERE article_id=?",
       id,
     );
-    const article = {
-      ...feed,
-      sourceRef,
-      portableId,
-      ...(Array.isArray(data) ? { paragraphs: data } : data),
-      ...(page && JSON.parse(page.metadata)),
-      ...(page?.body && JSON.parse(page.body)),
-    };
-    if (
-      article.policyVersion === 2 &&
-      article.permissions.externalReviewable === undefined &&
-      article.provenance &&
-      !article.pageUrl &&
-      !article.withdrawn &&
-      article.permissions.retain &&
-      article.permissions.copy &&
-      !article.useLimits?.copy &&
-      !article.useLimits?.externalAI
-    ) {
-      // Older syndicated editions retain their private body and recorded use
-      // limits. Only derive local eligibility here. Page headers need a fresh check.
-      article.permissions.summarise = privateUses(
-        true,
-        article.license,
-        "",
-        article.paragraphs.join(" "),
-      ).summarise;
-    }
-    return article;
+    return { ...retainedEdition(feed, row.body, page), sourceRef, portableId };
   }
   pageGone(id: string) {
     // A changed feed edition invalidates this page row in the same transaction.

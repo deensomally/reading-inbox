@@ -1,3 +1,9 @@
+import { validateDemand, type Preparation } from "./preparation.ts";
+import type {
+  Demand,
+  PreparationHint,
+  PreparedWindow,
+} from "../shared/preparation.ts";
 import { topics, type Topic, type Config } from "./replica-log.ts";
 import { Records, requirePeer, uuid, type Item } from "./replica-records.ts";
 import { Link, type Send, type Wire, maxBytes } from "./replica-link.ts";
@@ -9,6 +15,8 @@ import { summaryDepths, type Depth } from "../shared/summary.ts";
 
 export type Operation =
   | { action: "head" }
+  | { action: "window-hint" }
+  | { action: "prepare"; demand: Demand }
   | { action: "pull"; topic: Topic; cursor: number; until: number }
   | { action: "push"; topic: Topic; items: Item[] }
   | { action: "refresh"; id: string }
@@ -21,6 +29,7 @@ const resource = (topic: Topic) => (topic === "feed" ? "feed" : "article");
 
 export class Replica extends Records {
   readonly link: Link;
+  preparation?: Preparation;
   private timer?: ReturnType<typeof setInterval>;
   private active?: Promise<void>;
   private issue?: string;
@@ -148,9 +157,51 @@ export class Replica extends Records {
       .run(echo, id);
     return { id, seq };
   }
+  async windowHint() {
+    return this.link.call<PreparationHint>({ action: "window-hint" }, 4000);
+  }
+  async forwardWindow(input: Demand): Promise<PreparedWindow> {
+    validateDemand(input);
+    // Never put a transient reading window in the durable outbox. An old,
+    // disconnected or revoked peer cannot replay yesterday's reading intent.
+    const mapped = input.editions.flatMap(({ id, revision }, index) => {
+      const ref = this.remote("article", id);
+      if (!ref.base || ref.base !== revision) return [];
+      return [{ index, id: ref.id, revision: ref.base }];
+    });
+    const answer = await this.link.call<PreparedWindow>(
+      {
+        action: "prepare",
+        demand: {
+          view: input.view,
+          extend: input.extend,
+          editions: mapped.map(({ id, revision }) => ({ id, revision })),
+        },
+      },
+      5000,
+    );
+    requirePeer(
+      Array.isArray(answer?.positions) &&
+        answer.positions.length <= mapped.length,
+    );
+    return {
+      positions: answer.positions.map((n) => {
+        requirePeer(safe(n) && n < mapped.length);
+        return mapped[n].index;
+      }),
+    };
+  }
   serve(message: Wire) {
     return this.link.accept(message, (op, client) => {
       if (op.action === "head") return { head: this.head() };
+      if (op.action === "window-hint" || op.action === "prepare") {
+        const prep = this.preparation;
+        if (!prep || this.laptop)
+          throw new FeedError("unsupported", "Preparation unavailable.", 409);
+        return op.action === "window-hint"
+          ? prep.hint(this.owner)
+          : prep.demand(this.owner, op.demand);
+      }
       if (op.action === "claim") {
         requirePeer(uuid(op.id) && summaryDepths.includes(op.depth));
         const article = this.catalog.article(this.owner, op.id);

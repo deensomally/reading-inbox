@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { preparationDefaults } from "../shared/preparation.ts";
 import { randomUUID } from "node:crypto";
 import { Catalog } from "../service/catalog.ts";
 import { feedApp } from "../service/app.ts";
@@ -685,4 +686,87 @@ it("does not allow an offline revision to undo a storage ban and keeps browser p
       })
     ).statusCode,
   ).toBe(200);
+}, 30000);
+it("forwards bounded laptop demand to home without a second worker, then replicates a reviewed Essence", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  const prep = home.rep.preparation!;
+  prep.configure(owner, { ...preparationDefaults, history: true });
+  const a = laptop.a();
+  const message = {
+    view: randomUUID(),
+    extend: false,
+    editions: [{ id: a.id, revision: a.revision }],
+  };
+  const request = (payload: object) =>
+    laptop.app.inject({
+      method: "POST",
+      url: "/api/preparation/window",
+      headers: laptop.admin,
+      payload,
+    });
+  expect(
+    (
+      await laptop.app.inject({
+        headers: laptop.admin,
+        url: "/api/preparation/window",
+      })
+    ).json(),
+  ).toMatchObject({ active: true, initial: 50, batch: 25 });
+  expect(
+    (
+      await laptop.app.inject({
+        method: "POST",
+        headers: laptop.admin,
+        url: "/api/preparation",
+        payload: preparationDefaults,
+      })
+    ).statusCode,
+  ).toBe(403);
+  packets = [];
+  expect((await request(message)).json()).toEqual({ positions: [0] });
+  expect(packets.join("")).toContain('"action":"prepare"');
+  expect(packets.join("")).not.toContain(source[0]);
+  // Another paired reader sees the same edition. Both demands share one job.
+  await prep.demand(owner, { ...message, view: randomUUID() });
+  await laptop.rep.preparation!.work();
+  expect(laptop.mock.calls).toEqual([]);
+  await prep.work();
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  await sync();
+  await sync();
+  const previews = await laptop.app.inject({
+    method: "POST",
+    url: "/api/inbox-essences",
+    headers: laptop.admin,
+    payload: { ids: [a.id] },
+  });
+  expect(previews.json()).toMatchObject([
+    {
+      id: a.id,
+      summary: { depth: "essence", evidence: [[1, 2]], revision: a.revision },
+    },
+  ]);
+  expect(
+    (
+      await laptop.app.inject({
+        url: "/api/essence-index",
+        headers: laptop.admin,
+      })
+    ).json().items,
+  ).toEqual(previews.json());
+  expect((await laptop.req("essence", true)).statusCode).toBe(200);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.rep.status().pending).toBe(0);
+  offline = true;
+  await expect(laptop.rep.forwardWindow(message)).rejects.toThrow();
+  expect(laptop.rep.pending()).toBe(0);
+  await laptop.rep.preparation!.work();
+  expect(laptop.mock.calls).toEqual([]);
+  offline = false;
+  await sync();
+  expect(home.mock.calls).toHaveLength(2);
 }, 30000);

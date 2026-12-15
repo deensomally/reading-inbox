@@ -1,0 +1,571 @@
+import { it, beforeEach, afterEach, expect } from "vitest";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
+import { Catalog } from "../service/catalog.ts";
+import { EssenceQueue } from "../service/essence-queue.ts";
+import { LocalQwen } from "../service/local-qwen.ts";
+import { parseFeed } from "../service/parser.ts";
+import { essenceInventory } from "../service/essence-inventory.ts";
+import { leaseTime, stopped, used } from "../service/preparation-store.ts";
+import { feedApp } from "../service/app.ts";
+import { ReadingSync } from "../service/reading-sync.ts";
+import { preparationDefaults, type Demand } from "../shared/preparation.ts";
+import { qwenEngine } from "../shared/summary.ts";
+import { localFixture } from "./ai/qwen-fixture.ts";
+import { source } from "./ai/terra-fixture.ts";
+import { example, rss } from "./feeds/publisher.ts";
+
+const owner = "local";
+let folder: string, db: Catalog, now: number, view: string;
+const path = () => join(folder, "feeds.sqlite");
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "reading-window-"));
+  db = new Catalog(path());
+  now = Date.UTC(2026, 6, 8, 12);
+  view = randomUUID();
+});
+afterEach(() => {
+  db.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+function restart() {
+  db.close();
+  db = new Catalog(path());
+}
+function deliver(count: number, start = 0, text = source, rights = "") {
+  const items = Array.from({ length: count }, (_, i) => {
+    const n = start + i;
+    return `<item><guid>inlet${n}</guid><title>Inlet report ${n}</title><link>/inlet${n}</link><author>June Bell</author><description><![CDATA[${text.map((t) => "<p>" + t + "</p>").join("")}]]></description></item>`;
+  }).join("");
+  const edition = {
+    url: example,
+    aliases: [example],
+    etag: null,
+    modified: null,
+    freshness: null,
+    noStore: false,
+    parsed: parseFeed(
+      rss(items, rights ? "<copyright>" + rights + "</copyright>" : ""),
+      example,
+    ),
+  };
+  const feed = db.find(owner, example);
+  if (feed) db.commit(db.claim(owner, feed.id, now, true)!, edition, now, 0);
+  else db.subscribe(owner, edition, now, 0);
+  const rows = db.db.prepare(
+    "SELECT id,revision FROM articles WHERE json_extract(metadata,'$.title')=?",
+  );
+  return Array.from(
+    { length: count },
+    (_, i) =>
+      rows.get("Inlet report " + (i + start)) as {
+        id: string;
+        revision: string;
+      },
+  );
+}
+const work = (transport?: typeof fetch) => {
+  const fixture = localFixture();
+  const ai = new LocalQwen(db, transport ?? fixture.transport);
+  const queue = new EssenceQueue(db, ai, () => now),
+    prep = queue.preparation!;
+  return {
+    ...fixture,
+    ai,
+    queue,
+    prep,
+    enable: () => ai.configure(owner, true, 0, qwenEngine),
+  };
+};
+const history = { ...preparationDefaults, history: true };
+const demand = (editions: Demand["editions"], extend = false) => ({
+  view,
+  editions,
+  extend,
+});
+const inspect = () => essenceInventory(db.db, owner, now);
+const run = async (queue: EssenceQueue, n: number) => {
+  for (let i = 0; i < n; i++) await queue.tick();
+};
+it("covers the first 50 eligible unread editions in reading order, counts cache hits and then only 25 more", async () => {
+  const entries = deliver(90).reverse();
+  const reading = new ReadingSync(db);
+  const { prep, enable, ai, queue, calls } = work();
+  enable();
+  await expect(prep.demand(owner, demand(entries))).resolves.toEqual({
+    positions: [],
+  });
+  await queue.tick();
+  expect(calls).toHaveLength(0);
+  reading.exchange(owner, {
+    cursor: 0,
+    updates: [
+      {
+        articleId: entries[0].id,
+        edit: {
+          field: "progress",
+          opened: true,
+          publisherOpened: false,
+          clock: 1,
+          op: randomUUID(),
+          at: now,
+        },
+      },
+    ],
+  });
+  await ai.request(owner, entries[1].id, entries[1].revision, "essence");
+  prep.configure(owner, history);
+  expect((await prep.demand(owner, demand(entries))).positions).toEqual(
+    Array.from({ length: 50 }, (_, i) => i + 1),
+  );
+  await queue.tick();
+  expect(queue.previews(owner, [entries[2].id])).toHaveLength(1);
+  await run(queue, 55);
+  expect(calls).toHaveLength(100);
+  expect((await inspect()).status).toMatchObject({
+    accepted: 50,
+    queued: 0,
+    eligibleMissing: 40,
+  });
+  expect(
+    (await prep.demand(owner, demand(entries.slice(51), true))).positions,
+  ).toHaveLength(25);
+  await run(queue, 31);
+  expect(calls).toHaveLength(150);
+  expect((await inspect()).status.accepted).toBe(75);
+  expect(calls.every((c) => c === "essence" || c === "review")).toBe(true);
+});
+it("bounds overlapping readers and gives new deliveries priority, then expires idle work after restart", async () => {
+  const articles = deliver(15);
+  const { prep, enable, queue } = work();
+  enable();
+  prep.configure(owner, { ...history, initial: 4, batch: 2 });
+  await Promise.all([
+    prep.demand(owner, demand(articles)),
+    prep.demand(owner, { ...demand(articles), view: randomUUID() }),
+  ]);
+  expect((await inspect()).status.queued).toBe(4);
+  now += 31000;
+  const [fresh] = deliver(1, 30);
+  await queue.tick();
+  expect(queue.previews(owner, [fresh.id])).toHaveLength(1);
+  await queue.tick();
+  expect(queue.previews(owner, [articles[0].id])).toHaveLength(1);
+  for (let i = 0; i < 10; i++) {
+    now += 1;
+    await prep.demand(owner, {
+      ...demand(articles.slice(i)),
+      view: randomUUID(),
+    });
+  }
+  expect((await inspect()).status.queued).toBeLessThanOrEqual(6);
+  restart();
+  const resumed = work();
+  await resumed.queue.tick();
+  expect(resumed.calls).toEqual(["essence", "review"]);
+  now += 16 * 60000;
+  await run(resumed.queue, 6);
+  expect(resumed.calls).toHaveLength(2);
+  expect((await inspect()).status.queued).toBe(0);
+});
+it("charges actual generation, shortening, source review and failed attempts but no queue delay or foreground work", async () => {
+  const fake = localFixture();
+  const { prep, enable, queue, ai } = work(async (url, init) => {
+    const r = await fake.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 10000;
+    return r;
+  });
+  enable();
+  prep.configure(owner, { ...history, minutes: 1 });
+  const rows = deliver(3);
+  fake.data.point.text =
+    "The water readings recorded by the two gauges at the inlet on Monday were higher and one possible explanation for what these two instruments recorded at the inlet is the wind because the day on which the readings were taken was unusually windy.";
+  fake.data.edit = {
+    focus: "High readings",
+    text: "Wind may explain Monday's higher readings.",
+  };
+  now += 600000;
+  await queue.tick();
+  expect(fake.calls).toEqual(["essence", "edit", "review"]);
+  expect(used(db.db, now)).toBe(30000);
+  fake.data.review = { overall: "uncertain" };
+  now += 50000;
+  await queue.tick();
+  const inventory = await inspect();
+  expect(inventory.measured).toMatchObject({
+    attempts: 2,
+    meanGenerationMs: 10000,
+    meanReviewMs: 10000,
+    meanShortenMs: 10000,
+  });
+  expect(inventory.status).toMatchObject({
+    spentMs: 60000,
+    remainingMs: 0,
+    failed: 0,
+    queued: 2,
+  });
+  expect(inventory.missing.daily_allowance).toBe(2);
+  expect(inventory.status.estimatedMs).toBeUndefined();
+  const before = fake.calls.length;
+  await queue.tick();
+  expect(fake.calls).toHaveLength(before);
+  fake.data.review = undefined;
+  await ai.request(owner, rows[0].id, rows[0].revision, "brief");
+  expect(fake.calls.slice(-2)).toEqual(["brief", "review"]);
+  expect(used(db.db, now)).toBe(60000);
+  prep.configure(owner, { ...history, paused: true, minutes: 1 });
+  restart();
+  const resumed = work();
+  resumed.prep.configure(owner, { ...history, minutes: 1 });
+  await resumed.queue.tick();
+  expect(resumed.calls).toEqual([]);
+  now += 86400000;
+  await resumed.queue.tick();
+  expect(resumed.calls).toEqual(["essence", "review"]);
+});
+it("counts failed verification, does not retry an unchanged refusal and releases the next revision", async () => {
+  const model = localFixture();
+  const { prep, enable, queue } = work(async (url, init) => {
+    const r = await model.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 1700;
+    return r;
+  });
+  const rows = deliver(1);
+  enable();
+  prep.configure(owner, history);
+  model.data.review = { overall: "uncertain" };
+  await prep.demand(owner, demand(rows));
+  await queue.tick();
+  expect((await inspect()).status).toMatchObject({
+    failed: 1,
+    spentMs: 3400,
+    accepted: 0,
+  });
+  for (let i = 0; i < 3; i++) {
+    now += 86400000;
+    expect((await prep.demand(owner, demand(rows))).positions).toEqual([]);
+    await queue.tick();
+  }
+  expect(model.calls).toHaveLength(2);
+  model.data.review = undefined;
+  deliver(1, 0, [...source, "A second observation is pending."]);
+  await queue.tick();
+  expect((await inspect()).status).toMatchObject({ failed: 0, accepted: 1 });
+});
+it("backs off temporary Ollama failures, stops after four tries across restarts and leaves explicit reading usable", async () => {
+  let count = 0;
+  const offline = async () => {
+    count++;
+    throw Error("Ollama stopped");
+  };
+  const w = work(offline);
+  w.enable();
+  const [a] = deliver(1);
+  for (const seconds of [30, 60, 120, 240]) {
+    const { queue } = work(offline);
+    await queue.tick();
+    now += seconds * 1000 - 1;
+    await queue.tick();
+    now++;
+    restart();
+  }
+  await work(offline).queue.tick();
+  expect(count).toBe(4);
+  expect(
+    db.db.prepare("SELECT attempts,due,lease FROM essence_jobs").get(),
+  ).toEqual({ attempts: 4, due: stopped, lease: null });
+  const reader = work();
+  expect(
+    (await reader.ai.request(owner, a.id, a.revision, "essence")).depth,
+  ).toEqual("essence");
+  expect(reader.calls).toEqual(["essence", "review"]);
+  expect((await inspect()).status).toMatchObject({ failed: 0, accepted: 1 });
+});
+it("cancels background processing on pause, retains its elapsed time and refuses late output", async () => {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const fake = localFixture();
+  const { prep, enable, queue } = work(async (url, init) => {
+    const res = await fake.transport(url, init);
+    if (fake.calls.length === 1) {
+      entered.resolve();
+      await release.promise;
+    }
+    return res;
+  });
+  enable();
+  const [a] = deliver(1);
+  const pending = queue.tick();
+  await entered.promise;
+  now += 2300;
+  expect((await inspect()).status.processing).toBe(1);
+  prep.configure(owner, { ...history, paused: true });
+  await pending;
+  release.resolve();
+  now += 40000;
+  await queue.tick();
+  expect(used(db.db, now)).toBe(2300);
+  expect(queue.previews(owner, [a.id])).toHaveLength(0);
+  expect(fake.calls).toEqual(["essence"]);
+  prep.configure(owner, history);
+  await queue.tick();
+  expect(queue.previews(owner, [a.id])).toHaveLength(1);
+});
+it("stops history while out of schedule, unopened demand cannot survive a newer edition or rights loss", async () => {
+  const [a, b] = deliver(2);
+  const { prep, enable, queue, calls } = work();
+  enable();
+  const start = (new Date(now).getHours() + 1) % 24;
+  prep.configure(owner, {
+    ...history,
+    hours: { start, end: (start + 1) % 24 },
+  });
+  expect(prep.hint(owner).active).toBe(false);
+  now += 3600000;
+  expect(prep.hint(owner).active).toBe(true);
+  await prep.demand(owner, demand([a, b]));
+  now += 35000;
+  deliver(2, 0, source, "No AI inference");
+  expect((await prep.demand(owner, demand([a, b]))).positions).toEqual([]);
+  await run(queue, 4);
+  expect(calls).toEqual([]);
+  expect((await inspect()).status.excluded.permission).toBe(2);
+});
+it("uses a single durable worker lease and recovers after an interruption without billing downtime", async () => {
+  const w = work();
+  w.enable();
+  deliver(2);
+  db.db
+    .prepare("INSERT INTO preparation_worker VALUES(1,?,'stale',?)")
+    .run(owner, now + leaseTime);
+  db.db
+    .prepare(
+      "UPDATE essence_jobs SET lease='stale',due=? WHERE article_id=(SELECT article_id FROM essence_jobs LIMIT 1)",
+    )
+    .run(now + leaseTime);
+  db.db
+    .prepare("INSERT INTO preparation_days VALUES(?,?)")
+    .run(Math.floor(now / 86400000), 7100);
+  restart();
+  const a = work(),
+    b = work();
+  await a.queue.tick();
+  expect(a.calls).toEqual([]);
+  now += leaseTime;
+  await Promise.all([a.queue.tick(), b.queue.tick()]);
+  expect([...a.calls, ...b.calls]).toEqual(["essence", "review"]);
+  await b.queue.tick();
+  expect((await inspect()).status).toMatchObject({
+    accepted: 2,
+    spentMs: 7100,
+  });
+});
+it("excludes backlog cohorts and partial days and reads current edition availability with a read-only connection", async () => {
+  const [a, b] = deliver(2);
+  const { prep, enable, ai } = work();
+  enable();
+  prep.configure(owner, { ...history, fresh: false });
+  await ai.request(owner, a.id, a.revision, "essence");
+  await ai.request(owner, b.id, b.revision, "brief");
+  now += 86400000;
+  deliver(1, 3, ["What might the gauges tell us?"]);
+  now += 86400000;
+  deliver(1, 4, [...source, "Weather conditions. ".repeat(2600)]);
+  now += 86400000;
+  deliver(1, 5);
+  now += 86400000;
+  const ro = new DatabaseSync(path(), { readOnly: true });
+  try {
+    const before = ro.prepare("PRAGMA data_version").get();
+    const x = await essenceInventory(ro, owner, now, [
+      "Inlet report 3",
+      "Inlet report 0",
+      "unmatched",
+    ]);
+    expect(x.status).toMatchObject({
+      total: 5,
+      accepted: 1,
+      eligibleMissing: 2,
+      excluded: { length: 1, evidence: 1 },
+    });
+    expect(x.arrivals).toMatchObject({
+      fullDays: 3,
+      excludedInitial: 2,
+      perDay: 1,
+      eligiblePerDay: 0.33,
+    });
+    expect(x.measured).toBeNull();
+    expect(x.matches).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ match: 1, reason: "evidence" }),
+        expect.objectContaining({ match: 2, reason: "accepted" }),
+      ]),
+    );
+    expect(JSON.stringify(x)).not.toContain("Inlet report");
+    expect(ro.prepare("PRAGMA data_version").get()).toEqual(before);
+  } finally {
+    ro.close();
+  }
+});
+it("runs the offline diagnostic on a previous release without migrations or disclosing titles", () => {
+  deliver(2);
+  const run = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "service/essence-report.ts", "--match"],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        READING_BOX_PROFILE: owner,
+        READING_BOX_DATA_DIR: folder,
+      },
+      input: "Inlet report 0\nunknown term\n\n",
+    },
+  );
+  expect(run.status, run.stderr).toBe(0);
+  expect(run.stdout).not.toContain("Inlet report 0");
+  expect(JSON.parse(run.stdout)).toMatchObject({
+    titleMatches: [1, 0],
+    status: { total: 2, eligible: 2, accepted: 0 },
+  });
+  expect(
+    db.db
+      .prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'preparation_%'")
+      .all(),
+  ).toEqual([]);
+});
+it("requires authentication and rejects unsupported settings, foreign editions and unbounded or malformed input", async () => {
+  const [a] = deliver(1);
+  const { app } = feedApp(db, {
+    localQwen: { transport: localFixture().transport },
+    now: () => now,
+  });
+  const headers = { authorization: "Bearer " + db.credential(owner) };
+  const post = (payload: object, suffix = "") =>
+    app.inject({
+      method: "POST",
+      headers,
+      url: "/api/preparation" + suffix,
+      payload,
+    });
+  try {
+    expect((await app.inject({ url: "/api/preparation" })).statusCode).toEqual(
+      401,
+    );
+    expect((await post({ ...history, minutes: 0 })).statusCode).toBe(400);
+    expect((await post({ ...history, batch: 51 })).statusCode).toBe(400);
+    expect(
+      (await post({ ...history, hours: { start: 9, end: 9 } })).statusCode,
+    ).toBe(400);
+    expect((await post({ ...history, model: "external" })).statusCode).toBe(
+      400,
+    );
+    expect((await post(history)).statusCode).toBe(200);
+    expect((await post(demand([a]), "/window")).json().positions).toEqual([]);
+    new LocalQwen(db).configure(owner, true, 0, qwenEngine);
+    expect((await post(demand(Array(241).fill(a)), "/window")).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await post({ ...demand([a]), search: "sensitive" }, "/window"))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await post(demand([{ ...a, id: randomUUID() }, a, a]), "/window")
+      ).json(),
+    ).toEqual({ positions: [1] });
+    expect(
+      (await app.inject({ url: "/api/preparation", headers })).json(),
+    ).toMatchObject({ queued: 1, total: 1 });
+    expect(
+      (
+        await app.inject({
+          url: "/api/preparation",
+          headers: { authorization: "Bearer " + db.credential("other") },
+        })
+      ).json().total,
+    ).toBe(0);
+  } finally {
+    await app.close();
+    db = new Catalog(path());
+  }
+});
+
+it("reuses a foreground join when background time runs out and does not retry an explicit refusal automatically", async () => {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const model = localFixture();
+  const { ai, enable, queue, prep } = work(async (url, init) => {
+    const r = await model.transport(url, init);
+    if (model.calls.length === 1) {
+      entered.resolve();
+      await release.promise;
+    }
+    return r;
+  });
+  enable();
+  prep.configure(owner, { ...history, minutes: 1 });
+  const [a] = deliver(1);
+  const tick = queue.tick();
+  await entered.promise;
+  now += 56000;
+  const explicit = ai.request(owner, a.id, a.revision, "essence");
+  now += 10000;
+  release.resolve();
+  expect((await explicit).depth).toBe("essence");
+  await tick;
+  expect(model.calls).toEqual(["essence", "review"]);
+  expect(used(db.db, now)).toBe(56000);
+  model.data.review = { overall: "uncertain" };
+  const [b] = deliver(1, 2);
+  await expect(
+    ai.request(owner, b.id, b.revision, "essence"),
+  ).rejects.toBeInstanceOf(Error);
+  await queue.tick();
+  expect((await inspect()).status.failed).toBe(1);
+  expect(model.calls).toHaveLength(4);
+  expect(used(db.db, now)).toBe(56000);
+});
+
+it("cancels an obsolete history view, but not work still needed by an overlapping reader", async () => {
+  const articles = deliver(5);
+  const model = localFixture();
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const { enable, queue, prep } = work(async (url, init) => {
+    const r = await model.transport(url, init);
+    if (model.calls.length === 1) {
+      entered.resolve();
+      await release.promise;
+    }
+    return r;
+  });
+  enable();
+  prep.configure(owner, { ...history, initial: 1, batch: 1 });
+  await prep.demand(owner, demand(articles));
+  const tick = queue.tick();
+  await entered.promise;
+  await prep.demand(owner, demand(articles.slice(1)));
+  release.resolve();
+  await tick;
+  expect(model.calls).toEqual(["essence"]);
+  await prep.demand(owner, {
+    ...demand(articles.slice(1)),
+    view: randomUUID(),
+  });
+  await prep.demand(owner, demand([]));
+  await queue.tick();
+  expect(
+    queue
+      .previews(
+        owner,
+        articles.map((a) => a.id),
+      )
+      .map((a) => a.id),
+  ).toEqual([articles[1].id]);
+});
