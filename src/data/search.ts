@@ -61,6 +61,7 @@ export interface SearchOptions {
   read: "any" | "unread" | "opened";
   saved: boolean;
   archived: boolean;
+  essence: boolean;
   sort: keyof typeof sortOptions;
   grouped: boolean;
 }
@@ -71,10 +72,14 @@ export const defaults: SearchOptions = {
   read: "any",
   saved: false,
   archived: false,
+  essence: false,
   sort: "newest",
   grouped: false,
 };
 export function filtered(o: SearchOptions) {
+  return o.essence || acrossLibrary(o);
+}
+export function acrossLibrary(o: SearchOptions) {
   return !!(
     o.text.trim() ||
     o.publication ||
@@ -110,6 +115,7 @@ export function buildCatalog(
     opened: new Set<string>(),
     saved: new Set<string>(),
     archived: new Set<string>(),
+    essence: new Set<string>(),
   };
   let inboxUnread = 0;
   for (let a of articles) {
@@ -180,7 +186,8 @@ export function candidates(
   if (collection === "Unread") sets.push(c.status.unarchived, c.status.unread);
   if (collection === "Saved" || o.saved) sets.push(c.status.saved);
   if (collection === "Archive" || o.archived) sets.push(c.status.archived);
-  if (collection === "Inbox" && !filtered(o) && !prospective)
+  if (o.essence) sets.push(c.status.essence);
+  if (collection === "Inbox" && !acrossLibrary(o) && !prospective)
     sets.push(c.status.unarchived);
   if (o.read !== "any") sets.push(c.status[o.read]);
   if (o.publication) sets.push(c.publications.get(o.publication) ?? new Set());

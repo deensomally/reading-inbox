@@ -1,0 +1,201 @@
+import { useEffect, useRef, type RefObject } from "react";
+import type { BrowserSession } from "./connection";
+import {
+  candidates,
+  type SearchCatalog,
+  type SearchOptions,
+  type Row,
+} from "./search";
+import type { Collection } from "./model";
+import {
+  candidateLimit,
+  windowLifetime,
+  type PreparationHint,
+  type PreparedWindow,
+  type Demand,
+} from "../../shared/preparation";
+
+export type ReadingView = {
+  catalog: SearchCatalog;
+  ordered: Row[];
+  collection: Collection;
+  options: SearchOptions;
+  terms: Set<string>[];
+  expanded?: Set<string>;
+};
+type Horizon = { ids: string[]; until: number };
+type Direction = 1 | -1;
+
+// Work from the same complete ordered matches used for paging. In particular,
+// never assume adjacent database rows belong in a publication or search.
+export function nextWindow(
+  view: ReadingView,
+  anchor: string,
+  direction: Direction,
+  previous?: Horizon,
+) {
+  const { catalog, ordered, collection, options, terms, expanded } = view;
+  const at = ordered.findIndex((row) => row.a.id === anchor);
+  if (at < 0) return;
+  const ids = candidates(catalog, collection, options, terms);
+  let start = at;
+  const positions = new Map(previous?.ids.map((id, i) => [id, i]));
+  const prior = previous
+    ? ordered.flatMap((r, i) => (positions.has(r.a.id) ? [i] : []))
+    : [];
+  if (prior.length) {
+    const edge = direction === 1 ? prior.at(-1)! : prior[0];
+    const near = Math.floor(prior.length * 0.2);
+    if (
+      direction === 1 ? at < prior[prior.length - 1 - near] : at > prior[near]
+    )
+      return;
+    start = direction === 1 ? Math.max(at, edge + 1) : Math.min(at, edge - 1);
+  }
+  const editions: Demand["editions"] = [],
+    local: string[] = [];
+  for (
+    let i = start;
+    i >= 0 && i < ordered.length && editions.length < candidateLimit;
+    i += direction
+  ) {
+    const { a, s } = ordered[i];
+    if (
+      !ids.has(a.id) ||
+      s.opened ||
+      (expanded && !expanded.has(a.publication)) ||
+      !a.summarySource ||
+      !a.summaryRevision ||
+      !a.editionCoverage
+    )
+      continue;
+    editions.push({ id: a.summarySource, revision: a.summaryRevision });
+    local.push(a.id);
+  }
+  if (editions.length || !prior.length)
+    return { editions, local, extend: !!prior.length };
+}
+function visibleId(el: HTMLElement) {
+  const bounds = el.getBoundingClientRect();
+  for (const row of el.querySelectorAll<HTMLElement>("[data-article-id]")) {
+    const rect = row.getBoundingClientRect();
+    if (rect.top >= bounds.bottom) break;
+    if (rect.bottom > bounds.top + Math.min(70, bounds.height / 3))
+      return row.dataset.articleId;
+  }
+}
+export const settleMs = 1500;
+export function useReadingWindow(
+  pane: RefObject<HTMLDivElement | null>,
+  session: BrowserSession | undefined,
+  view: ReadingView | undefined,
+  active: boolean,
+) {
+  const latest = useRef(view);
+  useEffect(() => {
+    latest.current = view;
+  }, [view]);
+  const scope =
+    view &&
+    JSON.stringify([
+      view.collection,
+      view.options,
+      view.expanded && [...view.expanded],
+    ]);
+  const horizon = useRef<(Horizon & { scope: string }) | undefined>(undefined);
+  const tab = useRef("");
+  useEffect(() => {
+    const el = pane.current;
+    if (!active || !session || !el || !scope) return;
+    if (!tab.current) tab.current = crypto.randomUUID();
+    let timeout: number,
+      closed = false,
+      epoch = 0,
+      lastTop = el.scrollTop,
+      direction: Direction = 1;
+    let hint: PreparationHint | undefined,
+      expires = 0,
+      gestureUntil = 0;
+    const available = () =>
+      !closed && !document.hidden && !document.querySelector("dialog[open]");
+    async function settle() {
+      const ticket = epoch;
+      if (!available()) return;
+      try {
+        if (!hint || Date.now() >= expires) {
+          hint = await session!.request<PreparationHint>("preparation/window");
+          expires = Date.now() + 60000;
+        }
+        const current = latest.current;
+        if (!hint.active || !current || !available() || ticket !== epoch)
+          return;
+        const anchor = visibleId(el!);
+        if (!anchor) return;
+        const previous = horizon.current;
+        const prior =
+          previous && previous.scope === scope && previous.until > Date.now()
+            ? previous
+            : undefined;
+        const plan = nextWindow(current, anchor, prior ? direction : 1, prior);
+        if (!plan) return;
+        const { local, ...input } = plan;
+        const result = await session!.request<PreparedWindow>(
+          "preparation/window",
+          "POST",
+          { view: tab.current, ...input },
+        );
+        if (closed || !result.positions.length) return;
+        const ids = result.positions.map((i) => local[i]).filter(Boolean);
+        if (prior && plan.extend) ids.push(...prior.ids.slice(0, hint.initial));
+        horizon.current = {
+          ids,
+          scope: scope!,
+          until: Date.now() + windowLifetime,
+        };
+      } catch {
+        /* Reading never depends on the home connection. */
+      }
+    }
+    const schedule = () => {
+      epoch++;
+      clearTimeout(timeout);
+      if (!document.hidden) timeout = window.setTimeout(settle, settleMs);
+    };
+    const gesture = () => {
+      gestureUntil = performance.now() + 2000;
+    };
+    const scroll = () => {
+      if (performance.now() > gestureUntil) return;
+      const delta = el.scrollTop - lastTop;
+      if (Math.abs(delta) > 12) {
+        direction = delta > 0 ? 1 : -1;
+        lastTop = el.scrollTop;
+      }
+      schedule();
+    };
+    const changed = () => {
+      horizon.current = undefined;
+      expires = 0;
+      schedule();
+    };
+    schedule();
+    for (const event of ["wheel", "touchmove", "pointerdown", "keydown"])
+      el.addEventListener(event, gesture, { passive: true });
+    el.addEventListener("scroll", scroll, { passive: true });
+    document.addEventListener("visibilitychange", schedule);
+    document.addEventListener("close", schedule, true);
+    window.addEventListener("preparationchange", changed);
+    window.addEventListener("online", schedule);
+    return () => {
+      closed = true;
+      clearTimeout(timeout);
+      for (const event of ["wheel", "touchmove", "pointerdown", "keydown"])
+        el.removeEventListener(event, gesture);
+      el.removeEventListener("scroll", scroll);
+      document.removeEventListener("visibilitychange", schedule);
+      document.removeEventListener("close", schedule, true);
+      window.removeEventListener("preparationchange", changed);
+      window.removeEventListener("online", schedule);
+    };
+  }, [active, scope, session, pane]);
+}

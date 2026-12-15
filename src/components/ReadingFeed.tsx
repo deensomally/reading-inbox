@@ -1,0 +1,363 @@
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
+import { ArrowDownWideNarrow, BookOpen, Menu, Search, X } from "lucide-react";
+import {
+  type Row,
+  type SearchCatalog,
+  type SearchOptions,
+  acrossLibrary,
+  candidates,
+  pageSize,
+  defaults,
+  filtered,
+  type resultPage,
+} from "../data/search";
+import { useReadingWindow } from "../data/reading-window";
+import { listUrl, navigate, type ListPosition } from "../navigation";
+import { publisherPassagesOnly } from "../data/verbatim";
+import { ReadingMenu, type Feeds } from "./ReadingMenu";
+import { InboxControls, SortOrder } from "./InboxControls";
+import { useArticleActions } from "./ArticleActions";
+import { FeedPages, moveTo } from "./FeedPages";
+
+function automaticPages() {
+  try {
+    return localStorage.getItem("reading-box.load-more") !== "manual";
+  } catch {
+    return true;
+  }
+}
+export function ReadingFeed({
+  feeds,
+  pane,
+  options,
+  catalog,
+  ordered,
+  terms,
+  page,
+  resize,
+  change,
+  clear,
+  actions,
+  manage,
+  offline,
+  position,
+  openOriginal,
+  children,
+}: {
+  feeds: Feeds;
+  pane: RefObject<HTMLDivElement | null>;
+  options: SearchOptions;
+  catalog: SearchCatalog;
+  ordered: Row[];
+  terms: Set<string>[];
+  page: ReturnType<typeof resultPage>;
+  resize: (size: number, name?: string) => void;
+  change: (patch: Partial<SearchOptions>) => void;
+  clear: () => void;
+  actions: () => void;
+  manage: () => void;
+  offline: boolean;
+  position?: ListPosition;
+  openOriginal: (id: string) => void;
+  children?: ReactNode;
+}) {
+  const collection = page.collection;
+  const [menu, setMenu] = useState(false);
+  const [automatic, setAutomatic] = useState(automaticPages);
+  const [search, setSearch] = useState(position?.search ?? false);
+  const bar = useRef<HTMLElement>(null),
+    menuButton = useRef<HTMLButtonElement>(null),
+    searchButton = useRef<HTMLButtonElement>(null);
+  const { library, collector, local } = feeds;
+  const disconnected = offline && !collector.onLaptop;
+  const { action, actions: articleActions } = useArticleActions(
+    library,
+    catalog,
+    collection,
+    openOriginal,
+  );
+  const active = page.text === options.text;
+  const custom =
+    filtered(options) || options.sort !== defaults.sort || options.grouped;
+  useReadingWindow(
+    pane,
+    collector.session,
+    {
+      catalog,
+      ordered,
+      options,
+      terms,
+      collection,
+      expanded: options.grouped
+        ? new Set(page.groups.filter((g) => g.limit).map((g) => g.name))
+        : undefined,
+    },
+    local &&
+      active &&
+      !options.essence &&
+      !disconnected &&
+      !publisherPassagesOnly &&
+      !menu,
+  );
+  function reveal() {
+    pane.current?.parentElement?.removeAttribute("data-away");
+  }
+  function toggleSearch() {
+    reveal();
+    setSearch(!search);
+    if (search) searchButton.current?.focus({ preventScroll: true });
+    else
+      requestAnimationFrame(() =>
+        bar.current?.querySelector("input")?.focus({ preventScroll: true }),
+      );
+  }
+  useLayoutEffect(() => {
+    const header = bar.current!,
+      el = pane.current!;
+    const measure = () =>
+      el.style.setProperty("--feed-inset", header.offsetHeight + "px");
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [pane, search]);
+  function revealArticle(id: string) {
+    const name = options.grouped
+      ? catalog.rows.get(id)?.a.publication
+      : undefined;
+    const group =
+      name !== undefined ? page.groups.find((g) => g.name === name) : undefined;
+    const loaded = group ?? page;
+    if (
+      !active ||
+      loaded.rows.length >= loaded.total ||
+      (options.grouped && !group?.limit)
+    )
+      return false;
+    const ids = candidates(catalog, collection, options, terms);
+    if (!ids.has(id)) return false;
+    let index = 0;
+    for (const { a } of ordered) {
+      if (a.id === id) break;
+      if ((name === undefined || a.publication === name) && ids.has(a.id))
+        index++;
+    }
+    const size = pageSize * Math.ceil((index + 16) / pageSize);
+    if (size <= loaded.rows.length) return false;
+    resize(size, name);
+    return true;
+  }
+  const initial = useRef(position);
+  useLayoutEffect(() => {
+    const el = pane.current!,
+      saved = initial.current;
+    if (!saved) return;
+    el.parentElement!.toggleAttribute("data-away", saved.hidden);
+    if (!moveTo(el, saved.anchor)) {
+      if (revealArticle(saved.focus)) return;
+      el.scrollTop = saved.top;
+      el.dataset.adjusted = String(el.scrollTop);
+    }
+    (
+      document.getElementById("row-" + saved.focus) ?? menuButton.current
+    )?.focus({ preventScroll: true });
+    initial.current = undefined;
+  });
+  useLayoutEffect(() => {
+    const el = pane.current!,
+      container = el.parentElement!;
+    let top = el.scrollTop,
+      travel = 0;
+    const scroll = () => {
+      const y = Math.max(0, el.scrollTop),
+        delta = y - top;
+      top = y;
+      const adjusted = el.dataset.adjusted;
+      if (adjusted) {
+        delete el.dataset.adjusted;
+        if (Math.abs(Number(adjusted) - y) < 1) {
+          travel = 0;
+          return;
+        }
+      }
+      if (y < 4 || bar.current?.matches(":focus-within:has(:focus-visible)")) {
+        container.removeAttribute("data-away");
+        travel = 0;
+        return;
+      }
+      if (!delta) return;
+      travel = Math.sign(travel) === Math.sign(delta) ? travel + delta : delta;
+      if (travel > 48 && y > (bar.current?.offsetHeight ?? 56)) {
+        container.setAttribute("data-away", "");
+        travel = 0;
+      } else if (travel < -22) {
+        container.removeAttribute("data-away");
+        travel = 0;
+      }
+    };
+    el.addEventListener("scroll", scroll, { passive: true });
+    return () => el.removeEventListener("scroll", scroll);
+  }, [pane]);
+
+  const close = () => {
+    setMenu(false);
+    menuButton.current?.focus({ preventScroll: true });
+  };
+  return (
+    <section className="feed-screen" aria-label={collection + " articles"}>
+      <header
+        ref={bar}
+        className="reading-bar"
+        onFocus={reveal}
+        onKeyDown={(e) => {
+          if (
+            e.key === "Escape" &&
+            search &&
+            !document.querySelector("dialog[open]")
+          )
+            toggleSearch();
+        }}
+      >
+        <div className="reading-bar-line">
+          <button
+            className="icon-btn"
+            ref={menuButton}
+            aria-label="Open menu"
+            aria-haspopup="dialog"
+            onClick={() => setMenu(true)}
+          >
+            <Menu />
+          </button>
+          <h1>
+            <BookOpen aria-hidden="true" />
+            Reading Box
+          </h1>
+          <button
+            ref={searchButton}
+            className={"icon-btn" + (custom ? " narrowed" : "")}
+            aria-label={search ? "Close search" : "Search and filter"}
+            aria-expanded={search}
+            onClick={toggleSearch}
+          >
+            {search ? <X /> : <Search />}
+          </button>
+        </div>
+        {search && (
+          <div className="reading-search">
+            <InboxControls
+              live={!publisherPassagesOnly}
+              catalog={catalog}
+              options={options}
+              terms={terms}
+              change={change}
+              clear={clear}
+              collection={collection}
+              total={page.total}
+            />
+            <div className="list-meta">
+              <span>
+                <span
+                  className="count"
+                  role="status"
+                  aria-label={
+                    page.text
+                      ? page.total +
+                        (page.total === 1 ? " match for " : " matches for ") +
+                        page.text
+                      : page.total + " articles"
+                  }
+                >
+                  {page.total}
+                </span>
+                {collection === "Inbox" && acrossLibrary(options)
+                  ? " across your library"
+                  : " in " + collection}
+              </span>
+              <div className="quick-sort">
+                <ArrowDownWideNarrow aria-hidden="true" />
+                <SortOrder sort={options.sort} change={change} />
+              </div>
+            </div>
+          </div>
+        )}
+      </header>
+      <div
+        ref={pane}
+        className="list-scroll"
+        aria-label={collection}
+        role="region"
+        tabIndex={0}
+        aria-busy={!active}
+      >
+        <div className="feed-column">
+          {!search && (custom || collection !== "Inbox") && (
+            <div className="feed-context">
+              <button onClick={toggleSearch}>
+                {options.publication || collection} ·{" "}
+                {page.total.toLocaleString()}
+                {custom && !options.publication ? " results" : ""}
+              </button>
+              {custom && <button onClick={clear}>Clear all filters</button>}
+            </div>
+          )}
+          <FeedPages
+            key={JSON.stringify([collection, { ...options, text: page.text }])}
+            page={page}
+            pane={pane}
+            library={library}
+            action={action}
+            position={position}
+            session={collector.session}
+            offline={disconnected || publisherPassagesOnly}
+            options={options}
+            resize={resize}
+            reveal={revealArticle}
+            automatic={automatic}
+          />
+          {children}
+        </div>
+      </div>
+      {menu && (
+        <ReadingMenu
+          feeds={feeds}
+          collection={collection}
+          catalog={catalog}
+          close={close}
+          actions={() => {
+            close();
+            if (active) actions();
+          }}
+          manage={() => {
+            close();
+            manage();
+          }}
+          select={(target, publication) => {
+            close();
+            change({ ...defaults, publication: publication ?? "" });
+            setSearch(false);
+            if (target !== collection) navigate(listUrl(target, true));
+          }}
+          automatic={automatic}
+          setAutomatic={(value) => {
+            setAutomatic(value);
+            try {
+              localStorage.setItem(
+                "reading-box.load-more",
+                value ? "auto" : "manual",
+              );
+            } catch {
+              /* Available for this session. */
+            }
+          }}
+        />
+      )}
+      {articleActions}
+    </section>
+  );
+}

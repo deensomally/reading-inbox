@@ -1,15 +1,18 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 export function Dialog({
   title,
   onClose,
   children,
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -18,7 +21,8 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      aria-labelledby="dialog-title"
+      aria-labelledby={id}
+      className={className}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -29,7 +33,7 @@ export function Dialog({
     >
       <div className="dialog-inner">
         <div className="dialog-head">
-          <h2 id="dialog-title">{title}</h2>
+          <h2 id={id}>{title}</h2>
           <button
             className="icon-btn"
             aria-label="Close dialog"

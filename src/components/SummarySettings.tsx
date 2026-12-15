@@ -10,9 +10,11 @@ import type { LiveLibrary } from "../data/live-library";
 export function SummarySettings({
   session,
   laptop,
+  expanded,
   library,
 }: {
   session: BrowserSession;
+  expanded?: boolean;
   laptop?: boolean;
   library: LiveLibrary;
 }) {
@@ -56,6 +58,7 @@ export function SummarySettings({
           (agreed || settings.enabled) && { approval: betaPolicy }),
       });
       setSettings(s);
+      if (s.localQwen) window.dispatchEvent(new Event("preparationchange"));
       setAgreed(false);
       setMessage(
         s.localQwen
@@ -78,7 +81,7 @@ export function SummarySettings({
   }
   if (settings?.localQwen)
     return (
-      <details className="discussion">
+      <details className="discussion" open={expanded}>
         <summary>AI summary settings</summary>
         <div>
           <h3>Local Qwen · Experimental</h3>
@@ -91,9 +94,9 @@ export function SummarySettings({
           <p>
             {laptop
               ? "This laptop generates only when you request a reading."
-              : "New permitted deliveries get an Essence in the background."}{" "}
+              : "Use Essence preparation to manage new deliveries and reading ahead."}{" "}
             Open a headline for Brief or choose Understanding for more detail.
-            Earlier deliveries stay on demand.
+            Deeper readings are always on demand.
           </p>
           <p>
             No paid requests. Pausing local generation keeps saved readings
@@ -132,7 +135,7 @@ export function SummarySettings({
       </details>
     );
   return (
-    <details className="discussion">
+    <details className="discussion" open={expanded}>
       <summary>AI summary settings</summary>
       <div>
         {settings?.beta ? (

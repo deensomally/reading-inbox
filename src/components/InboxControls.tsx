@@ -46,7 +46,9 @@ export function InboxControls({
   terms,
   collection,
   total,
+  live = false,
 }: {
+  live?: boolean;
   options: SearchOptions;
   change: (o: Partial<SearchOptions>) => void;
   clear: () => void;
@@ -157,6 +159,16 @@ export function InboxControls({
                 Archived only
               </label>
             </div>
+            {live && (
+              <label className="group-filter">
+                <input
+                  type="checkbox"
+                  checked={!!options.essence}
+                  onChange={(e) => change({ essence: e.target.checked })}
+                />
+                Only articles with an Essence
+              </label>
+            )}
             <div>
               <label htmlFor="filter-sort-order">Sort order</label>
               <SortOrder

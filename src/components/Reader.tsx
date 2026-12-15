@@ -554,6 +554,12 @@ export function Reader({
                 </>
               )}
               <span>{dateLabel(a, true)}</span>
+              {live && offline && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="offline">Offline</span>
+                </>
+              )}
             </div>
           </header>
           {hold && (

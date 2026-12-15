@@ -37,7 +37,15 @@ export const readerUrl = (
   live = false,
   intent?: DepthIntent,
 ) => listUrl(c, live) + "/" + id + "/" + s + (intent ? "/" + intent : "");
+export type ListPosition = {
+  focus: string;
+  top: number;
+  anchor?: { id: string; offset: number };
+  hidden: boolean;
+  search: boolean;
+};
 export interface ListContext {
+  position?: ListPosition;
   library: string;
   collection: Collection;
   options: SearchOptions;
