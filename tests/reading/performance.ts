@@ -165,6 +165,10 @@ async function warm(page: Page, revised: boolean) {
   if (revised)
     await expect.poll(() => rows(page).count()).toBeLessThanOrEqual(120);
   const extended = await memory(page);
+  // A second pass measures traversal of multiple block boundaries while
+  // hundreds of results are available, independently of initial paging.
+  const deepScroll = await frames(page, 180, -40);
+  expect(deepScroll.pixels).toBeLessThan(-6000);
   const ready = await page.evaluate(() => ({
     width: innerWidth,
     height: innerHeight,
@@ -177,6 +181,7 @@ async function warm(page: Page, revised: boolean) {
       ...ready,
       search,
       scroll,
+      deepScroll,
       initial,
       extended,
       loadDriftPx: drift,

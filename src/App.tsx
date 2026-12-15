@@ -9,6 +9,7 @@ import { readableEdition } from "../shared/edition";
 import { usefulDepth } from "../shared/reading-depth";
 import {
   useEffect,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -65,7 +66,7 @@ import {
 import { ReadingFeed } from "./components/ReadingFeed";
 import type { PreparationTab } from "./data/reading-window";
 import type { Feeds } from "./components/ReadingMenu";
-import { firstVisible } from "./components/FeedPages";
+import { captureList } from "./components/FeedPages";
 import { InboxRow } from "./components/InboxRow";
 import { AppUpdate } from "./components/AppUpdate";
 import { PublicationGroup } from "./components/PublicationGroup";
@@ -300,6 +301,15 @@ function Workspace({
         : undefined,
     [catalog, matches, ordered, collection, filters, limit, id, groupLimits],
   );
+  // Pin the first open group by name. A later delivery can add a
+  // publication before it in the alphabet without changing the disclosure.
+  if (
+    filters.grouped &&
+    !groupLimits.size &&
+    page?.text === text &&
+    page.groups.length
+  )
+    setGroupLimits(new Map([[page.groups[0].name, pageSize]]));
   function changeOptions({ text, ...patch }: Partial<SearchOptions>) {
     position.current = undefined;
     if (text !== undefined) setText(text);
@@ -369,6 +379,39 @@ function Workspace({
       );
   }, [collection, id, stage, requested, live]);
   const ready = loaded && !!page;
+  const rememberFeed = useCallback(() => {
+    if (!list.current || location.hash !== hash || id || !live) return;
+    const saved: ListContext = {
+      library: library.name,
+      collection,
+      options,
+      limit,
+      groupLimits,
+      position: captureList(list.current),
+    };
+    try {
+      history.replaceState({ ...history.state, listContext: saved }, "");
+    } catch {
+      /* The in-memory reading position still works on Back. */
+    }
+  }, [collection, groupLimits, hash, id, library.name, limit, live, options]);
+  useEffect(() => {
+    const pane = list.current;
+    if (!live || id || !ready || !pane) return;
+    // A discarded PWA may next open directly in a long filtered list.
+    const write = () => rememberFeed();
+    pane.addEventListener("scrollend", write);
+    window.addEventListener("pagehide", write);
+    const hide = () => {
+      if (document.hidden) write();
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      pane.removeEventListener("scrollend", write);
+      window.removeEventListener("pagehide", write);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [collection, id, live, ready, rememberFeed]);
   useEffect(() => {
     const pane = list.current;
     if (live || !ready || id || !pane) return;
@@ -411,14 +454,7 @@ function Workspace({
     if (articleId !== id) {
       origin.current = articleId;
       if (list.current && live) {
-        const pane = list.current;
-        position.current = {
-          focus: articleId,
-          top: pane.scrollTop,
-          anchor: firstVisible(pane),
-          hidden: !!pane.parentElement?.hasAttribute("data-away"),
-          search: !!pane.parentElement?.querySelector(".reading-search"),
-        };
+        position.current = captureList(list.current, articleId);
       } else if (list.current)
         sessionStorage.setItem(
           (live ? "feeds-list-" : "list-") + collection,

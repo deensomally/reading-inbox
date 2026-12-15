@@ -226,11 +226,10 @@
   border-radius: 0.25rem;
   overflow-wrap: anywhere;
 }
-.entry-actions::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 -0.32rem;
-  height: max(44px, 100%);
+/* Put the tap area in the metadata gutter, clear of the headline. */
+.feed-entry .entry-actions {
+  padding-block: 1rem 0.3rem;
+  margin-block: -1rem -0.3rem;
 }
 .entry-actions:focus-visible {
   outline-offset: 1px;
@@ -294,6 +293,14 @@
 }
 .reading-search .search-bar {
   margin-top: 0;
+  flex-wrap: wrap;
+}
+.reading-search .search-input {
+  flex-basis: 9rem;
+}
+.subscriptions-app .feed-actions,
+.subscriptions-app .prep-amount {
+  flex-wrap: wrap;
 }
 .reading-search input {
   font-size: 1rem;
@@ -317,25 +324,30 @@
   font-size: 0.85rem;
 }
 .subscriptions-app dialog {
+  overflow-wrap: anywhere;
   max-height: calc(
     100dvh - max(2rem, env(safe-area-inset-top) + env(safe-area-inset-bottom))
   );
   overscroll-behavior: contain;
 }
 .subscriptions-app .dialog-head h2 {
+  min-width: 0;
+  font-size: min(1.8rem, 9vw);
   font-weight: 500;
   letter-spacing: -0.04em;
 }
 .subscriptions-app .dialog-head {
+  gap: min(1rem, 3vw);
   align-items: center;
 }
 .subscriptions-app .dialog-inner {
-  padding: 1rem 1.25rem 1.4rem;
+  padding: 1rem min(1.25rem, 5vw) 1.4rem;
 }
 .subscriptions-app .dialog-head button {
   height: 2.75rem;
-  width: 2.75rem;
-  margin-right: -0.65rem;
+  width: 44px;
+  flex-shrink: 0;
+  margin-right: max(-0.65rem, -2vw);
 }
 .subscriptions-app .reading-menu {
   position: fixed;
@@ -352,7 +364,10 @@
     env(safe-area-inset-left);
 }
 .reading-menu .dialog-head h2 {
-  font-size: 1.55rem;
+  font-size: min(1.55rem, 9vw);
+}
+.subscriptions-app .dialog-inner button:not(.drawer-items > button) {
+  max-width: 100%;
 }
 .drawer-items {
   display: grid;
@@ -376,7 +391,7 @@
   text-decoration: none;
   border-radius: 0.48rem;
   padding: 0.65rem 0.75rem;
-  margin-inline: -0.7rem;
+  margin-inline: max(-0.7rem, -3vw);
   width: auto;
   overflow-wrap: anywhere;
 }
@@ -513,9 +528,6 @@
   }
   .feed-entry .row-top > span {
     flex: 1;
-  }
-  .subscriptions-app .dialog-inner {
-    padding-inline: 1rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {

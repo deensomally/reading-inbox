@@ -774,11 +774,9 @@ export function Reader({
                   </>
                 ) : original ? (
                   <>
-                    {live &&
-                      (a.coverage === "unverified" ||
-                        a.coverage === "excerpt") && (
-                        <p className="notice">{a.reason}</p>
-                      )}
+                    {live && a.coverage === "unverified" && (
+                      <p className="notice">{a.reason}</p>
+                    )}
                     <ArticleBody a={a} />
                     {live && a.license && (
                       <details className="discussion">
@@ -938,9 +936,6 @@ export function Reader({
                           Try again <RotateCcw />
                         </button>
                       )}
-                    {!publisherMode && a.coverage === "excerpt" && (
-                      <PublisherLink a={a} />
-                    )}
                   </div>
                 ) : (
                   <p role="status" className="loading">

@@ -10,6 +10,7 @@ import { Summaries } from "../service/summaries.ts";
 import { EssenceQueue } from "../service/essence-queue.ts";
 import { LocalQwen } from "../service/local-qwen.ts";
 import { parseFeed } from "../service/parser.ts";
+import { essenceIndex } from "../service/essence-index.ts";
 import { essenceInventory } from "../service/essence-inventory.ts";
 import { leaseTime, stopped, used } from "../service/preparation-store.ts";
 import { feedApp } from "../service/app.ts";
@@ -828,4 +829,81 @@ it("a later worker keeps its reading window if an expired worker receives an inv
   await second;
   expect(current.fake.calls).toEqual(["essence", "review"]);
   expect((await inspect()).status.accepted).toBe(1);
+});
+
+it("a far fling replaces the abandoned window with a batch without reserving a second initial buffer", async () => {
+  const articles = deliver(60);
+  const { prep, enable, queue } = work();
+  enable();
+  prep.configure(owner, { ...history, initial: 8, batch: 4 });
+  expect((await prep.demand(owner, demand(articles))).positions).toHaveLength(
+    8,
+  );
+  expect(
+    (
+      await prep.demand(owner, {
+        ...demand(articles.slice(45), true),
+        replace: true,
+      })
+    ).positions,
+  ).toEqual([0, 1, 2, 3]);
+  await run(queue, 7);
+  expect(
+    queue
+      .previews(
+        owner,
+        articles.map((a) => a.id),
+      )
+      .map((r) => r.id),
+  ).toEqual(articles.slice(45, 49).map((a) => a.id));
+});
+
+it("returns only changed cache ids to this reader after the first pass, replaying on restart and rolling back failed mutations", async () => {
+  const rows = deliver(71);
+  const w = work();
+  w.enable();
+  const index = essenceIndex(db.db);
+  const start = index(owner);
+  expect(start.ids).toEqual([]);
+  const [a, b] = rows;
+  const result = await w.ai.request(owner, a.id, a.revision, "essence");
+  const one = index(owner, "", start.cursor);
+  expect(one.ids).toEqual([a.id]);
+  expect(index(owner, "", one.cursor).ids).toEqual([]);
+  await w.ai.request(owner, b.id, b.revision, "brief");
+  expect(index(owner, "", one.cursor).ids).toEqual([]);
+  // A hybrid winner can change without a source revision change.
+  db.db
+    .prepare("UPDATE ai_cache SET result=? WHERE article_id=?")
+    .run(
+      JSON.stringify({ ...result, paragraphs: ["A revised result."] }),
+      a.id,
+    );
+  const changed = index(owner, "", one.cursor);
+  expect(changed.ids).toEqual([a.id]);
+  expect(index("other", "", one.cursor).ids).toEqual([]);
+  expect(() =>
+    db.transaction(() => {
+      db.db.prepare("DELETE FROM ai_cache WHERE article_id=?").run(a.id);
+      throw Error("interrupted");
+    }),
+  ).toThrow(/interrupted/);
+  expect(index(owner, "", changed.cursor).ids).toEqual([]);
+  const put = db.db.prepare("INSERT INTO ai_cache VALUES(?,?,?,?)");
+  for (const row of rows.slice(1))
+    put.run(
+      row.id,
+      row.id,
+      row.revision,
+      JSON.stringify({ ...result, revision: row.revision }),
+    );
+  const first = index(owner, "", changed.cursor);
+  expect(first.ids).toHaveLength(64);
+  const last = index(owner, first.after, changed.cursor);
+  expect(last.ids).toHaveLength(6);
+  expect(new Set([...first.ids, ...last.ids]).size).toBe(70);
+  expect(index(owner, "", first.cursor).ids).toEqual([]);
+  restart();
+  const newer = essenceIndex(db.db);
+  expect(newer(owner, "", first.cursor).ids).toHaveLength(64);
 });

@@ -36,9 +36,38 @@ export function firstVisible(pane: HTMLElement): Anchor | undefined {
   for (const el of pane.querySelectorAll<HTMLElement>("[data-article-id]")) {
     const rect = el.getBoundingClientRect();
     if (rect.top >= bounds.bottom) break;
-    if (rect.bottom > start)
+    if (rect.bottom <= start) continue;
+    // The bottom margin of an offscreen row is not a reading anchor.
+    const text =
+      el.querySelector(".entry-length") ??
+      el.querySelector(".inbox-essence") ??
+      el.querySelector("h2");
+    if (!text || text.getBoundingClientRect().bottom > start)
       return { id: el.dataset.articleId!, offset: rect.top - bounds.top };
   }
+}
+export function captureList(pane: HTMLElement, focus?: string): ListPosition {
+  const anchor = firstVisible(pane);
+  // Only the mounted blocks, never article contents. Reserve their space
+  // during the brief IndexedDB read on Back or after discard.
+  const measured = new Map(
+    [...pane.querySelectorAll<HTMLElement>("[data-article-id]")].map((el) => [
+      el.dataset.articleId!,
+      el.getBoundingClientRect().height,
+    ]),
+  );
+  const ids = [...measured.keys()];
+  const current = focus ?? anchor?.id ?? ids[0] ?? "";
+  const at = ids.indexOf(current);
+  return {
+    focus: current,
+    neighbours: [ids[at + 1], ids[at - 1]].filter(Boolean),
+    anchor,
+    measured,
+    top: pane.scrollTop,
+    hidden: !!pane.parentElement?.hasAttribute("data-away"),
+    search: !!pane.parentElement?.querySelector(".reading-search"),
+  };
 }
 export function moveTo(pane: HTMLElement, anchor?: Anchor) {
   if (!anchor) return false;
@@ -63,6 +92,10 @@ export function moveTo(pane: HTMLElement, anchor?: Anchor) {
   );
 }
 
+type Place = {
+  anchor?: Anchor;
+  focus?: { id: string; button: boolean };
+};
 // Capture before React mutates the DOM. Browser anchoring alone can pick a
 // changing summary, a spacer or a different group as its reference node.
 class KeepPlace extends Component<{
@@ -70,22 +103,48 @@ class KeepPlace extends Component<{
   recover: (id: string) => boolean;
   children: ReactNode;
 }> {
-  private waiting?: Anchor;
+  private waiting?: Place;
   getSnapshotBeforeUpdate() {
     const pane = this.props.pane.current;
     if (!pane || (pane.scrollTop === 0 && !pane.querySelector(".feed-entry")))
       return null;
-    return this.waiting ?? firstVisible(pane) ?? null;
+    const active = document.activeElement;
+    const focused = active?.closest<HTMLElement>("[data-article-id]");
+    return (
+      this.waiting ?? {
+        anchor: firstVisible(pane),
+        focus:
+          focused && pane.contains(focused)
+            ? {
+                id: focused.dataset.articleId!,
+                button: active!.matches("button"),
+              }
+            : undefined,
+      }
+    );
   }
-  componentDidUpdate(_: unknown, __: unknown, snapshot: Anchor | null) {
+  componentDidUpdate(_: unknown, __: unknown, snapshot: Place | null) {
     this.waiting = undefined;
-    if (
-      this.props.pane.current &&
-      snapshot &&
-      !moveTo(this.props.pane.current, snapshot) &&
-      this.props.recover(snapshot.id)
-    )
+    const pane = this.props.pane.current;
+    if (!snapshot || !pane) return;
+    const { anchor, focus } = snapshot;
+    if (anchor && !moveTo(pane, anchor) && this.props.recover(anchor.id)) {
       this.waiting = snapshot;
+      return;
+    }
+    // Crossing a block boundary remounts a row, even when its key is
+    // unchanged. Don't steal focus if the user has moved to another control.
+    if (focus && document.activeElement === document.body) {
+      const link = document.getElementById("row-" + focus.id);
+      if (!link && this.props.recover(focus.id)) this.waiting = snapshot;
+      else
+        (focus.button
+          ? link
+              ?.closest(".feed-entry")
+              ?.querySelector<HTMLButtonElement>(".entry-actions")
+          : link
+        )?.focus({ preventScroll: true });
+    }
   }
   render() {
     return this.props.children;
@@ -110,6 +169,7 @@ export function FeedPages({
   action,
   resize,
   position,
+  restore,
   reveal,
   automatic,
 }: {
@@ -123,6 +183,7 @@ export function FeedPages({
   action: EntryAction;
   resize: (size: number, name?: string) => void;
   position?: ListPosition;
+  restore: () => void;
   reveal: (id: string) => boolean;
   automatic: boolean;
 }) {
@@ -145,13 +206,26 @@ export function FeedPages({
       blocks.slice(Math.max(target - 1, 0), target + 2).map((b) => b.key),
     );
   });
-  const [heights] = useState(() => new Map<string, number>());
+  const [heights] = useState(() => new Map(position?.measured));
   // Keep the tail rendered too, so dragging to the end can never land
   // in a spacer while the observer catches up on a fast fling.
   const visible = useMemo(() => {
-    const last = blocks.at(-1)?.key;
-    return last ? new Set([...mounted, last]) : mounted;
-  }, [blocks, mounted]);
+    const keep = new Set(mounted),
+      last = blocks.at(-1)?.key;
+    if (last) keep.add(last);
+    // New arrivals can move a saved place past the loaded edge *while*
+    // the reader is open. Re-identify its blocks on the expanded page.
+    if (position)
+      for (const b of blocks) {
+        if (
+          b.rows.some(
+            ({ a }) => a.id === position.focus || a.id === position.anchor?.id,
+          )
+        )
+          keep.add(b.key);
+      }
+    return keep;
+  }, [blocks, mounted, position]);
   const live = useMemo(
     () =>
       virtual
@@ -163,7 +237,7 @@ export function FeedPages({
     library,
     session,
     publisherPassagesOnly ? [] : live,
-    offline,
+    offline || !!options.essence,
     personal,
   );
   useLayoutEffect(() => {
@@ -176,6 +250,11 @@ export function FeedPages({
         entry.getBoundingClientRect().height,
       );
   }, [pane, live, heights, cached]);
+  useLayoutEffect(() => {
+    // On a short list the first scroll can be clamped while local Essences
+    // are loading. Re-apply the saved anchor before painting their text.
+    if (cached) restore();
+  }, [cached, restore]);
   useEffect(() => {
     const root = pane.current;
     if (!root) return;
@@ -275,6 +354,9 @@ export function FeedPages({
                 row={row}
                 key={row.a.id}
                 collection={page.collection}
+                returnHeight={
+                  !cached ? position?.measured?.get(row.a.id) : undefined
+                }
                 showLength={showLength}
                 action={action}
                 essence={

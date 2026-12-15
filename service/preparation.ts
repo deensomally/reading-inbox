@@ -32,6 +32,7 @@ export function validateDemand(input: Demand) {
     typeof input.view !== "string" ||
     !uuid.test(input.view) ||
     typeof input.extend !== "boolean" ||
+    (input.replace !== undefined && typeof input.replace !== "boolean") ||
     !Array.isArray(input.editions) ||
     input.editions.length > candidateLimit ||
     input.editions.some(
@@ -224,7 +225,7 @@ export class Preparation {
         return { positions: [] };
       const now = this.now();
       db.prepare("DELETE FROM preparation_window WHERE expires<=?").run(now);
-      if (!input.extend)
+      if (!input.extend || input.replace)
         db.prepare(
           "DELETE FROM preparation_window WHERE owner=? AND view=?",
         ).run(owner, input.view);

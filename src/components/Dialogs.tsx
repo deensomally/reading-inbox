@@ -1,4 +1,10 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { X } from "lucide-react";
 export function Dialog({
   title,
@@ -13,7 +19,8 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  useEffect(() => {
+  // Close while still attached so the browser can restore keyboard focus.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => {
@@ -29,6 +36,7 @@ export function Dialog({
       className={className}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
       onClick={(e) => {

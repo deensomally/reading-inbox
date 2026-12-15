@@ -51,7 +51,11 @@ export function nextWindow(
   const prior = previous
     ? ordered.flatMap((r, i) => (positions.has(r.a.id) ? [i] : []))
     : [];
-  if (prior.length) {
+  // Don't treat a long gap skipped by a fling as part of the buffer.
+  // Keep the new work to one batch and retire the old, disjoint range.
+  const jumped =
+    prior.length > 0 && (at < prior[0] - 1 || at > prior.at(-1)! + 1);
+  if (prior.length && !jumped) {
     const edge = direction === 1 ? prior.at(-1)! : prior[0];
     const near = Math.floor(prior.length * 0.2);
     if (
@@ -80,8 +84,13 @@ export function nextWindow(
     editions.push({ id: a.summarySource, revision: a.summaryRevision });
     local.push(a.id);
   }
-  if (editions.length || !prior.length)
-    return { editions, local, extend: !!prior.length };
+  if (editions.length || !prior.length || jumped)
+    return {
+      editions,
+      local,
+      extend: !!prior.length,
+      ...(jumped && { replace: true }),
+    };
 }
 function visibleId(el: HTMLElement) {
   const bounds = el.getBoundingClientRect();
@@ -158,7 +167,7 @@ export function useReadingWindow(
         const plan = anchor
           ? nextWindow(current, anchor, prior ? direction : 1, prior)
           : previous?.ids.length
-            ? { editions: [], local: [], extend: false }
+            ? { editions: [], local: [], extend: false, replace: undefined }
             : undefined;
         if (!plan) return;
         const { local, ...input } = plan;
@@ -168,11 +177,12 @@ export function useReadingWindow(
           { view: state.id, ...input },
         );
         if (!result.positions.length) {
-          if (!input.extend) state.horizon = undefined;
+          if (!input.extend || input.replace) state.horizon = undefined;
           return;
         }
         const ids = result.positions.map((i) => local[i]).filter(Boolean);
-        if (prior && plan.extend) ids.push(...prior.ids.slice(0, hint.initial));
+        if (prior && plan.extend && !input.replace)
+          ids.push(...prior.ids.slice(0, hint.initial));
         state.horizon = {
           initial: hint.initial,
           batch: hint.batch,

@@ -104,6 +104,15 @@ export default defineConfig({
   ],
   build: {
     license: true,
-    rollupOptions: { input: ["index.html", "api/open.html"] },
+    rollupOptions: {
+      input: ["index.html", "api/open.html"],
+      // Keep the stable client runtime reusable across reader upgrades.
+      // Both bundles are preloaded and included in the offline shell.
+      output: {
+        manualChunks: {
+          runtime: ["react", "react-dom/client", "dexie", "dexie-react-hooks"],
+        },
+      },
+    },
   },
 });

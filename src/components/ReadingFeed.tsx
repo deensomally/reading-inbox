@@ -113,7 +113,9 @@ export function ReadingFeed({
   function reveal() {
     pane.current?.parentElement?.removeAttribute("data-away");
   }
+  const keepTop = useRef(false);
   function toggleSearch() {
+    keepTop.current = pane.current?.scrollTop === 0;
     reveal();
     setSearch(!search);
     if (search) searchButton.current?.focus({ preventScroll: true });
@@ -128,6 +130,10 @@ export function ReadingFeed({
     const measure = () =>
       el.style.setProperty("--feed-inset", header.offsetHeight + "px");
     measure();
+    if (keepTop.current) {
+      el.scrollTop = 0;
+      keepTop.current = false;
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(header);
     return () => observer.disconnect();
@@ -159,21 +165,39 @@ export function ReadingFeed({
     return true;
   }
   const initial = useRef(position);
-  useLayoutEffect(() => {
-    const el = pane.current!,
+  function restore(ready = false) {
+    const el = pane.current,
       saved = initial.current;
-    if (!saved) return;
+    if (!el || !saved) return;
     el.parentElement!.toggleAttribute("data-away", saved.hidden);
     if (!moveTo(el, saved.anchor)) {
       if (revealArticle(saved.focus)) return;
       el.scrollTop = saved.top;
       el.dataset.adjusted = String(el.scrollTop);
     }
-    (
-      document.getElementById("row-" + saved.focus) ?? menuButton.current
-    )?.focus({ preventScroll: true });
-    initial.current = undefined;
-  });
+    const target = document.getElementById("row-" + saved.focus);
+    if (!target && revealArticle(saved.focus)) return;
+    // Opening a story can legitimately remove it from Unread.
+    const neighbour = saved.neighbours
+      ?.map((id) => document.getElementById("row-" + id))
+      .find(Boolean);
+    (target ?? neighbour ?? menuButton.current)?.focus({ preventScroll: true });
+    if (ready) initial.current = undefined;
+  }
+  useLayoutEffect(() => restore());
+  useLayoutEffect(() => {
+    if (!initial.current) return;
+    const el = pane.current!;
+    const cancel = () => {
+      initial.current = undefined;
+    };
+    const events = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const event of events)
+      el.addEventListener(event, cancel, { passive: true });
+    return () => {
+      for (const event of events) el.removeEventListener(event, cancel);
+    };
+  }, [pane]);
   useLayoutEffect(() => {
     const el = pane.current!,
       container = el.parentElement!;
@@ -306,7 +330,11 @@ export function ReadingFeed({
               <button onClick={toggleSearch}>
                 {options.publication || collection} ·{" "}
                 {page.total.toLocaleString()}
-                {custom && !options.publication ? " results" : ""}
+                {custom && !options.publication
+                  ? page.total === 1
+                    ? " result"
+                    : " results"
+                  : ""}
               </button>
               {custom && <button onClick={clear}>Clear all filters</button>}
             </div>
@@ -318,6 +346,7 @@ export function ReadingFeed({
             library={library}
             action={action}
             position={position}
+            restore={() => restore(true)}
             session={collector.session}
             personal={feeds.personalBeta}
             offline={disconnected || publisherPassagesOnly}

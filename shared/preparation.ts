@@ -24,6 +24,8 @@ export type Demand = {
   // Random per open list, unrelated to any browser or service credential.
   view: string;
   extend: boolean;
+  // A large jump needs only a batch, but retires the disconnected range.
+  replace?: boolean;
   editions: { id: string; revision: string }[];
 };
 export interface PreparedWindow {

@@ -26,12 +26,14 @@ export const FeedEntry = memo(function FeedEntry({
   essence,
   collection,
   showLength,
+  returnHeight,
   action,
 }: {
   row: Row;
   essence?: StageSummary;
   collection: Collection;
   showLength: boolean;
+  returnHeight?: number;
   action: EntryAction;
 }) {
   const { a, s } = row;
@@ -101,9 +103,16 @@ export const FeedEntry = memo(function FeedEntry({
     <article
       className={"article-row feed-entry" + (s.opened ? " seen" : "")}
       data-article-id={a.id}
+      style={returnHeight ? { minHeight: returnHeight } : undefined}
       onPointerDown={begin}
       onPointerMove={move}
       onPointerUp={end}
+      onTouchEnd={(event) => {
+        // A hold has already opened actions. Lifting that finger must not
+        // synthesise a tap on a newly appeared Archive button or backdrop.
+        if (event.cancelable && document.querySelector("dialog[open]"))
+          event.preventDefault();
+      }}
       onPointerCancel={(e) => reset(e.currentTarget)}
       onContextMenu={(e) => {
         if (touch.current || performance.now() < ignore.current)
@@ -137,13 +146,15 @@ export const FeedEntry = memo(function FeedEntry({
               {essence.advisory && <small>Uncertain source review · </small>}
               {showScope && (
                 <small>
-                  {readableLabel(
-                    {
-                      coverage: essence.coverage,
-                      subscriberOnly: a.subscriberOnly,
-                    },
-                    true,
-                  )}{" "}
+                  {essence.coverage === "excerpt" && !a.subscriberOnly
+                    ? "Excerpt summary"
+                    : readableLabel(
+                        {
+                          coverage: essence.coverage,
+                          subscriberOnly: a.subscriberOnly,
+                        },
+                        true,
+                      )}{" "}
                   ·{" "}
                 </small>
               )}

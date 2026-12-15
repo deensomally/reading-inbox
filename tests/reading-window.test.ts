@@ -45,7 +45,15 @@ it("limits candidate disclosure, follows the current horizon in either direction
   expect(nextWindow(v, "a32", 1, prior)).toBeUndefined();
   expect(nextWindow(v, "a42", 1, prior)).toMatchObject({ extend: true });
   expect(nextWindow(v, "a42", 1, prior)?.local[0]).toBe("a50");
-  expect(nextWindow(v, "a9000", 1, prior)?.local[0]).toBe("a9000");
+  const jump = nextWindow(v, "a9000", 1, prior)!;
+  expect(jump.local[0]).toBe("a9000");
+  expect(jump).toMatchObject({ replace: true, extend: true });
+  const reversed = nextWindow(v, "a4000", -1, {
+    ids: jump.local.slice(0, 25),
+    until: 123,
+  })!;
+  expect(reversed.local.slice(0, 3)).toEqual(["a4000", "a3999", "a3998"]);
+  expect(reversed).toMatchObject({ replace: true, extend: true });
   const far = { ids: initial.local.slice(100, 150), until: 123 };
   expect(nextWindow(v, "a110", -1, far)?.local.slice(0, 3)).toEqual([
     "a99",

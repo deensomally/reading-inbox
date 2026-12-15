@@ -107,7 +107,15 @@ export function preparationRoutes(
   });
   app.post<{ Body: Demand }>(
     "/api/preparation/window",
-    { schema: { body: windowRequest }, bodyLimit: 40 * 1024 },
+    {
+      schema: {
+        body: {
+          ...windowRequest,
+          properties: { ...windowRequest.properties, replace: flag },
+        },
+      },
+      bodyLimit: 40 * 1024,
+    },
     async (req) => {
       check(req.installation);
       return replica?.laptop

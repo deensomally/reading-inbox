@@ -247,7 +247,9 @@ export function resultPage(
       // publication has its own page; no previous group consumes its budget.
       const name = row.a.publication;
       if (group?.name !== name) {
-        const limit = groupLimits.get(name) ?? (groups.length ? 0 : pageSize);
+        const limit =
+          groupLimits.get(name) ??
+          (groupLimits.size || groups.length ? 0 : pageSize);
         group = { name, total: 0, limit, rows: [] };
         groups.push(group);
       }

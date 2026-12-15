@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { BrowserSession } from "./connection";
 import type { Library } from "./store";
@@ -96,27 +96,59 @@ export function useEssenceFilter(
       return [{ id: e.articleId, revision: s.revision, coverage: s.coverage }];
     });
   }, [enabled, library, personal]);
-  const active = enabled && !!catalog;
+  const cursor = useRef<
+    | { session: BrowserSession; value: string; editions: Map<string, string> }
+    | undefined
+  >(undefined);
+  // The cursor has meaning only for this browser's current id/revision
+  // mapping. A delayed delivery or a restored collector can remap an id.
+  const sources = useMemo(() => {
+    if (!enabled || !catalog) return;
+    const ids = new Map<string, string>(),
+      editions = new Map<string, string>();
+    for (const { a } of catalog.rows.values())
+      if (a.summarySource && a.summaryRevision) {
+        ids.set(a.summarySource, a.id);
+        editions.set(a.id, a.summarySource + "/" + a.summaryRevision);
+      }
+    return { ids, editions };
+  }, [enabled, catalog]);
   useEffect(() => {
-    if (!active || !session || offline) return;
+    if (!sources || !session || offline) return;
+    const { ids, editions } = sources;
+    const prior = cursor.current;
+    let since =
+      prior &&
+      prior.session === session &&
+      prior.editions.size === editions.size
+        ? prior.value
+        : "";
+    if (since)
+      for (const [id, key] of editions)
+        if (prior?.editions.get(id) !== key) {
+          since = "";
+          break;
+        }
     let cancel = false;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
         if (document.visibilityState !== "visible") return;
-        const ids = new Map<string, string>();
-        for (const a of await library.articleList.toArray())
-          if (a.summarySource) ids.set(a.summarySource, a.id);
-        let after = "";
+        let after = "",
+          high = "";
         const buffer: Delivered[] = [];
         while (!cancel) {
+          const params = new URLSearchParams();
+          if (after) params.set("after", after);
+          if (since) params.set("since", since);
           const data = await session!.request<{
             items: Delivered[];
             after?: string;
-          }>(
-            "essence-index" +
-              (after ? "?after=" + encodeURIComponent(after) : ""),
-          );
+            cursor?: string;
+          }>("essence-index" + (params.size ? "?" + params : ""));
+          // Advance only after every page was committed. Changes during
+          // pagination will be included on the next delta pass.
+          if (!after) high = data.cursor ?? "";
           if (cancel) return;
           buffer.push(...data.items);
           // Bound both memory and invalidations of the full filter during
@@ -127,10 +159,14 @@ export function useEssenceFilter(
           after = data.after;
         }
         if (!cancel) await receive(library, buffer, ids);
+        if (!cancel && high) {
+          since = high;
+          cursor.current = { session: session!, value: high, editions };
+        }
       } catch {
         /* Offline or a service being upgraded. Keep the local filter usable. */
       } finally {
-        if (!cancel) timer = setTimeout(refresh, 60000);
+        if (!cancel) timer = setTimeout(refresh, since ? 8000 : 60000);
       }
     }
     timer = setTimeout(refresh, 400);
@@ -138,7 +174,7 @@ export function useEssenceFilter(
       cancel = true;
       clearTimeout(timer);
     };
-  }, [active, offline, session, library]);
+  }, [sources, offline, session, library]);
   return useMemo(() => {
     if (!enabled || !catalog) return catalog;
     const essence = new Set<string>();
@@ -194,11 +230,15 @@ export function useInboxEssences(
     if (!session || offline || page === "[]") return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const received = new Map<string, number>();
+    let emptyChecks = 0;
     async function refresh() {
       let complete = false;
       try {
         if (document.visibilityState !== "visible") return;
-        const refs = JSON.parse(page) as string[][];
+        const refs = (JSON.parse(page) as string[][]).filter(
+          ([, id]) => (received.get(id) ?? 0) <= Date.now(),
+        );
         let available = 0;
         for (let i = 0; active && i < refs.length; i += 64) {
           const batch = refs.slice(i, i + 64);
@@ -207,6 +247,7 @@ export function useInboxEssences(
           >("inbox-essences", "POST", { ids: batch.map((r) => r[1]) });
           if (!active) return;
           available += values.length;
+          for (const { id } of values) received.set(id, Date.now() + 60000);
           await receive(
             library,
             values,
@@ -214,10 +255,15 @@ export function useInboxEssences(
           );
         }
         complete = available === refs.length;
+        emptyChecks = available ? 0 : Math.min(4, emptyChecks + 1);
       } catch {
         /* A disconnected service leaves already delivered previews usable. */
       } finally {
-        if (active) timer = setTimeout(refresh, complete ? 60000 : 4000);
+        if (active)
+          timer = setTimeout(
+            refresh,
+            complete ? 60000 : emptyChecks >= 4 ? 12000 : 4000,
+          );
       }
     }
     timer = setTimeout(refresh, 180);

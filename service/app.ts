@@ -1,3 +1,4 @@
+import { essenceIndex } from "./essence-index.ts";
 import { preparationRoutes } from "./preparation-api.ts";
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
 import { EssenceQueue } from "./essence-queue.ts";
@@ -413,30 +414,33 @@ export function feedApp(
   // The optional Essence-only filter must work beyond the currently visible
   // rows. Page through cache IDs only, then use the same edition checks as the
   // ordinary inbox. Never use this route to request new work.
-  app.get<{ Querystring: { after?: string } }>(
+  let index: ReturnType<typeof essenceIndex> | undefined;
+  app.get<{ Querystring: { after?: string; since?: string } }>(
     "/api/essence-index",
     {
       schema: {
         querystring: {
           type: "object",
           additionalProperties: false,
-          properties: { after: { type: "string", maxLength: 80 } },
+          properties: {
+            after: { type: "string", maxLength: 80 },
+            since: { type: "string", maxLength: 96 },
+          },
         },
       },
     },
     async (req) => {
-      const rows = catalog.db
-        .prepare(
-          `SELECT DISTINCT c.article_id id FROM ai_cache c
-      JOIN articles a ON a.id=c.article_id JOIN feeds f ON f.id=a.feed_id
-      WHERE f.owner=? AND c.article_id>? AND json_extract(c.result,'$.depth')='essence'
-      ORDER BY c.article_id LIMIT 65`,
-        )
-        .all(req.installation, req.query.after ?? "");
-      const ids = rows.slice(0, 64).map((r) => String(r.id));
+      index ??= essenceIndex(catalog.db);
+      const { ids, after, cursor } = index(
+        req.installation,
+        req.query.after,
+        req.query.since,
+      );
       return {
         items: essences?.previews(req.installation, ids) ?? [],
-        after: rows.length > 64 ? ids.at(-1) : undefined,
+        after,
+        // Other modes can publish legacy previews separately from ai_cache.
+        ...(essences?.preparation && { cursor }),
       };
     },
   );

@@ -21,7 +21,7 @@ const close = (p: Page) => button(p, "Close dialog").click();
 const search = (p: Page) => button(p, "Search and filter").click();
 async function scan(page: Page, view: string) {
   const report = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(
     report.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]),
@@ -54,6 +54,10 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     );
     await expect(drawer).not.toContainText("Fictional demo");
     await scan(page, "drawer");
+    await button(page, "Appearance").click();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeVisible();
+    await expect(button(page, "Appearance")).toBeFocused();
     await button(page, "Publications").click();
     await page.getByRole("button", { name: /Common Ground/ }).click();
     await expect(entries(page)).toHaveCount(2);
@@ -63,6 +67,9 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     await first.focus();
     await first.press("Shift+F10");
     await scan(page, "actions");
+    await page.keyboard.press("Escape");
+    await expect(first).toBeFocused();
+    await first.press("Shift+F10");
     await button(page, "Save").click();
     await expect(first).toHaveAccessibleName(/Saved/);
     await menu(page);
@@ -90,6 +97,7 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     await page.getByLabel("Only articles with an Essence").check();
     await scan(page, "filters");
     await button(page, "Show 8 articles").click();
+    await expect(button(page, "Filter and sort articles")).toBeFocused();
     await expect(entries(page)).toHaveCount(8);
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await page.context().setOffline(true);
@@ -383,12 +391,10 @@ test("new results and deliveries above a visible headline preserve the reading p
     const db = site.catalog();
     const ai = new LocalQwen(db, mock.transport);
     ai.configure("local", true, 0, qwenEngine);
-    site
-      .backend()
-      .replica!.preparation!.configure("local", {
-        ...preparationDefaults,
-        fresh: false,
-      });
+    site.backend().replica!.preparation!.configure("local", {
+      ...preparationDefaults,
+      fresh: false,
+    });
     await pairPage(page, site);
     await expect(entries(page)).toHaveCount(40);
     await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -419,6 +425,7 @@ test("new results and deliveries above a visible headline preserve the reading p
       { timeout: 15000 },
     );
     await expect.poll(delta).toBeLessThan(2);
+    await reading.locator("..").focus();
     await deliver(100, 22);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(
@@ -426,6 +433,7 @@ test("new results and deliveries above a visible headline preserve the reading p
     ).toBeVisible({ timeout: 15000 });
     await expect(reading).toBeInViewport();
     await expect.poll(delta).toBeLessThan(2);
+    await expect(reading.locator("..")).toBeFocused();
     const origin = await reading.locator("..").getAttribute("id");
     const before = await pane.evaluate((el) => el.scrollTop);
     await reading.click();
@@ -438,7 +446,392 @@ test("new results and deliveries above a visible headline preserve the reading p
     await expect
       .poll(() => pane.evaluate((el, y) => Math.abs(el.scrollTop - y), before))
       .toBeLessThan(2);
+    await reading.click();
+    await expect(page.locator(".summary-text")).toContainText(
+      draft.meaning.text,
+    );
+    await deliver(200, 61);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async () => {
+            const name = (await indexedDB.databases()).find(
+              (d) =>
+                d.name?.startsWith("reading-box-subscriptions-") &&
+                !d.name.endsWith("-unpaired"),
+            )?.name;
+            if (!name) return 0;
+            return new Promise<number>((resolve, reject) => {
+              const request = indexedDB.open(name);
+              request.onsuccess = () => {
+                const database = request.result;
+                const count = database
+                  .transaction("articleList")
+                  .objectStore("articleList")
+                  .count();
+                count.onsuccess = () => {
+                  database.close();
+                  resolve(count.result);
+                };
+                count.onerror = () => reject(count.error);
+              };
+              request.onerror = () => reject(request.error);
+            });
+          }),
+        { timeout: 15000 },
+      )
+      .toBe(168);
+    await button(page, "Back to list").click();
+    await expect(page.locator("#" + origin)).toBeFocused();
+    await expect.poll(delta).toBeLessThan(2);
+    await expect(reading).toBeInViewport();
   } finally {
+    await site.close();
+  }
+});
+
+test("a rapid fling settles once, the same buffer survives Back, and empty searches retract stale demand", async ({
+  page,
+}) => {
+  test.slow();
+  const site = await readingPreview();
+  const posts: { view: string; extend: boolean; editions: { id: string }[] }[] =
+    [];
+  let hints = 0;
+  await page.route("**/api/preparation/window", async (route) => {
+    if (route.request().method() === "GET") {
+      hints++;
+      return route.fulfill({ json: { active: true, initial: 4, batch: 2 } });
+    }
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    await route.fulfill({
+      json: {
+        positions: body.editions
+          .slice(0, body.extend ? 2 : 4)
+          .map((_: unknown, i: number) => i),
+      },
+    });
+  });
+  try {
+    await page.setViewportSize({ width: 412, height: 620 });
+    await pairPage(page, site);
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await expect.poll(() => posts.length, { timeout: 12000 }).toBe(1);
+    expect(posts[0].extend).toBe(false);
+    expect(posts[0].editions).toHaveLength(10);
+    const pane = page.locator(".list-scroll");
+    await pane.evaluate(async (el) => {
+      const rows = el.querySelectorAll(".feed-entry");
+      for (const i of [1, 4, 6, 2, 0, 4, 1, 3]) {
+        el.dispatchEvent(
+          new WheelEvent("wheel", { deltaY: 200, bubbles: true }),
+        );
+        el.scrollTop +=
+          rows[i].getBoundingClientRect().top - el.getBoundingClientRect().top;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    expect(posts).toHaveLength(1);
+    await expect.poll(() => posts.length, { timeout: 10000 }).toBe(2);
+    expect(posts[1]).toMatchObject({ view: posts[0].view, extend: true });
+    expect(posts[1].editions[0]).toEqual(posts[0].editions[4]);
+    const row = entries(page).nth(3);
+    await row.locator(".entry-actions").click();
+    await page.getByRole("link", { name: /Read original/ }).click();
+    await expect(page.locator(".original-body")).toBeVisible();
+    const before = hints;
+    await button(page, "Back to list").click();
+    await expect(row.locator(".row-link")).toBeFocused();
+    await expect.poll(() => hints, { timeout: 10000 }).toBeGreaterThan(before);
+    await search(page);
+    await page.getByRole("searchbox").fill("no such match");
+    await expect(entries(page)).toHaveCount(0);
+    await expect.poll(() => posts.length, { timeout: 10000 }).toBe(3);
+    expect(posts[2]).toEqual({
+      view: posts[0].view,
+      extend: false,
+      editions: [],
+    });
+  } finally {
+    await site.close();
+  }
+});
+
+test("native Chromium touch input scrolls vertically, saves, archives and undoes without opening the reader", async ({
+  page,
+  context,
+}) => {
+  const site = await readingPreview();
+  const client = await context.newCDPSession(page);
+  try {
+    await page.setViewportSize({ width: 412, height: 710 });
+    await client.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await pairPage(page, site);
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    async function drag(x: number, y: number, dx: number, dy: number) {
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x, y }],
+      });
+      for (let i = 1; i <= 5; i++)
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: x + (dx * i) / 5, y: y + (dy * i) / 5 }],
+        });
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+    }
+    const link = page.locator(".row-link").first();
+    await drag(106, 165, 152, 6);
+    await expect(link).toHaveAccessibleName(/Saved/);
+    await button(page, "Undo").click();
+    await expect(link).not.toHaveAccessibleName(/Saved/);
+    await drag(285, 165, -176, 6);
+    await expect(entries(page)).toHaveCount(9);
+    await button(page, "Undo").click();
+    await expect(entries(page)).toHaveCount(10);
+    // The finger is still down when the modal opens. Its release should
+    // neither dismiss the modal nor activate the newly revealed buttons.
+    for (const y of [150, 390, 440]) {
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: 200, y }],
+      });
+      const dialog = page.getByRole("dialog", { name: "Article actions" });
+      await expect(dialog).toBeVisible();
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await expect(dialog).toBeVisible();
+      await close(page);
+      await expect(page.locator(".change-notice")).not.toBeVisible();
+      await expect(entries(page)).toHaveCount(10);
+    }
+    await drag(190, 525, 10, -286);
+    await expect
+      .poll(() => page.locator(".list-scroll").evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(100);
+    await expect(page.locator(".change-notice")).not.toBeVisible();
+    await expect(page).toHaveURL(/subscriptions\/inbox$/);
+  } finally {
+    await client.detach();
+    await site.close();
+  }
+});
+
+test("large text fits the subscription controls and the mixed short list restores its offline bottom after Back", async ({
+  page,
+}) => {
+  test.slow();
+  const site = await readingPreview();
+  try {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await pairPage(page, site);
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await navigator.serviceWorker.ready;
+    });
+    await page.context().setOffline(true);
+    const pane = page.locator(".list-scroll");
+    await pane.evaluate((e) => {
+      e.scrollTop = e.scrollHeight;
+    });
+    await expect(page.locator(".reading-bar")).not.toBeInViewport();
+    const link = page.locator(".row-link").last();
+    const before = await pane.evaluate((el) => el.scrollTop);
+    const mark = await link.evaluate((el) => el.getBoundingClientRect().top);
+    expect(before).toBeGreaterThan(300);
+    await link.click();
+    await button(page, "Back to list").click();
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await expect(link).toBeFocused();
+    await expect(link).toBeInViewport();
+    await expect
+      .poll(() => pane.evaluate((e, b) => Math.abs(e.scrollTop - b), before))
+      .toBeLessThan(2);
+    await expect
+      .poll(() =>
+        link.evaluate(
+          (e, b) => Math.abs(e.getBoundingClientRect().top - b),
+          mark,
+        ),
+      )
+      .toBeLessThan(2);
+    await page.reload();
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await expect(link).toBeInViewport();
+    await expect
+      .poll(() => pane.evaluate((e, b) => Math.abs(e.scrollTop - b), before))
+      .toBeLessThan(2);
+    await page.context().setOffline(false);
+    await pane.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await page.setViewportSize({ width: 360, height: 760 });
+    await page.addStyleTag({ content: ":root{font-size:200%}" });
+    const fits = async () => {
+      const dialog = page.locator("dialog[open]").last();
+      await expect(dialog).toBeVisible();
+      expect(
+        await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBeLessThanOrEqual(1);
+    };
+    for (const name of [
+      "Publications",
+      "Manage subscriptions",
+      "AI settings",
+      "Synchronisation",
+      "Application settings",
+      "Essence preparation",
+    ]) {
+      await menu(page);
+      await fits();
+      await button(page, name).click();
+      if (name === "Essence preparation")
+        await page.getByLabel("Prepare older articles as I read").check();
+      await fits();
+      await close(page);
+    }
+    await search(page);
+    expect(
+      await page.getByRole("searchbox").evaluate((el) => el.clientWidth),
+    ).toBeGreaterThan(160);
+    await button(page, "Filter and sort articles").click();
+    await fits();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Filter and sort articles")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Search and filter")).toBeFocused();
+  } finally {
+    await page.context().setOffline(false);
+    await site.close();
+  }
+});
+
+test("a newly delivered group cannot steal the open publication and Back from Unread follows the next story", async ({
+  page,
+}) => {
+  const site = await readingPreview();
+  try {
+    site
+      .backend()
+      .replica!.preparation!.configure("local", {
+        ...preparationDefaults,
+        fresh: false,
+      });
+    await pairPage(page, site);
+    await expect(entries(page)).toHaveCount(10);
+    await menu(page);
+    await page.getByRole("link", { name: "Unread", exact: true }).click();
+    const next = await page.locator(".row-link").nth(1).getAttribute("id");
+    await page.locator(".row-link").first().click();
+    await button(page, "Back to list").click();
+    await expect(page.locator("#" + next)).toBeFocused();
+    await expect(entries(page)).toHaveCount(9);
+    await search(page);
+    await button(page, "Filter and sort articles").click();
+    await page.getByLabel("Group by publication").check();
+    await page.getByRole("button", { name: /Show 9 articles/ }).click();
+    await button(page, "Close search").click();
+    await expect(button(page, "Clear all filters")).toBeInViewport();
+    expect(
+      await page
+        .locator(".feed-context")
+        .evaluate(
+          (el) =>
+            el.getBoundingClientRect().top >=
+            document.querySelector(".reading-bar")!.getBoundingClientRect()
+              .bottom -
+              1,
+        ),
+    ).toBe(true);
+    const group = page.getByRole("button", { name: /Common Ground / });
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    site.publisher.routes.set("/early", {
+      body: fixtureFeed("A new story").replace("Field reports", "Aardvark"),
+    });
+    await site
+      .backend()
+      .poller.subscribe("local", example.replace("/feed", "/early"));
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(
+      page.getByRole("button", { name: /Aardvark/ }),
+    ).toHaveAttribute("aria-expanded", "false", { timeout: 15000 });
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+  } finally {
+    await site.close();
+  }
+});
+
+test("an older inbox response cannot overwrite the reconciled Essence or trigger another full index download on Back", async ({
+  page,
+}) => {
+  test.slow();
+  const site = await readingPreview();
+  const started = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const latest =
+    "The newly opened river gives floodwater room and helps cool the neighbourhood in summer.";
+  let held = false;
+  await page.route("**/api/inbox-essences", async (route) => {
+    if (held) return route.continue();
+    held = true;
+    const response = await route.fetch();
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await pairPage(page, site);
+    await started.promise;
+    const changed = site
+      .catalog()
+      .db.prepare(
+        "UPDATE ai_cache SET result=json_set(result,'$.paragraphs[0]',?) WHERE json_extract(result,'$.paragraphs[0]') LIKE 'Opening a buried stretch%'",
+      )
+      .run(latest);
+    expect(changed.changes).toBe(1);
+    await search(page);
+    await button(page, "Filter and sort articles").click();
+    await page.getByLabel("Only articles with an Essence").check();
+    await button(page, "Show 8 articles").click();
+    const first = page.locator(".inbox-essence").first();
+    await expect(first).toHaveText(latest);
+    const obsolete = page.waitForResponse((r) =>
+      r.url().endsWith("/api/inbox-essences"),
+    );
+    release.resolve();
+    await obsolete;
+    await page.locator(".row-link").first().click();
+    await expect(page.locator(".summary-text")).toBeVisible();
+    const index = page.waitForResponse((r) =>
+      r.url().includes("/api/essence-index"),
+    );
+    await button(page, "Back to list").click();
+    const next = await index;
+    expect(new URL(next.url()).searchParams.get("since")).toBeTruthy();
+    expect((await next.json()).items).toEqual([]);
+    await expect(first).toHaveText(latest);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await page.context().setOffline(true);
+    await page.reload();
+    await expect(first).toHaveText(latest);
+  } finally {
+    release.resolve();
+    await page.context().setOffline(false);
     await site.close();
   }
 });

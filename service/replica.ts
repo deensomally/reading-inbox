@@ -187,6 +187,7 @@ export class Replica extends Records {
         demand: {
           view: input.view,
           extend: input.extend,
+          ...(input.replace && { replace: true }),
           editions: mapped.map(({ id, revision }) => ({ id, revision })),
         },
       },

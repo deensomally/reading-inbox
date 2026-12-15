@@ -39,7 +39,9 @@ export const readerUrl = (
 ) => listUrl(c, live) + "/" + id + "/" + s + (intent ? "/" + intent : "");
 export type ListPosition = {
   focus: string;
+  neighbours?: string[];
   top: number;
+  measured?: Map<string, number>;
   anchor?: { id: string; offset: number };
   hidden: boolean;
   search: boolean;
