@@ -22,6 +22,12 @@ export function AppUpdate({ reading }: { reading: boolean }) {
       installing?.addEventListener("statechange", detect);
       detect();
     }
+    function unwatch() {
+      reg?.removeEventListener("updatefound", found);
+      installing?.removeEventListener("statechange", detect);
+      installing = null;
+      reg = undefined;
+    }
     function changed() {
       // Another window may accept the update. Leave this document intact.
       if (controller && sw.controller && sw.controller !== controller)
@@ -32,6 +38,10 @@ export function AppUpdate({ reading }: { reading: boolean }) {
       if (checking || document.visibilityState !== "visible") return;
       checking = true;
       try {
+        // A first registration can resolve before precaching fails. The
+        // browser discards the worker, leaving our handle empty. Reacquire
+        // it on reconnect without disturbing an active or waiting edition.
+        if (reg && !reg.active && !reg.waiting && !reg.installing) unwatch();
         if (!reg) {
           // getRegistration also works offline. Retry first-time registration
           // on reconnect if the worker script could not be downloaded.
@@ -66,8 +76,7 @@ export function AppUpdate({ reading }: { reading: boolean }) {
       window.removeEventListener("online", check);
       document.removeEventListener("visibilitychange", check);
       sw.removeEventListener("controllerchange", changed);
-      reg?.removeEventListener("updatefound", found);
-      installing?.removeEventListener("statechange", detect);
+      unwatch();
     };
   }, []);
   if (!update || reading) return null;

@@ -158,6 +158,52 @@ test("an uncached excerpt can open Understanding directly without preparing Brie
   }
 });
 
+test("a failed first offline install recovers on reconnect with the chosen depths and cached readings", async ({
+  page,
+  context,
+}) => {
+  const site = await readingPreview();
+  const asset = "**/demo/night-train.json*";
+  let failed = 0;
+  try {
+    // Lose just one precache asset after the worker script has registered.
+    // The open paired reader can still change settings without reloading.
+    await context.route(asset, (route) => {
+      failed++;
+      return route.fulfill({ status: 503, body: "Outage" });
+    });
+    await pairPage(page, site);
+    await expect(first(page)).toContainText("uncovers a river");
+    await expect.poll(() => failed).toBeGreaterThan(0);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () => !!(await navigator.serviceWorker.getRegistration()),
+        ),
+      )
+      .toBe(false);
+    await context.unroute(asset);
+    await setReadingDepths(page, false, true);
+    await first(page).click();
+    await button(page, "2 Understanding").click();
+    await expect(page.locator(".summary-text")).toContainText("swifts");
+    await context.setOffline(true);
+    await page.waitForFunction(() => !navigator.onLine);
+    await context.setOffline(false);
+    await page.waitForFunction(() => navigator.onLine);
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await context.setOffline(true);
+    await page.reload();
+    await expect(active(page)).toHaveText("Understanding");
+    await expect(page.locator(".summary-text")).toContainText("swifts");
+    await expect(page.locator(".depth-nav")).not.toContainText("Brief");
+    await expect(button(page, "3 Original")).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+    await site.close();
+  }
+});
+
 test("old deep links, reload, Forward and a second tab turning off an active stage never start a hidden depth", async ({
   page,
   context,
