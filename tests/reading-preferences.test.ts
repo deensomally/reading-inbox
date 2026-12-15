@@ -392,6 +392,45 @@ it.each([false, true])(
   },
 );
 
+it("does not dispatch when a different tab disables Brief during the last edition lookup", async () => {
+  const name = crypto.randomUUID();
+  const browser = new LiveLibrary(name);
+  const other = new LiveLibrary(name);
+  const a = adaptDelivery(edition() as Delivery);
+  let dispatched = 0;
+  const original = browser.articles.get.bind(browser.articles);
+  const lookup = vi.spyOn(browser.articles, "get");
+  const session = {
+    async request(
+      ...args: Parameters<BrowserSession["request"]>
+    ): Promise<never> {
+      // Hold the last article lookup across a committed local edit, while
+      // the other tab has not yet sent the new choice to the service.
+      lookup.mockImplementationOnce(() =>
+        original(a.id).then(async (row) => {
+          await changeDepth(other, "brief", false);
+          return row;
+        }),
+      );
+      await args[4]!();
+      dispatched++;
+      throw Error("Unexpected dispatch");
+    },
+  };
+  try {
+    await browser.articles.put(a);
+    await expect(
+      liveStageSummary(browser, session, a, "brief", false),
+    ).rejects.toMatchObject({ code: "depth_disabled" });
+    expect((await readDepths(other)).pending).toBe(true);
+    expect(dispatched).toBe(0);
+  } finally {
+    lookup.mockRestore();
+    other.close();
+    await browser.delete();
+  }
+});
+
 it("shares session renewal if another request invalidates a token while the last permission check is waiting", async () => {
   const { privateKey } = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },

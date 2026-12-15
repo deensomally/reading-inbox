@@ -26,17 +26,6 @@ export async function liveStageSummary(
 ): Promise<StageSummary> {
   let clock = openedAt;
   async function permitted() {
-    if (depth !== "essence") {
-      const { choices } = await readDepths(db);
-      const current = choices[depth];
-      if (!current.enabled || (clock !== undefined && current.clock !== clock))
-        throw new ServiceError(
-          409,
-          "depth_disabled",
-          "Reading preferences changed. Return to Essence or Original.",
-        );
-      clock = current.clock;
-    }
     const current = await db.articles.get(a.id);
     if (
       !current ||
@@ -51,6 +40,19 @@ export async function liveStageSummary(
       throw Error(
         "This edition has no permitted text for a summary. Check for deliveries or read Original.",
       );
+    // This is the last awaited check before dispatch. A different tab
+    // can switch off an option while a large edition is being read.
+    if (depth !== "essence") {
+      const { choices } = await readDepths(db);
+      const choice = choices[depth];
+      if (!choice.enabled || (clock !== undefined && choice.clock !== clock))
+        throw new ServiceError(
+          409,
+          "depth_disabled",
+          "Reading preferences changed. Return to Essence or Original.",
+        );
+      clock = choice.clock;
+    }
   }
   await permitted();
   let unavailable: ServiceError | undefined;
