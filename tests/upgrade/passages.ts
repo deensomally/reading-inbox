@@ -63,8 +63,8 @@ export async function verifyPassageUpgrade(
       });
       await pairPage(page, site);
       await addFeed(page, site.testSource, "Field reports");
-      await expect(page.locator(".inbox-essence")).toContainText(
-        "Simulated · Excerpt · The harbour recorded two tide readings, but the higher reading is provisional.",
+      await expect(page.locator(".inbox-essence")).toHaveText(
+        "Simulated · Excerpt summary · The harbour recorded two tide readings, but the higher reading is provisional.",
       );
       await page.locator(".row-link").click();
       await expect(page.locator(".summary-text")).toBeVisible();

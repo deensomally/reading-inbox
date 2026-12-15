@@ -4,6 +4,7 @@ import { ownerPreview } from "../owner/preview.ts";
 import { rss, example } from "../feeds/publisher.ts";
 import { LocalQwen } from "../../service/local-qwen.ts";
 import { qwenEngine } from "../../shared/summary.ts";
+import { checkReadingControls } from "../reading/controls.ts";
 import { readingPreview } from "../reading/fixture.ts";
 import { pairPage, menu, manage, addFeed } from "../owner/journey.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
@@ -13,6 +14,12 @@ import { machines } from "../owner/hybrid.ts";
 import { preparationDefaults } from "../../shared/preparation.ts";
 import { used } from "../../service/preparation-store.ts";
 import { settleMs } from "../../src/data/reading-window.ts";
+
+test("disposable preview supports menu controls, manual paging and switching back to automatic loading", async ({
+  page,
+}, info) => {
+  await checkReadingControls(page, !!info.project.use.hasTouch);
+});
 
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });

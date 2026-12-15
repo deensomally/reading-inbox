@@ -7,6 +7,7 @@ import {
 import { recoverLegacy } from "./upgrade/recovery.ts";
 import { verifyPassageUpgrade } from "./upgrade/passages.ts";
 import { backupJourney } from "./archive/journey.ts";
+import { checkReadingControls } from "./reading/controls.ts";
 import { compareFeeds } from "./reading/performance.ts";
 import { largeLibrary } from "./search/journey.ts";
 import { verifyPortability } from "./opml/journey.ts";
@@ -198,6 +199,15 @@ try {
     await historyPage.close();
     forward(history.port, false);
     await history.close();
+  }
+  const controls = await context.newPage();
+  try {
+    await checkReadingControls(controls, true, forward);
+    console.log(
+      "Android paired menu, availability, tap actions, Undo, manual and automatic loading passed",
+    );
+  } finally {
+    await controls.close();
   }
   const comparison = await context.newPage();
   try {
