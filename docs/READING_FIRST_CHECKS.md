@@ -19,6 +19,13 @@ Independent follow-up included lost preference replies for known and unmapped ed
 
 The [reading-depth matrix](READING_PREFERENCES.md) covers the default and three alternate configurations. Paired profiles exercise both services, the private HTTPS route, offline edits and a reconnect. The local fake transport counts generation and review separately. A prior personal-beta fixture checks the original credit, advisory, references, an exact 330 px reading position and an unchanged cache after hiding and reopening offline. Simulated cancellation checks keep ledger outcomes independent of the preference switch.
 
+### Timing and recovery
+
+- Hold the last browser edition read while a second tab commits a choice. The final preference check must stop a disabled request before dispatch, including after session renewal.
+- Interrupt a first installation while it caches the offline app. Reconnect in the same window, then reopen the chosen reading offline with its customised depths. This check covers an abandoned registration with no active worker. The existing upgrade case covers preserving an active worker during reading.
+- Delay the fictional Understanding draft while a matching sentence is already visible in a verbatim passage. Require all three generated paragraphs and the evidence control before restarting, after restarting and offline. The loading passage alone cannot satisfy the cache check.
+- In the 10,000-item search journey, deliberately focus the manual control before activation. Scrolling an unfocused control into range already triggers automatic loading. Check 40 rows before the tap or click, 80 afterwards and the receipt for restoring all 900 archived entries before closing the busy dialog. Separate touch and scrolling tests check automatic loading and persistence of the manual preference.
+
 ## Controlled comparison
 
 Both production PWAs run in the same local Chromium session against the same indexed 10,000-item fixture. The baseline is [the hybrid release](https://github.com/deensomally/reading-inbox/commit/f36bfbd0ac2f887bd33a48e9ec2484bb920910d5). The second pass updates that origin using the production launch page. The mixed fixture includes short and long titles, varying article lengths, full, unverified, missing and partial sources, differing reading flags, unequal publications and a cached Essence on one in three articles. There are 9,000 unarchived items.

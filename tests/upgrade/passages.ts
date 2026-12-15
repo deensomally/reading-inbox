@@ -54,15 +54,23 @@ export async function verifyPassageUpgrade(
       forward?.(site.port, true);
       const quote =
         "The harbour recorded two tide readings. However, the higher reading is provisional.";
-      site.publisher.routes.set("/journal", {
-        body: rss(
+      // Prepare a delivered issue before upgrading. A first subscription
+      // snapshot must stay historical even in the simulated service.
+      site.publisher.routes.set("/journal", { body: rss("") });
+      await pairPage(page, site);
+      await addFeed(page, site.testSource, "Field reports");
+      await expect(page.locator(".row-link")).toHaveCount(0);
+      await site.deliverJournal(
+        rss(
           "<item><guid>harbour</guid><title>Harbour observations</title><link>/harbour</link><author>June Bell</author><description>" +
             quote +
             "</description></item>",
         ),
-      });
-      await pairPage(page, site);
-      await addFeed(page, site.testSource, "Field reports");
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(page.locator(".row-link")).toContainText(
+        "Harbour observations",
+      );
       await expect(page.locator(".inbox-essence")).toHaveText(
         "Simulated · Excerpt summary · The harbour recorded two tide readings, but the higher reading is provisional.",
       );

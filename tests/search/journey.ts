@@ -188,7 +188,19 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     ).toBeVisible();
     await input.fill("dispatch");
     await expect(page.locator(".count")).toHaveText("10000");
-    await page.getByRole("button", { name: "Show more articles" }).click();
+    // In automatic mode, scrolling an unfocused button into view already
+    // loads the next page. Focus the manual control first so a slower
+    // compositor cannot move it 40 rows away while dispatching the tap.
+    async function more(name: string) {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.focus();
+      await expect(button).toBeFocused();
+      await expect(button).toBeInViewport();
+      await expect(page.locator(".row-link")).toHaveCount(40);
+      if (touch) await button.tap();
+      else await button.click();
+    }
+    await more("Show more articles");
     await expect(page.locator(".row-link")).toHaveCount(80);
     await expect(page.locator(".inbox-essence").first()).toBeVisible();
     const scrolling = await page
@@ -257,9 +269,7 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await toggle(first);
     await expect(big).toBeInViewport();
     await toggle(big);
-    await page
-      .getByRole("button", { name: "Show more from Journal 1" })
-      .click();
+    await more("Show more from Journal 1");
     await expect(page.locator(".row-link")).toHaveCount(80);
     await toggle(big);
     await expect(next).toBeInViewport();
@@ -378,7 +388,12 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await page.getByRole("button", { name: "Open menu" }).click();
     await actions.click();
     await page.getByRole("button", { name: "Undo last bulk archive" }).click();
+    // Closing is deliberately ignored while the 900-row transaction is busy.
+    await expect(
+      page.getByText("Restored 900 articles from Archive.", { exact: true }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Close dialog" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.locator(".count")).toHaveText("9000");
   } finally {
     await page.context().setOffline(false);
