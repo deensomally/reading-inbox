@@ -137,7 +137,9 @@ export function buildCatalog(
   }
   return { rows, publications, topics, status, inboxUnread, needsIndex };
 }
-export type SearchCatalog = ReturnType<typeof buildCatalog>;
+export type SearchCatalog = ReturnType<typeof buildCatalog> & {
+  essenceReady?: boolean;
+};
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function order(
   a: ArticleListItem,

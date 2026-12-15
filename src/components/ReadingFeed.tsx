@@ -86,7 +86,9 @@ export function ReadingFeed({
     collection,
     openOriginal,
   );
-  const active = page.text === options.text;
+  const active =
+    page.text === options.text &&
+    (!options.essence || catalog.essenceReady !== false);
   const custom =
     filtered(options) || options.sort !== defaults.sort || options.grouped;
   useReadingWindow(
@@ -172,20 +174,45 @@ export function ReadingFeed({
   function restore(ready = false) {
     const el = pane.current,
       saved = initial.current;
-    if (!el || !saved) return;
+    if (!active || !el || !saved) return;
     el.parentElement!.toggleAttribute("data-away", saved.hidden);
-    if (!moveTo(el, saved.anchor)) {
-      if (revealArticle(saved.focus)) return;
-      el.scrollTop = saved.top;
-      el.dataset.adjusted = String(el.scrollTop);
+    let restored = false;
+    for (const anchor of [saved.anchor, ...(saved.alternatives ?? [])]) {
+      if (!anchor) continue;
+      if (!moveTo(el, anchor)) {
+        if (revealArticle(anchor.id)) return;
+        // A clamped scroll at the beginning or end is already the
+        // closest possible placement for a surviving row.
+        if (!document.getElementById("row-" + anchor.id)) continue;
+      }
+      restored = true;
+      break;
     }
-    const target = document.getElementById("row-" + saved.focus);
-    if (!target && revealArticle(saved.focus)) return;
-    // Opening a story can legitimately remove it from Unread.
-    const neighbour = saved.neighbours
-      ?.map((id) => document.getElementById("row-" + id))
-      .find(Boolean);
-    (target ?? neighbour ?? menuButton.current)?.focus({ preventScroll: true });
+    let target: HTMLElement | null = null,
+      focusId: string | undefined;
+    for (const id of [saved.focus, ...(saved.neighbours ?? [])]) {
+      target = document.getElementById("row-" + id);
+      if (target) {
+        focusId = id;
+        break;
+      }
+      if (revealArticle(id)) return;
+    }
+    if (!restored) {
+      if (focusId)
+        moveTo(el, {
+          id: focusId,
+          offset: Math.max(
+            bar.current?.offsetHeight ?? 0,
+            saved.anchor?.offset ?? 0,
+          ),
+        });
+      else {
+        el.scrollTop = saved.top;
+        el.dataset.adjusted = String(el.scrollTop);
+      }
+    }
+    (target ?? menuButton.current)?.focus({ preventScroll: true });
     if (ready) initial.current = undefined;
   }
   useLayoutEffect(() => restore());

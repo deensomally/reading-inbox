@@ -187,7 +187,11 @@ export function useEssenceFilter(
       )
         essence.add(entry.id);
     }
-    return { ...catalog, status: { ...catalog.status, essence } };
+    return {
+      ...catalog,
+      essenceReady: pointers !== undefined,
+      status: { ...catalog.status, essence },
+    };
   }, [enabled, catalog, pointers]);
 }
 

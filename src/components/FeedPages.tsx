@@ -3,6 +3,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type RefObject,
@@ -30,7 +31,8 @@ function topInset(el: HTMLElement) {
     ? 0
     : (el.previousElementSibling?.clientHeight ?? 0);
 }
-export function firstVisible(pane: HTMLElement): Anchor | undefined {
+function visibleAnchors(pane: HTMLElement) {
+  const anchors: Anchor[] = [];
   const bounds = pane.getBoundingClientRect();
   const start = bounds.top + topInset(pane);
   for (const el of pane.querySelectorAll<HTMLElement>("[data-article-id]")) {
@@ -43,11 +45,16 @@ export function firstVisible(pane: HTMLElement): Anchor | undefined {
       el.querySelector(".inbox-essence") ??
       el.querySelector("h2");
     if (!text || text.getBoundingClientRect().bottom > start)
-      return { id: el.dataset.articleId!, offset: rect.top - bounds.top };
+      anchors.push({
+        id: el.dataset.articleId!,
+        offset: rect.top - bounds.top,
+      });
   }
+  return anchors;
 }
 export function captureList(pane: HTMLElement, focus?: string): ListPosition {
-  const anchor = firstVisible(pane);
+  const anchors = visibleAnchors(pane);
+  const [anchor, ...alternatives] = anchors;
   // Only the mounted blocks, never article contents. Reserve their space
   // during the brief IndexedDB read on Back or after discard.
   const measured = new Map(
@@ -59,9 +66,20 @@ export function captureList(pane: HTMLElement, focus?: string): ListPosition {
   const ids = [...measured.keys()];
   const current = focus ?? anchor?.id ?? ids[0] ?? "";
   const at = ids.indexOf(current);
+  // Keep the geometry of the *next* visible story too. Removal of the
+  // opened row can make an entire block before it an estimated spacer.
+  const visible = anchors.map((a) => a.id);
+  const index = visible.indexOf(current);
+  const neighbours = new Set([
+    ...visible.slice(index + 1),
+    ...visible.slice(0, Math.max(0, index)).reverse(),
+    ids[at + 1],
+    ids[at - 1],
+  ]);
   return {
     focus: current,
-    neighbours: [ids[at + 1], ids[at - 1]].filter(Boolean),
+    neighbours: [...neighbours].filter(Boolean),
+    alternatives,
     anchor,
     measured,
     top: pane.scrollTop,
@@ -75,10 +93,13 @@ export function moveTo(pane: HTMLElement, anchor?: Anchor) {
     .getElementById("row-" + anchor.id)
     ?.closest(".feed-entry");
   if (!target) return false;
+  return place(pane, target, anchor.offset);
+}
+function place(pane: HTMLElement, target: Element, offset: number) {
   const delta =
     target.getBoundingClientRect().top -
     pane.getBoundingClientRect().top -
-    anchor.offset;
+    offset;
   if (Math.abs(delta) > 0.5) {
     pane.scrollTop += delta;
     pane.dataset.adjusted = String(pane.scrollTop);
@@ -87,13 +108,15 @@ export function moveTo(pane: HTMLElement, anchor?: Anchor) {
     Math.abs(
       target.getBoundingClientRect().top -
         pane.getBoundingClientRect().top -
-        anchor.offset,
+        offset,
     ) < 1
   );
 }
 
+type Disclosure = { heading: HTMLButtonElement; offset: number };
 type Place = {
-  anchor?: Anchor;
+  disclosure?: Disclosure;
+  anchors?: Anchor[];
   focus?: { id: string; button: boolean };
 };
 // Capture before React mutates the DOM. Browser anchoring alone can pick a
@@ -101,18 +124,30 @@ type Place = {
 class KeepPlace extends Component<{
   pane: Pane;
   recover: (id: string) => boolean;
+  disclosure: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }> {
   private waiting?: Place;
   getSnapshotBeforeUpdate() {
     const pane = this.props.pane.current;
-    if (!pane || (pane.scrollTop === 0 && !pane.querySelector(".feed-entry")))
-      return null;
+    if (!pane) return null;
+    const heading = this.props.disclosure.current;
+    // A deliberate toggle anchors its own button, even if the first
+    // article currently visible belongs to the following publication.
+    if (heading && pane.contains(heading))
+      return {
+        disclosure: {
+          heading,
+          offset:
+            heading.getBoundingClientRect().top -
+            pane.getBoundingClientRect().top,
+        },
+      };
     const active = document.activeElement;
     const focused = active?.closest<HTMLElement>("[data-article-id]");
     return (
       this.waiting ?? {
-        anchor: firstVisible(pane),
+        anchors: visibleAnchors(pane),
         focus:
           focused && pane.contains(focused)
             ? {
@@ -127,23 +162,49 @@ class KeepPlace extends Component<{
     this.waiting = undefined;
     const pane = this.props.pane.current;
     if (!snapshot || !pane) return;
-    const { anchor, focus } = snapshot;
-    if (anchor && !moveTo(pane, anchor) && this.props.recover(anchor.id)) {
-      this.waiting = snapshot;
+    const { anchors, focus, disclosure } = snapshot;
+    if (disclosure) {
+      this.props.disclosure.current = null;
+      if (pane.contains(disclosure.heading))
+        place(pane, disclosure.heading, disclosure.offset);
       return;
+    }
+    for (const anchor of anchors ?? []) {
+      if (moveTo(pane, anchor)) break;
+      if (this.props.recover(anchor.id)) {
+        this.waiting = snapshot;
+        return;
+      }
+      if (document.getElementById("row-" + anchor.id)) break;
     }
     // Crossing a block boundary remounts a row, even when its key is
     // unchanged. Don't steal focus if the user has moved to another control.
     if (focus && document.activeElement === document.body) {
-      const link = document.getElementById("row-" + focus.id);
-      if (!link && this.props.recover(focus.id)) this.waiting = snapshot;
-      else
-        (focus.button
-          ? link
-              ?.closest(".feed-entry")
-              ?.querySelector<HTMLButtonElement>(".entry-actions")
-          : link
-        )?.focus({ preventScroll: true });
+      const visible = anchors ?? [];
+      const index = visible.findIndex((a) => a.id === focus.id);
+      const nearby = [
+        ...visible.slice(index + 1),
+        ...visible.slice(0, Math.max(0, index)).reverse(),
+      ];
+      // A late state update can remove the focused story just after Back.
+      // Follow the next surviving story, then the previous one.
+      for (const id of [focus.id, ...nearby.map((a) => a.id)]) {
+        const link = document.getElementById("row-" + id);
+        if (link) {
+          (focus.button && id === focus.id
+            ? link
+                .closest(".feed-entry")
+                ?.querySelector<HTMLButtonElement>(".entry-actions")
+            : link
+          )?.focus({ preventScroll: true });
+          return;
+        }
+        if (this.props.recover(id)) {
+          this.waiting = snapshot;
+          return;
+        }
+      }
+      pane.focus({ preventScroll: true });
     }
   }
   render() {
@@ -196,11 +257,25 @@ export function FeedPages({
   );
   const blocks = useMemo(() => sections.flat(), [sections]);
   const virtual = page.rows.length > 2 * pageSize;
+  const disclosure = useRef<HTMLButtonElement | null>(null);
+  const places = useMemo(
+    () =>
+      new Set(
+        position
+          ? [
+              position.anchor?.id,
+              ...(position.alternatives ?? []).map((a) => a.id),
+              position.focus,
+              ...(position.neighbours ?? []),
+            ]
+          : [],
+      ),
+    [position],
+  );
   const [mounted, setMounted] = useState(() => {
-    const anchor = position?.anchor?.id ?? position?.focus;
     const target = Math.max(
       0,
-      blocks.findIndex((b) => b.rows.some((r) => r.a.id === anchor)),
+      blocks.findIndex((b) => b.rows.some((r) => places.has(r.a.id))),
     );
     return new Set(
       blocks.slice(Math.max(target - 1, 0), target + 2).map((b) => b.key),
@@ -217,15 +292,10 @@ export function FeedPages({
     // the reader is open. Re-identify its blocks on the expanded page.
     if (position)
       for (const b of blocks) {
-        if (
-          b.rows.some(
-            ({ a }) => a.id === position.focus || a.id === position.anchor?.id,
-          )
-        )
-          keep.add(b.key);
+        if (b.rows.some(({ a }) => places.has(a.id))) keep.add(b.key);
       }
     return keep;
-  }, [blocks, mounted, position]);
+  }, [blocks, mounted, position, places]);
   const live = useMemo(
     () =>
       virtual
@@ -383,13 +453,23 @@ export function FeedPages({
     return reveal(id);
   }
   return (
-    <KeepPlace pane={pane} recover={recover}>
+    <KeepPlace pane={pane} recover={recover} disclosure={disclosure}>
       {options.grouped
         ? page.groups.map((group, i) => (
             <PublicationGroup
               key={group.name}
               group={group}
-              resize={(size) => resize(size, group.name)}
+              resize={(size, heading) => {
+                if (heading) {
+                  disclosure.current = heading;
+                  // Mount the new leading block on the disclosure commit.
+                  // A spacer above a visible neighbouring publication could
+                  // otherwise move the heading again when it is measured.
+                  if (size > 0)
+                    setMounted((previous) => new Set(previous).add(i + "-0"));
+                }
+                resize(size, group.name);
+              }}
             >
               {sections[i].map(renderBlock)}
             </PublicationGroup>

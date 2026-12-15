@@ -43,6 +43,7 @@ export type ListPosition = {
   top: number;
   measured?: Map<string, number>;
   anchor?: { id: string; offset: number };
+  alternatives?: { id: string; offset: number }[];
   hidden: boolean;
   search: boolean;
 };
