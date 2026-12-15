@@ -49,10 +49,9 @@ try {
         titleMatches: titles.map(
           (_, i) => report.matches.filter((m) => m.match === i + 1).length,
         ),
-        workload:
-          measured && measured.attempts >= 5 && measured.meanAttemptMs > 0
-            ? estimate(measured.meanAttemptMs / 1000)
-            : null,
+        workload: measured?.estimateMs
+          ? estimate(measured.estimateMs / 1000)
+          : null,
         illustrativeScenarios: [10, 20, 40].map(estimate),
         interpretation: [
           "Snapshot of recorded editions and rights. No fetch, model call or publisher recheck.",
@@ -60,7 +59,7 @@ try {
           "No matching title means no identification. Multiple matches are ambiguous. Reasons reflect current records only.",
           "UTC rates include zero days and exclude partial endpoints and the earliest first-seen batch of every feed. This can exclude genuine first arrivals.",
           "Eligibility uses retained editions today. Offline gaps, unobserved entries and past revisions cannot be reconstructed.",
-          "Timings cover recorded background attempts only. No timing means unknown. Workload excludes extra revisions and retries. Scenarios are illustrative, before cache reuse.",
+          "Timings cover recorded background attempts only. Estimates need five completed source reviews. Workload excludes extra revisions and retries. Scenarios are illustrative, before cache reuse.",
         ],
       },
       null,

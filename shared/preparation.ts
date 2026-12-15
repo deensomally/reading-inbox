@@ -36,6 +36,7 @@ export type PreparationHint = Pick<PreparationOptions, "initial" | "batch"> & {
 export const exclusions = {
   permission: "Publisher or usage restriction",
   missing: "No retained text",
+  technical: "Storage or extraction limitation",
   withdrawn: "Withdrawn",
   evidence: "Insufficient evidence",
   length: "Source too long",

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { Catalog } from "../service/catalog.ts";
+import { Summaries } from "../service/summaries.ts";
 import { EssenceQueue } from "../service/essence-queue.ts";
 import { LocalQwen } from "../service/local-qwen.ts";
 import { parseFeed } from "../service/parser.ts";
@@ -450,7 +451,9 @@ it("requires authentication and rejects unsupported settings, foreign editions a
       method: "POST",
       headers,
       url: "/api/preparation" + suffix,
-      payload,
+      payload: suffix
+        ? payload
+        : { options: payload, expected: preparationDefaults },
     });
   try {
     expect((await app.inject({ url: "/api/preparation" })).statusCode).toEqual(
@@ -465,6 +468,12 @@ it("requires authentication and rejects unsupported settings, foreign editions a
       400,
     );
     expect((await post(history)).statusCode).toBe(200);
+    expect(
+      (await post({ ...preparationDefaults, paused: true })).statusCode,
+    ).toBe(409);
+    expect(
+      (await app.inject({ url: "/api/preparation", headers })).json().options,
+    ).toEqual(history);
     expect((await post(demand([a]), "/window")).json().positions).toEqual([]);
     new LocalQwen(db).configure(owner, true, 0, qwenEngine);
     expect((await post(demand(Array(241).fill(a)), "/window")).statusCode).toBe(
@@ -568,4 +577,255 @@ it("cancels an obsolete history view, but not work still needed by an overlappin
       )
       .map((a) => a.id),
   ).toEqual([articles[1].id]);
+});
+
+it("an obsolete yielding search cannot put work back after replacement, cancellation, or a new opt-in", async () => {
+  const entries = deliver(15);
+  const { prep, enable, ai, queue, calls } = work();
+  enable();
+  prep.configure(owner, history);
+  for (const change of ["replace", "cancel", "configure", "opt-in"]) {
+    const earlier = prep.demand(owner, demand(entries.slice(0, 12)));
+    if (change === "replace")
+      await prep.demand(owner, demand(entries.slice(-3)));
+    if (change === "cancel") await prep.demand(owner, demand([]));
+    if (change === "configure") {
+      prep.configure(owner, preparationDefaults);
+      prep.configure(owner, history);
+    }
+    if (change === "opt-in") {
+      ai.configure(owner, false, 0, qwenEngine);
+      enable();
+    }
+    expect(await earlier).toEqual({ positions: [] });
+    expect((await inspect()).status.queued).toBe(change === "replace" ? 3 : 0);
+    await prep.demand(owner, demand([]));
+  }
+  await queue.tick();
+  expect(calls).toEqual([]);
+});
+
+it("the daily allowance cannot be consumed forever by the same unfinishable edition", async () => {
+  const fixture = localFixture();
+  const slow = async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const r = await fixture.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 60100;
+    return r;
+  };
+  const first = work(slow);
+  first.enable();
+  first.prep.configure(owner, { ...preparationDefaults, minutes: 1 });
+  const [original] = deliver(1);
+  for (let i = 0; i < 6; i++) {
+    restart();
+    await work(slow).queue.tick();
+    expect(used(db.db, now)).toBe(i < 4 ? 60000 : 0);
+    now += 86400000;
+  }
+  expect(fixture.calls).toHaveLength(4);
+  expect((await inspect()).status.failed).toBe(1);
+  const { ai } = work();
+  expect(
+    (await ai.request(owner, original.id, original.revision, "essence")).depth,
+  ).toBe("essence");
+});
+
+it("reconciles legacy previews and external-only refusals only for explicitly selected local editions", async () => {
+  const rows = deliver(4);
+  const simulator = new EssenceQueue(db, new Summaries(db), () => now);
+  await simulator.tick();
+  const old = db.db
+    .prepare("SELECT article_id FROM essence_jobs WHERE preview IS NOT NULL")
+    .get()!;
+  const simulated = rows.find((r) => r.id === old.article_id)!;
+  const [paid, rejected, unseen] = rows.filter((r) => r !== simulated);
+  const previous = db.db.prepare("SELECT * FROM ai_cache").all();
+  expect(previous).toHaveLength(1);
+  const stop = db.db.prepare(
+    "UPDATE essence_jobs SET due=?,reason=? WHERE article_id=?",
+  );
+  stop.run(stopped, "local_only", paid.id);
+  stop.run(stopped, "unsupported_claim", rejected.id);
+  stop.run(stopped, "local_only", unseen.id);
+  restart();
+  const { prep, enable, queue, calls } = work();
+  enable();
+  await queue.tick();
+  expect(calls).toEqual([]);
+  prep.configure(owner, history);
+  expect(await prep.demand(owner, demand([simulated, paid, rejected]))).toEqual(
+    { positions: [0, 1] },
+  );
+  expect((await inspect()).status).toMatchObject({
+    accepted: 0,
+    queued: 2,
+    failed: 1,
+  });
+  await run(queue, 4);
+  expect(calls).toEqual(["essence", "review", "essence", "review"]);
+  expect((await inspect()).status).toMatchObject({
+    accepted: 2,
+    queued: 0,
+    failed: 1,
+  });
+  expect(db.db.prepare("SELECT * FROM ai_cache").all()).toEqual(
+    expect.arrayContaining(previous),
+  );
+  expect(
+    db.db
+      .prepare("SELECT reason FROM essence_jobs WHERE article_id=?")
+      .get(unseen.id)?.reason,
+  ).toBe("local_only");
+});
+
+it("a suspended worker cannot bill system sleep or overwrite its replacement", async () => {
+  const start = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const f = localFixture();
+  const first = work(async (url, init) => {
+    const res = await f.transport(url, init);
+    if (f.calls.length === 1) {
+      start.resolve();
+      await release.promise;
+    }
+    return res;
+  });
+  first.enable();
+  deliver(1);
+  const tick = first.queue.tick();
+  await start.promise;
+  expect(used(db.db, now)).toBe(1000);
+  now += 7200000;
+  const other = work();
+  await other.queue.tick();
+  expect(other.calls).toEqual(["essence", "review"]);
+  release.resolve();
+  await tick;
+  expect(used(db.db, now)).toBe(1000);
+  expect((await inspect()).measured?.attempts).toBe(1);
+  expect(f.calls).toHaveLength(1);
+  expect((await inspect()).status.accepted).toBe(1);
+});
+
+it("does not estimate throughput from short provider outages, still accounts for failures", async () => {
+  const w = work(async () => {
+    now += 8;
+    throw Error("Stopped");
+  });
+  w.enable();
+  deliver(12);
+  await run(w.queue, 5);
+  const x = await inspect();
+  expect(x.measured).toMatchObject({
+    attempts: 5,
+    reviewed: 0,
+    estimateMs: null,
+  });
+  expect(x.status.spentMs).toBe(40);
+  expect(x.status.estimatedMs).toBeUndefined();
+  const f = localFixture();
+  const ok = work(async (url, init) => {
+    const res = await f.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 800;
+    return res;
+  });
+  await run(ok.queue, 5);
+  expect((await inspect()).measured).toMatchObject({
+    attempts: 10,
+    reviewed: 5,
+    estimateMs: 1600,
+  });
+  expect((await inspect()).status.estimatedMs).toBe(7 * 1600);
+});
+
+it("separates a technical loss of text from publisher restrictions or missing text", async () => {
+  const rows = deliver(3);
+  for (const [i, { id }] of rows.entries())
+    db.db
+      .prepare(
+        "UPDATE articles SET body='[]',metadata=json_set(metadata,'$.coverage','missing','$.outcome',?,'$.reason',?) WHERE id=?",
+      )
+      .run(
+        i === 0 ? "technical" : null,
+        i === 1 ? "The installation’s text cache is full." : "No retained text",
+        id,
+      );
+  expect((await inspect()).status.excluded).toMatchObject({
+    missing: 1,
+    technical: 2,
+    permission: 0,
+  });
+});
+
+it("a refusal while recovering from a crash closes the edition before an expired lease can repeat it", async () => {
+  const w = work();
+  w.enable();
+  const [a] = deliver(1);
+  db.db
+    .prepare("INSERT INTO preparation_worker VALUES(1,?,'stale',?)")
+    .run(owner, now + leaseTime);
+  db.db
+    .prepare("UPDATE essence_jobs SET lease='stale',due=?")
+    .run(now + leaseTime);
+  restart();
+  const fresh = work();
+  fresh.data.review = { overall: "uncertain" };
+  await expect(
+    fresh.ai.request(owner, a.id, a.revision, "essence"),
+  ).rejects.toBeInstanceOf(Error);
+  now += leaseTime + 1;
+  await fresh.queue.tick();
+  expect(fresh.calls).toEqual(["essence", "review"]);
+  expect((await inspect()).status.failed).toBe(1);
+});
+it("replaces a corrupt current key only with a newly reviewed valid result", async () => {
+  const [a] = deliver(1);
+  const w = work();
+  w.enable();
+  const valid = await w.ai.request(owner, a.id, a.revision, "essence");
+  db.db
+    .prepare("UPDATE ai_cache SET result=?")
+    .run(JSON.stringify({ ...valid, evidence: [[999]] }));
+  expect(w.queue.previews(owner, [a.id])).toEqual([]);
+  w.prep.configure(owner, history);
+  await w.prep.demand(owner, demand([a]));
+  await w.queue.tick();
+  expect(w.calls).toEqual(["essence", "review", "essence", "review"]);
+  expect(w.queue.previews(owner, [a.id])).toEqual([
+    { id: a.id, summary: valid },
+  ]);
+});
+it("a later worker keeps its reading window if an expired worker receives an invalid answer", async () => {
+  const make = () => {
+    const entered = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const fake = localFixture();
+    const w = work(async (url, init) => {
+      const result = await fake.transport(url, init);
+      if (fake.calls.length === 1) {
+        entered.resolve();
+        await release.promise;
+      }
+      return result;
+    });
+    return { w, entered, release, fake };
+  };
+  const old = make(),
+    current = make();
+  const rows = deliver(1);
+  old.w.enable();
+  old.w.prep.configure(owner, history);
+  await old.w.prep.demand(owner, demand(rows));
+  old.fake.data.point.text = "";
+  const first = old.w.queue.tick();
+  await old.entered.promise;
+  now += leaseTime + 1;
+  const second = current.w.queue.tick();
+  await current.entered.promise;
+  old.release.resolve();
+  await first;
+  current.release.resolve();
+  await second;
+  expect(current.fake.calls).toEqual(["essence", "review"]);
+  expect((await inspect()).status.accepted).toBe(1);
 });

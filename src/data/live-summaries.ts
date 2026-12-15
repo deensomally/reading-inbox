@@ -16,6 +16,7 @@ export async function liveStageSummary(
     const current = await db.articles.get(a.id);
     if (
       !current ||
+      current.sourceKey !== a.sourceKey ||
       !readableEdition(current) ||
       current.coverage !== a.coverage ||
       current.bodyHash !== a.bodyHash ||
@@ -81,7 +82,16 @@ export async function liveStageSummary(
           e instanceof ServiceError &&
           ["ineligible", "edition_changed", "not_found"].includes(e.code)
         )
-          await db.summaries.where("articleId").equals(a.id).delete();
+          await db.transaction("rw", db.articles, db.summaries, async () => {
+            // A later delivery may have replaced this edition (or remapped
+            // its service id) while the rejected request was in flight.
+            const current = await db.articles.get(a.id);
+            if (
+              current?.sourceKey === a.sourceKey &&
+              current?.bodyHash === a.bodyHash
+            )
+              await db.summaries.where("articleId").equals(a.id).delete();
+          });
         throw e;
       }
     }

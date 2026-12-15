@@ -46,11 +46,32 @@ export function exclusion(a: Edition): Exclusion | undefined {
       )
     )
       return "permission";
+    if (
+      a.outcome === "technical" ||
+      /cache is full|unsupported format|format is unavailable|cannot be extracted/i.test(
+        a.reason ?? "",
+      )
+    )
+      return "technical";
     return "missing";
   }
   if (!permittedLocally(a)) return "permission";
   if (!fitsEssence(a)) return "length";
   if (!depthEvidence(a, "essence").admit) return "evidence";
+}
+
+// Old releases used one delivery job for several operating modes. A
+// simulator result or a paid-only routing refusal says nothing about Qwen.
+// Never reset a local rejection, active lease or a currently valid answer.
+export function otherRoute(row: {
+  reason?: string;
+  preview: unknown;
+  lease: unknown;
+}) {
+  return (
+    !row.lease &&
+    (row.reason === "local_only" || (!row.reason && !!row.preview))
+  );
 }
 
 // Both the read-only inventory and the live window use the effective page
@@ -62,7 +83,7 @@ export class EssenceEditions {
   constructor(db: DatabaseSync) {
     this.getRow =
       db.prepare(`SELECT a.metadata,a.body,p.metadata page,p.body page_body,
-        f.active,j.change_seq,j.due,j.reason,j.attempts,j.lease
+        f.active,j.change_seq,j.due,j.reason,j.attempts,j.lease,j.preview
         FROM articles a JOIN feeds f ON f.id=a.feed_id
         LEFT JOIN page_editions p ON p.article_id=a.id
         LEFT JOIN essence_jobs j ON j.article_id=a.id
@@ -99,6 +120,7 @@ export class EssenceEditions {
       reason: row.reason ? String(row.reason) : undefined,
       attempts: Number(row.attempts),
       lease: row.lease,
+      preview: row.preview,
     };
   }
   saved(owner: string, a: Edition) {

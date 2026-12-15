@@ -722,7 +722,10 @@ it("forwards bounded laptop demand to home without a second worker, then replica
         method: "POST",
         headers: laptop.admin,
         url: "/api/preparation",
-        payload: preparationDefaults,
+        payload: {
+          options: preparationDefaults,
+          expected: preparationDefaults,
+        },
       })
     ).statusCode,
   ).toBe(403);
@@ -770,3 +773,27 @@ it("forwards bounded laptop demand to home without a second worker, then replica
   await sync();
   expect(home.mock.calls).toHaveLength(2);
 }, 30000);
+
+it("rejects a delayed browser hint after a laptop withdrawal that has not yet been uploaded", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  const prep = home.rep.preparation!;
+  prep.configure(owner, { ...preparationDefaults, history: true });
+  const old = laptop.a(),
+    message = {
+      view: randomUUID(),
+      extend: false,
+      editions: [{ id: old.id, revision: old.revision }],
+    };
+  expect(await laptop.rep.forwardWindow(message)).toEqual({ positions: [0] });
+  laptop.db.withdrawPeer(old.feedId, "inlet");
+  expect(laptop.a().withdrawn).toBe(true);
+  expect(home.a().withdrawn).toBe(false);
+  expect(await laptop.rep.forwardWindow(message)).toEqual({ positions: [] });
+  await prep.work();
+  expect(home.mock.calls).toEqual([]);
+  expect(laptop.mock.calls).toEqual([]);
+});

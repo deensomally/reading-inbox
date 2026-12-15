@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState, useRef } from "react";
 import { Pause, Play, RefreshCw } from "lucide-react";
 import {
   exclusions,
   type PreparationOptions,
   type PreparationStatus,
 } from "../../shared/preparation";
-import type { BrowserSession } from "../data/connection";
+import { ServiceError, type BrowserSession } from "../data/connection";
 import { Dialog } from "./Dialogs";
 
 function duration(ms: number) {
@@ -95,11 +95,14 @@ export function PreparationSettings({
   const [edit, setEdit] = useState<PreparationOptions>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const request = useRef(0);
   const load = useCallback(async () => {
+    const ticket = ++request.current;
     try {
       const data = await session.request<PreparationStatus>("preparation");
-      setStats(data);
+      if (request.current === ticket) setStats(data);
     } catch {
+      if (request.current !== ticket) return;
       setMessage(
         "Connect to an updated local Qwen service to see preparation on this installation.",
       );
@@ -110,13 +113,21 @@ export function PreparationSettings({
   }, [load]);
   const save = async (options: PreparationOptions) => {
     setBusy(true);
+    request.current++;
     try {
-      await session.request("preparation", "POST", options);
+      await session.request("preparation", "POST", {
+        options,
+        expected: stats!.options,
+      });
       setEdit(undefined);
       setMessage("Preparation settings saved.");
       window.dispatchEvent(new Event("preparationchange"));
       await load();
     } catch (e) {
+      if (e instanceof ServiceError && e.code === "preparation_changed") {
+        setEdit(undefined);
+        await load();
+      }
       setMessage(
         e instanceof Error ? e.message : "Could not update preparation.",
       );
@@ -143,6 +154,7 @@ export function PreparationSettings({
             <button
               className="icon-btn"
               aria-label="Refresh availability"
+              disabled={busy || !!edit}
               onClick={() => {
                 setMessage("");
                 void load();
@@ -200,7 +212,7 @@ export function PreparationSettings({
                   Resets at 00:00 UTC.{" "}
                   {stats.queued > 0 &&
                     (stats.estimatedMs === undefined
-                      ? "An estimate appears after five timed attempts."
+                      ? "An estimate appears after five timed source reviews."
                       : "About " +
                         duration(stats.estimatedMs) +
                         " of active work in the queue, before retries.")}
@@ -250,85 +262,87 @@ export function PreparationSettings({
                   void save(o);
                 }}
               >
-                <h3>Prepare at home</h3>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={o.fresh}
-                    onChange={(e) => update({ fresh: e.target.checked })}
-                  />
-                  New articles and revisions
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={o.history}
-                    onChange={(e) => update({ history: e.target.checked })}
-                  />
-                  Prepare older articles as I read
-                </label>
-                {o.history && (
-                  <>
-                    <p>
-                      Only unread articles in your current results. Saved
-                      Essences count towards the buffer. Unused requests expire
-                      after 15 minutes.
-                    </p>
-                    <Amount
-                      label="Initial buffer"
-                      max={100}
-                      value={o.initial}
-                      set={(initial) => update({ initial })}
+                <fieldset disabled={busy}>
+                  <legend>Prepare at home</legend>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={o.fresh}
+                      onChange={(e) => update({ fresh: e.target.checked })}
                     />
-                    <Amount
-                      label="Next batch"
-                      max={50}
-                      value={o.batch}
-                      set={(batch) => update({ batch })}
+                    New articles and revisions
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={o.history}
+                      onChange={(e) => update({ history: e.target.checked })}
                     />
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={!!o.hours}
-                        onChange={(e) =>
-                          update({
-                            hours: e.target.checked
-                              ? { start: 8, end: 22 }
-                              : null,
-                          })
-                        }
+                    Prepare older articles as I read
+                  </label>
+                  {o.history && (
+                    <>
+                      <p>
+                        Only unread articles in your current results. Saved
+                        Essences count towards the buffer. Unused requests
+                        expire after 15 minutes.
+                      </p>
+                      <Amount
+                        label="Initial buffer"
+                        max={100}
+                        value={o.initial}
+                        set={(initial) => update({ initial })}
                       />
-                      Limit older articles to home PC hours
-                    </label>
-                    {o.hours && <Hours hours={o.hours} update={update} />}
-                  </>
-                )}
-                <Amount
-                  label="Daily minutes"
-                  max={240}
-                  value={o.minutes}
-                  set={(minutes) => update({ minutes })}
-                />
-                <p>
-                  Requested readings come first, then new deliveries. Generation
-                  and checks count against background time, including failed
-                  attempts.
-                </p>
-                {edit && (
-                  <div className="feed-actions">
-                    <button
-                      type="button"
-                      className="plain"
-                      disabled={busy}
-                      onClick={() => setEdit(undefined)}
-                    >
-                      Cancel edits
-                    </button>
-                    <button type="submit" disabled={busy} className="primary">
-                      Save preparation
-                    </button>
-                  </div>
-                )}
+                      <Amount
+                        label="Next batch"
+                        max={50}
+                        value={o.batch}
+                        set={(batch) => update({ batch })}
+                      />
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={!!o.hours}
+                          onChange={(e) =>
+                            update({
+                              hours: e.target.checked
+                                ? { start: 8, end: 22 }
+                                : null,
+                            })
+                          }
+                        />
+                        Limit older articles to home PC hours
+                      </label>
+                      {o.hours && <Hours hours={o.hours} update={update} />}
+                    </>
+                  )}
+                  <Amount
+                    label="Daily minutes"
+                    max={240}
+                    value={o.minutes}
+                    set={(minutes) => update({ minutes })}
+                  />
+                  <p>
+                    Requested readings come first, then new deliveries.
+                    Generation and checks count against background time,
+                    including failed attempts.
+                  </p>
+                  {edit && (
+                    <div className="feed-actions">
+                      <button
+                        type="button"
+                        className="plain"
+                        disabled={busy}
+                        onClick={() => setEdit(undefined)}
+                      >
+                        Cancel edits
+                      </button>
+                      <button type="submit" disabled={busy} className="primary">
+                        Save preparation
+                      </button>
+                    </div>
+                  )}
+                </fieldset>
               </form>
             </>
           )}

@@ -1,3 +1,4 @@
+import { EssenceEditions, permittedLocally } from "./essence-edition.ts";
 import { validateDemand, type Preparation } from "./preparation.ts";
 import type {
   Demand,
@@ -164,9 +165,20 @@ export class Replica extends Records {
     validateDemand(input);
     // Never put a transient reading window in the durable outbox. An old,
     // disconnected or revoked peer cannot replay yesterday's reading intent.
+    const editions = new EssenceEditions(this.db);
     const mapped = input.editions.flatMap(({ id, revision }, index) => {
       const ref = this.remote("article", id);
       if (!ref.base || ref.base !== revision) return [];
+      // Our browser may still be showing yesterday's delivery while an
+      // offline restriction, withdrawal or replacement awaits upload.
+      const local = editions.get(this.owner, id);
+      if (
+        !local?.active ||
+        local.article.revision !== revision ||
+        !permittedLocally(local.article) ||
+        editions.opened(this.owner, id)
+      )
+        return [];
       return [{ index, id: ref.id, revision: ref.base }];
     });
     const answer = await this.link.call<PreparedWindow>(

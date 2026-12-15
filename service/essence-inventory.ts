@@ -2,9 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToReader } from "node:timers/promises";
 import { readableEdition } from "../shared/edition.ts";
 import type { PreparationStatus } from "../shared/preparation.ts";
-import { EssenceEditions, exclusion } from "./essence-edition.ts";
+import { EssenceEditions, exclusion, otherRoute } from "./essence-edition.ts";
 import {
   day,
+  attemptLimit,
   plan,
   scheduled,
   stopped,
@@ -20,7 +21,9 @@ function measurements(db: DatabaseSync, owner: string) {
     .prepare(
       `SELECT count(*) n, sum(generate+review+shorten) total, sum(generate) gen,
     sum(review) reviews, sum(shorten) edits, count(*) FILTER(WHERE outcome='accepted') successes,
-    count(*) FILTER(WHERE review>0) checked, count(*) FILTER(WHERE shorten>0) shortened
+    count(*) FILTER(WHERE review>0) checked, count(*) FILTER(WHERE shorten>0) shortened,
+    count(*) FILTER(WHERE review>0 AND outcome IN ('accepted','unsupported_claim','invalid_review')) reviewed,
+    avg(generate+shorten+review) FILTER(WHERE review>0 AND outcome IN ('accepted','unsupported_claim','invalid_review')) reviewed_ms
     FROM preparation_samples WHERE owner=? AND outcome!='foreground'`,
     )
     .get(owner)!;
@@ -30,6 +33,11 @@ function measurements(db: DatabaseSync, owner: string) {
   return {
     attempts: n,
     accepted: successes,
+    // Count every failure in active time, but five quick offline probes
+    // are not evidence of what it costs to finish an actual source review.
+    reviewed: Number(row.reviewed),
+    estimateMs:
+      Number(row.reviewed) >= 5 ? Math.round(Number(row.reviewed_ms)) : null,
     meanAttemptMs: Math.round(Number(row.total) / n),
     meanGenerationMs: Math.round(Number(row.gen) / n),
     meanReviewMs: row.checked
@@ -89,6 +97,7 @@ export async function essenceInventory(
       length: 0,
       evidence: 0,
       missing: 0,
+      technical: 0,
     },
   };
   const entries = db
@@ -150,8 +159,14 @@ export async function essenceInventory(
       else if (working) {
         reason = "processing";
         status.processing++;
-      } else if (row.due === stopped) {
-        reason = "withheld_" + (row.reason ?? "other");
+      } else if (
+        !otherRoute(row) &&
+        (row.due === stopped || row.attempts >= attemptLimit)
+      ) {
+        reason =
+          row.due === stopped
+            ? "withheld_" + (row.reason ?? "other")
+            : "retries_exhausted";
         status.failed++;
       } else if (!row.active) reason = "inactive_subscription";
       else if (laptop) reason = "laptop_on_demand";
@@ -168,6 +183,7 @@ export async function essenceInventory(
                 ? "outside_hours"
                 : "queued";
       } else if (editions.opened(owner, id)) reason = "opened_on_demand";
+      else if (otherRoute(row)) reason = "earlier_route_only";
       else if (!options.fresh && row.seq > freshAfter) reason = "automatic_off";
       else
         reason = options.history
@@ -206,8 +222,8 @@ export async function essenceInventory(
     }
     daily.set(arrival, counts);
   }
-  if (measured && measured.attempts >= 5 && measured.meanAttemptMs > 0)
-    status.estimatedMs = measured.meanAttemptMs * status.queued;
+  if (measured?.estimateMs)
+    status.estimatedMs = measured.estimateMs * status.queued;
   const fullDays = Math.max(0, day(now) - firstDay - 1);
   let arrivals = 0,
     eligible = 0,
@@ -238,10 +254,10 @@ export async function essenceInventory(
         .sort(([a], [b]) => a - b)
         .map(([stamp, row]) => ({ utc: date(stamp), ...row })),
       estimatedFreshMinutesPerDay:
-        fullDays && measured && measured.attempts >= 5
+        fullDays && measured?.estimateMs
           ? Number(
               (
-                ((activeEligible / fullDays) * measured.meanAttemptMs) /
+                ((activeEligible / fullDays) * measured.estimateMs) /
                 60000
               ).toFixed(2),
             )

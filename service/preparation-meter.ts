@@ -59,6 +59,7 @@ export class PreparationMeter implements BackgroundPermit {
       );
   }
   private addTime(time: number) {
+    time = Math.min(time, this.cutoff);
     this.phases[this.current] += Math.max(0, time - this.last);
     this.last = Math.max(this.last, time);
   }
@@ -77,7 +78,7 @@ export class PreparationMeter implements BackgroundPermit {
     this.validate();
     const now = this.now();
     const next = Math.min(now + 1000, this.cutoff);
-    this.book(Math.max(0, next - this.start!));
+    this.book(Math.max(this.booked, next - this.start!));
     this.timer = setTimeout(
       () => {
         try {
@@ -109,10 +110,10 @@ export class PreparationMeter implements BackgroundPermit {
     if (!this.promoted) this.finish("foreground");
     this.promoted = true;
   }
-  finish(outcome: string) {
+  finish(outcome: string, owns = true) {
     clearTimeout(this.timer);
-    if (this.start === undefined) return;
-    const end = this.now();
+    if (this.start === undefined || !owns) return;
+    const end = Math.min(this.now(), this.cutoff);
     this.addTime(end);
     this.book(this.last - this.start);
     this.start = undefined;

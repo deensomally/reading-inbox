@@ -319,7 +319,9 @@ export class LocalQwen {
               );
           }
           this.catalog.db
-            .prepare("INSERT OR IGNORE INTO ai_cache VALUES(?,?,?,?)")
+            // saved() rechecked this exact key in this transaction. A row
+            // still occupying it has failed display or evidence validation.
+            .prepare("INSERT OR REPLACE INTO ai_cache VALUES(?,?,?,?)")
             .run(key, id, revision, JSON.stringify(summary));
           return summary;
         }),
@@ -347,7 +349,9 @@ export class LocalQwen {
           )
             this.catalog.db
               .prepare(
-                "UPDATE essence_jobs SET due=?,reason=? WHERE owner=? AND article_id=? AND lease IS NULL AND preview IS NULL",
+                // A process can restart while an old lease is outstanding.
+                // An explicit rejection closes that same edition even then.
+                "UPDATE essence_jobs SET due=?,reason=?,lease=NULL,preview=NULL WHERE owner=? AND article_id=?",
               )
               .run(stopped, error.code, owner, id);
         }

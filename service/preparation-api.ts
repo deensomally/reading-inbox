@@ -64,15 +64,23 @@ export function preparationRoutes(
     check(owner);
     const active = scans.get(owner);
     if (active) return active;
-    const scan = essenceInventory(catalog.db, owner, now())
+    const scan: Promise<PreparationStatus> = essenceInventory(
+      catalog.db,
+      owner,
+      now(),
+    )
       .then((v) => v.status)
-      .finally(() => scans.delete(owner));
+      .finally(() => {
+        if (scans.get(owner) === scan) scans.delete(owner);
+      });
     scans.set(owner, scan);
     return scan;
   });
-  app.post<{ Body: PreparationOptions }>(
+  app.post<{
+    Body: { options: PreparationOptions; expected: PreparationOptions };
+  }>(
     "/api/preparation",
-    { schema: { body: settings } },
+    { schema: { body: shape({ options: settings, expected: settings }) } },
     async (req) => {
       check(req.installation);
       if (replica?.laptop)
@@ -81,13 +89,15 @@ export function preparationRoutes(
           "Manage background work on home.",
           403,
         );
-      if (req.body.hours && req.body.hours.start === req.body.hours.end)
+      const { options, expected } = req.body;
+      if (options.hours && options.hours.start === options.hours.end)
         throw new FeedError(
           "invalid_hours",
           "Use different start and end hours.",
           400,
         );
-      prep.configure(req.installation, req.body);
+      prep.configure(req.installation, options, expected);
+      scans.delete(req.installation);
       return prep.hint(req.installation);
     },
   );

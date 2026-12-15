@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { setImmediate as yieldToReader } from "node:timers/promises";
 import type { Catalog } from "./catalog.ts";
 import { FeedError } from "./types.ts";
@@ -11,13 +12,14 @@ import {
   type PreparationOptions,
   type PreparedWindow,
 } from "../shared/preparation.ts";
-import { EssenceEditions, exclusion } from "./essence-edition.ts";
+import { EssenceEditions, exclusion, otherRoute } from "./essence-edition.ts";
 import { PreparationMeter } from "./preparation-meter.ts";
 import {
   attemptLimit,
   installPreparation,
   leaseTime,
   plan,
+  preferences,
   scheduled,
   stopped,
   used,
@@ -56,7 +58,9 @@ const transient = new Set([
   "allowance",
   "settings_changed",
 ]);
-const neutral = new Set(["busy", "cancelled", "allowance", "settings_changed"]);
+// Running out of time is a real attempt. Otherwise an edition taking
+// longer than the entire allowance could monopolise every subsequent day.
+const neutral = new Set(["busy", "cancelled", "settings_changed"]);
 
 type Job = {
   owner: string;
@@ -65,6 +69,7 @@ type Job = {
   lease: string;
   attempts: number;
   history: boolean;
+  minutes: number;
 };
 
 // The existing delivery row is the only job for an article. A reading window
@@ -74,6 +79,7 @@ export class Preparation {
   private readonly ai: LocalQwen;
   private readonly now: () => number;
   private running?: { owner: string; meter: PreparationMeter };
+  private readonly scans = new Map<string, { owner: string }>();
   private readonly fresh;
   private readonly historical;
   constructor(catalog: Catalog, ai: LocalQwen, now: () => number) {
@@ -109,10 +115,20 @@ export class Preparation {
     };
   }
 
-  configure(owner: string, options: PreparationOptions) {
+  configure(
+    owner: string,
+    options: PreparationOptions,
+    expected?: PreparationOptions,
+  ) {
     const db = this.catalog.db;
     this.catalog.transaction(() => {
       const previous = plan(db, owner);
+      if (expected && !isDeepStrictEqual(expected, previous.options))
+        throw new FeedError(
+          "preparation_changed",
+          "Preparation was changed on another reader. Check the updated settings and try again.",
+          409,
+        );
       // A deliberate switch off skips subsequent deliveries. Pause, on the
       // other hand, keeps the delivery queue and never resets time spent.
       const after =
@@ -131,14 +147,35 @@ export class Preparation {
       )
         db.prepare("DELETE FROM preparation_window WHERE owner=?").run(owner);
     });
+    for (const [key, ticket] of this.scans)
+      if (ticket.owner === owner) this.scans.delete(key);
     if (this.running?.owner === owner) this.running.meter.cancel();
   }
 
   async demand(owner: string, input: Demand): Promise<PreparedWindow> {
     validateDemand(input);
+    // Scans yield between groups of candidates. A later selection or
+    // cancellation for this view must win even if its scan finishes first.
+    const key = JSON.stringify([owner, input.view]),
+      ticket = { owner };
+    this.scans.set(key, ticket);
+    const current = () => this.scans.get(key) === ticket;
+    try {
+      return await this.select(owner, input, current);
+    } finally {
+      if (current()) this.scans.delete(key);
+    }
+  }
+
+  private async select(
+    owner: string,
+    input: Demand,
+    latest: () => boolean,
+  ): Promise<PreparedWindow> {
     const before = this.hint(owner);
     const db = this.catalog.db;
     if (!before.active) return { positions: [] };
+    const generation = preferences(db, owner).generation;
     const size = input.extend ? before.batch : before.initial;
     const candidates = new EssenceEditions(db);
     const selected: {
@@ -146,10 +183,14 @@ export class Preparation {
       id: string;
       seq: number;
       cached: boolean;
+      reroute: boolean;
     }[] = [];
     const seen = new Set<string>();
     for (const [position, { id, revision }] of input.editions.entries()) {
-      if (position && position % 8 === 0) await yieldToReader();
+      if (position && position % 8 === 0) {
+        await yieldToReader();
+        if (!latest()) return { positions: [] };
+      }
       if (seen.has(id)) continue;
       seen.add(id);
       const row = candidates.get(owner, id);
@@ -161,20 +202,22 @@ export class Preparation {
       )
         continue;
       const cached = !!candidates.saved(owner, row.article);
+      const reroute = !cached && otherRoute(row);
       if (
         !cached &&
-        (row.due === stopped ||
-          row.attempts >= attemptLimit ||
+        ((!reroute && (row.due === stopped || row.attempts >= attemptLimit)) ||
           exclusion(row.article))
       )
         continue;
-      selected.push({ position, id, seq: row.seq, cached });
+      selected.push({ position, id, seq: row.seq, cached, reroute });
       if (selected.length === size) break;
     }
     return this.catalog.transaction(() => {
       const current = this.hint(owner);
       if (
+        !latest() ||
         !current.active ||
+        generation !== preferences(db, owner).generation ||
         current.initial !== before.initial ||
         current.batch !== before.batch
       )
@@ -187,9 +230,20 @@ export class Preparation {
         ).run(owner, input.view);
       const put = db.prepare(`INSERT OR REPLACE INTO preparation_window
         SELECT owner,?,article_id,change_seq,?,? FROM essence_jobs WHERE owner=? AND article_id=? AND change_seq=?`);
-      for (const { position, id, seq, cached } of selected)
-        if (!cached)
-          put.run(input.view, now + windowLifetime, position, owner, id, seq);
+      const clearOtherRoute = db.prepare(`UPDATE essence_jobs
+        SET preview=NULL,reason=NULL,attempts=0,due=0
+        WHERE owner=? AND article_id=? AND change_seq=? AND lease IS NULL
+        AND (reason='local_only' OR (reason IS NULL AND preview IS NOT NULL))`);
+      for (const { position, id, seq, cached, reroute } of selected) {
+        if (cached) continue;
+        if (reroute) {
+          const row = candidates.get(owner, id);
+          if (!row || row.seq !== seq || candidates.saved(owner, row.article))
+            continue;
+          clearOtherRoute.run(owner, id, seq);
+        }
+        put.run(input.view, now + windowLifetime, position, owner, id, seq);
+      }
       // One installation-wide horizon per profile, even with several tabs
       // or repeated changes to a query. Retain the nearest, most recent work.
       // Bound tab references independently so two readers of the same
@@ -260,6 +314,7 @@ export class Preparation {
             lease,
             attempts: Number(row.attempts),
             history,
+            minutes: options.minutes,
           };
         });
       }
@@ -272,6 +327,7 @@ export class Preparation {
     if (
       !enabled ||
       o.paused ||
+      o.minutes !== job.minutes ||
       !(history ? o.history && scheduled(o, now) : o.fresh && seq > freshAfter)
     )
       return false;
@@ -337,7 +393,15 @@ export class Preparation {
     } finally {
       this.running = undefined;
       this.catalog.transaction(() => {
-        meter.finish(code);
+        // A retired worker must not bill, refund, or publish a sample for
+        // time while the computer slept or a new worker owned the lease.
+        const owns = !!db
+          .prepare(
+            "SELECT 1 FROM preparation_worker WHERE lease=? AND expires>?",
+          )
+          .get(lease, this.now());
+        meter.finish(code, owns);
+        if (!owns) return;
         db.prepare("DELETE FROM preparation_worker WHERE lease=?").run(lease);
         const release = neutral.has(code) || code === "already_opened";
         const retry =
@@ -350,18 +414,20 @@ export class Preparation {
                 ? 191000
                 : Math.min(3600000, 30000 * 2 ** Math.min(attempts - 1, 7)))
             : stopped;
-        db.prepare(
-          `UPDATE essence_jobs SET lease=NULL,due=?,reason=?,attempts=attempts-?,preview=?
+        const settled = db
+          .prepare(
+            `UPDATE essence_jobs SET lease=NULL,due=?,reason=?,attempts=attempts-?,preview=?
           WHERE article_id=? AND lease=?`,
-        ).run(
-          due,
-          summary ? null : code,
-          Number(release),
-          summary ? JSON.stringify(summary) : null,
-          id,
-          lease,
-        );
-        if (summary || !retry || code === "already_opened")
+          )
+          .run(
+            due,
+            summary ? null : code,
+            Number(release),
+            summary ? JSON.stringify(summary) : null,
+            id,
+            lease,
+          );
+        if (settled.changes && (summary || !retry || code === "already_opened"))
           db.prepare(
             "DELETE FROM preparation_window WHERE article_id=? AND change_seq=?",
           ).run(id, job.seq);
