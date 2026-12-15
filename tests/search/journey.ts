@@ -291,9 +291,17 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
     await dialog.getByRole("button", { name: "Show 833 articles" }).click();
     await expect(page.locator(".publication-group")).toHaveText("Journal 0");
     const row = page.locator(".row-link").nth(18);
-    await row.scrollIntoViewIfNeeded();
+    // A compositor scroll can arrive after Playwright's scroll request
+    // resolves. Position the link in the page, then prove that the sample
+    // is a real, tappable reading position before recording it for Back.
+    await row.evaluate((el) =>
+      el.scrollIntoView({ behavior: "instant", block: "center" }),
+    );
+    await expect(row).toBeInViewport({ ratio: 1 });
     const origin = await row.getAttribute("id");
     const top = await page.locator(".list-scroll").evaluate((e) => e.scrollTop);
+    expect(top).toBeGreaterThan(0);
+    const linkTop = await row.evaluate((el) => el.getBoundingClientRect().top);
     if (touch) await row.tap();
     else {
       await row.focus();
@@ -314,6 +322,17 @@ export async function largeLibrary(page: Page, url: string, touch: boolean) {
         page
           .locator(".list-scroll")
           .evaluate((e, offset) => Math.abs(e.scrollTop - offset), top),
+      )
+      .toBeLessThan(3);
+    await expect(page.locator("#" + origin)).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        page
+          .locator("#" + origin)
+          .evaluate(
+            (el, y) => Math.abs(el.getBoundingClientRect().top - y),
+            linkTop,
+          ),
       )
       .toBeLessThan(3);
     await expect(input).toHaveValue("dispatch");

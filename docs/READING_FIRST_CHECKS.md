@@ -6,7 +6,7 @@
 
 Both production PWAs run in the same local Chromium session against the same indexed 10,000-item fixture. The baseline is [the hybrid release](https://github.com/deensomally/reading-inbox/commit/f36bfbd0ac2f887bd33a48e9ec2484bb920910d5). The second pass updates that origin using the production launch page. The mixed fixture includes short and long titles, varying article lengths, full, unverified, missing and partial sources, differing reading flags, unequal publications and a cached Essence on one in three articles. There are 9,000 unarchived items.
 
-The table is one comparison from the final local reader build in Linux Chromium 159, phone viewport 412 × 839 CSS pixels. It uses synthetic motion and data. The pull request records hosted results for its exact head, including the separate Android emulator.
+This table records a development run in Linux Chromium 159 at 412 × 839 CSS pixels, before the final keyboard and touch refinements. It uses synthetic motion and data. See [the pull request](https://github.com/deensomally/reading-inbox/pull/19) for the exact review head and its matched hosted results, including the separate Android emulator.
 
 | Measure                                           |         Hybrid release |         Reading first |
 | ------------------------------------------------- | ---------------------: | --------------------: |
@@ -50,5 +50,7 @@ Each scrolling pass samples 180 animation-frame intervals. Scroll down 5,760 px 
 | Availability                  | Read a prior database without adding preparation tables. Check missing and ambiguous evidence, permission, storage, length and withdrawal causes, cohort exclusion, distinct accepted depths and the absence of a performance estimate after short outages.                                                                                           |
 
 Independent review covered service scheduling, integrity, multi-device behaviour, reading experience, accessibility and mobile UX. Reproductions became regression tests in `tests/preparation.test.ts`, `tests/reading-window.test.ts`, `tests/hybrid.test.ts` and `tests/e2e/reading-first.spec.ts`. The hosted Android journey also exercises the paired menu and both paging modes with taps, along with the comparative benchmark.
+
+Opening search now transfers focus before the next keystroke so that an immediate Undo belongs to the search field. The paging check verifies both the touch state and persisted preference before closing and reloading. A trace of the separate 10,000-item offline journey showed a pre-scroll sample at 0 px, a tap at 1,711 px and Back at the same 1,711 px. That check now establishes a fully visible link and positive scroll offset before opening it. After a reload and Back, both the pane offset and the link’s position must be within 3 px of their starting values.
 
 These are repository and fixture tests. No actual model inference, hardware timings, private titles, credentials, live account counts or physical acceptance are included. Use the [Windows and Pixel checklist](READING_FIRST_WINDOWS.md#physical-acceptance-checklist) for those follow-ups.
