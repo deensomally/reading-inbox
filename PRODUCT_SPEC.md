@@ -18,6 +18,10 @@ Use one synchronised library across two full Windows installations and a paired 
 
 Open the paired subscriptions inbox immediately from this device. Keep newest-first chronology, all subscribed articles and an unobtrusive menu and search bar that retreats while reading. Keep search, sort, grouping, filters, setup and diagnostics one level away. Show only publication, date, headline and an accepted Essence when available. Keep necessary qualifications on partial or uncertain output. Quietly distinguish previously opened articles. Preserve a headline with no teaser when a summary is unavailable. Keep author, attribution, source passages and direct Original in the reading experience.
 
+The paired reader has two independent [reading preferences](docs/READING_PREFERENCES.md). Start with Brief on and Understanding off unless explicit choices already exist. Show only enabled depths. Keep Essence and access to Original. A headline opens Essence when Brief is off. Understanding is always explicit and can be requested straight from Essence using the publisher evidence. Hiding a depth stops new requests and retains valid caches, references, reading history and positions. Synchronise the choices across paired browsers and the two installations, including offline edits. Keep all generation permissions, credentials and accounting installation-specific.
+
+The first collection for a new or reactivated subscription counts as history, including OPML and laptop additions. Only later new items and substantive source text revisions can qualify for automatic fresh preparation. Metadata changes alone must never enrol the archive.
+
 Home alone schedules automatic local work in a hybrid library. Reuse accepted readings and prioritise explicit requests, fresh deliveries and then opt-in older unread articles near the reader. Default to a window of 50, subsequent batches of 25 and 30 minutes of active background work per UTC day. Allow pausing and optional local hours for older articles. Never automate Brief or Understanding. The local beta stays separate from external providers. [Design and acceptance criteria](docs/READING_FIRST.md)
 
 ## Private study summaries
@@ -72,7 +76,7 @@ Show an available **one-sentence Essence** in the subscription inbox and open th
 - Summaries at each level should add meaningful detail, not pad or restate the shorter summary.
 - Preserve the original headline and attribute its author. Distinguish AI output from author text.
 - Where feasible, enable **summary claim → original passage** navigation and mark uncertainty. Summaries should be faithful, avoid fabricated evidence, and disclose when only a partial source was available.
-- Prepare Essence for new or revised eligible deliveries in an activated personal beta. Keep historical editions on demand unless bounded local preparation is enabled. A headline opens Brief when the available evidence and complexity warrant it, or Essence for a simple item. Recommend Understanding for developed arguments. Let the reader explicitly request a deeper depth with More detail, subject to the same permission, evidence, budget and source-review checks. Keep Original immediately accessible. Preserve previously cached depths for their source revision.
+- Prepare Essence for new or revised eligible deliveries in an activated personal beta. Keep historical editions on demand unless bounded local preparation is enabled. A headline opens Brief when enabled and supported, or Essence for a simple item. Offer Understanding for developed arguments when enabled. Let the reader explicitly request a deeper enabled depth with More detail, subject to the same permission, evidence, budget and source-review checks. Keep Original immediately accessible. Preserve previously cached depths for their source revision.
 - Future optional modes (not MVP): neutral, critical, practical. V1 default is faithful/neutral.
 
 ### 2.4 Reader controls

@@ -11,6 +11,24 @@ These are captures of the built subscription readers using the **same ten fictio
 
 At 412 × 915 CSS pixels, the controls before the first row shrink from about 380 px to 56 px. Four complete short headline-and-Essence entries and one unsummarised headline fit at this size. Longer headlines wrap, and the reader can enlarge the type. Also compare the wider phone [before](before-wide-phone.png) and [after](after-wide-phone.png) at 465 × 1037. The captures exclude OS and browser bars.
 
+## Reading depths
+
+Open **Menu → Application settings → Reading depths**. These settings apply to the paired library. The two controls below have no effect on provider activation or the background budget. [How the switches and sync work](../READING_PREFERENCES.md)
+
+| Dark                                                                                  | Light                                                               |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| ![Application settings with Brief on and Understanding off](application-settings.png) | ![The same Reading depths switches in light mode](depths-light.png) |
+
+The same fictional river article at 412 × 915 CSS pixels shows each reading path. Only enabled options are numbered. The next action from Brief is **Read original** by default.
+
+| Default, Brief enabled                                           | Both optional depths off                           |
+| ---------------------------------------------------------------- | -------------------------------------------------- |
+| ![Essence, Brief and Original, with Brief selected](article.png) | ![Essence and Original only](essence-original.png) |
+
+| Only Understanding enabled                                                                        | Both optional depths on                                          |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| ![Understanding selected as step two between Essence and Original](independent-understanding.png) | ![Understanding selected as step three of four](full-depths.png) |
+
 ## When a summary is missing
 
 | Earlier passage                                                                               | Reading while scrolling                                                                                                         |
@@ -25,9 +43,9 @@ At 412 × 915 CSS pixels, the controls before the first row shrink from about 38
 | ------------------------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | ![Collections and secondary actions in a drawer](drawer.png) | ![Open Original, save or archive from a story](article-actions.png) | ![Brief with source scope, AI attribution and supporting passages control](article.png) |
 
-| Search                                          | Filter and sort                                                                      | Application settings                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| ![An offline query and match count](search.png) | ![Composable filters and grouping with an optional Essence-only filter](filters.png) | ![Loading preference, gestures and fictional demo](application-settings.png) |
+| Search                                          | Filter and sort                                                                      | Application settings                                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| ![An offline query and match count](search.png) | ![Composable filters and grouping with an optional Essence-only filter](filters.png) | ![Reading depths, loading preference, gestures and fictional demo](application-settings.png) |
 
 | Home preparation                                                            | Opt-in controls                                                                    |
 | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |

@@ -4,7 +4,9 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 **Milestone 10** opens subscriptions directly into headlines and accepted Essences. Tap a story to read further. Tap its date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
 
-[Before and after](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
+Choose **Menu → Application settings → Reading depths** to show or hide Brief and Understanding. **Brief starts on and Understanding starts off.** The choices sync with paired readers. Turning a depth off keeps accepted readings and positions. The first batch from each subscription counts as history, even after reactivation.
+
+[Reading paths and sync](docs/READING_PREFERENCES.md) · [Before and after](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
 
 To try the real interface with fictional subscriptions, use Node 24 in a separate checkout, run `npm ci` and `npm run preview:reading`, then use the printed localhost address and one-time code in a fresh Guest profile. Scroll past 40 items, open the first Brief or choose its date for actions. This temporary library uses handwritten fixtures and never calls a model. Press Ctrl+C and close the Guest window when finished.
 
@@ -16,7 +18,7 @@ The real RSS owner preview runs the reader and collector on your PC. Pair the br
 
 The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). New installations start with summaries paused. With local activation, home can prepare new eligible deliveries. Older unread articles have a separate opt-in and a bounded reading window. The default daily allowance is 30 minutes of background work. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
 
-The separate **paid personal AI beta** (`npm run reading-box:beta`) can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief. Choose **More detail** to request the next depth. Paid generation starts off. Previously cached depths and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
+The separate **paid personal AI beta** (`npm run reading-box:beta`) can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief if enabled. Choose **More detail** to request the next enabled depth. Paid generation starts off. Enabled depths with valid cached readings and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
 
 For **publisher-passage reading**, run `npm.cmd run reading-box:passages` to read attributed publisher passages and Original using your existing library. The final AI verifier screen stopped after four requests. [Windows checklist and block A results](docs/FINAL_BLOCK_A.md)
 
