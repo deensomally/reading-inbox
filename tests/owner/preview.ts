@@ -160,6 +160,12 @@ export async function ownerPreview(
       });
       return result.json().code as string;
     },
+    // Deliver a subsequent issue after an initial subscription snapshot.
+    async deliverJournal(body: string) {
+      now += INTERVAL + 1;
+      publisherSite.routes.set("/journal", { body });
+      await service!.poller.refresh("local", db.find("local", testSource)!.id);
+    },
     rollover() {
       publisherSite.routes.set("/journal", {
         body: rss(

@@ -11,12 +11,31 @@ export async function pairPage(page: Page, site: Site) {
     .getByRole("dialog")
     .getByRole("button", { name: "Connect browser" })
     .click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Manage subscriptions" }),
+    page
+      .getByRole("button", { name: "Manage subscriptions" })
+      .or(page.getByRole("button", { name: "Open menu" }))
+      .first(),
   ).toBeVisible();
 }
+export async function menu(page: Page) {
+  await page.getByRole("button", { name: "Open menu" }).click();
+  return page.getByRole("dialog", { name: "Reading Box", exact: true });
+}
 export async function manage(page: Page) {
-  await page.getByRole("button", { name: "Manage subscriptions" }).click();
+  // Released shells have a direct button. The reading-first feed keeps
+  // management in the drawer, except on a new empty profile.
+  const button = page.getByRole("button", { name: "Manage subscriptions" });
+  const opener = page.getByRole("button", { name: "Open menu" });
+  await expect(button.or(opener).first()).toBeVisible();
+  if (await opener.isVisible())
+    await (
+      await menu(page)
+    )
+      .getByRole("button", { name: "Manage subscriptions" })
+      .click();
+  else await button.click();
   return page.getByRole("dialog", { name: "Subscriptions" });
 }
 export async function addFeed(page: Page, url: string, title: string) {

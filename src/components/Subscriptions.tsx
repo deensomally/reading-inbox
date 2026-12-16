@@ -1,3 +1,4 @@
+import { useReadingDepths, syncDepths } from "../data/reading-preferences";
 import type { DepthIntent } from "../../shared/summary";
 import { SummarySettings } from "./SummarySettings";
 import { publisherPassagesOnly } from "../data/verbatim";
@@ -24,6 +25,7 @@ import {
 import { debianReview } from "../../shared/reviewed-article";
 import type { OriginalCheck } from "../../shared/original";
 export function useCollector(library: LiveLibrary, session?: BrowserSession) {
+  const depths = useReadingDepths(library, session);
   const [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false),
     [needsCode, setNeedsCode] = useState(false);
@@ -157,12 +159,31 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       stage: SummaryStage,
       offline: boolean,
       intent?: DepthIntent,
+      openedAt?: number,
     ) => {
       if (!session)
         return Promise.reject(
           Error("Pair this browser to read live summaries."),
         );
-      if (a.needsInferenceCheck && !offline) await checkOriginal(a.sourceKey);
+      if (a.needsInferenceCheck && !offline) {
+        try {
+          await checkOriginal(a.sourceKey);
+        } catch (error) {
+          // A remote collector may be unreachable while the device is
+          // online. Only use the same retained, permitted offline cache.
+          if (error instanceof ServiceError && error.status === 0)
+            return liveStageSummary(
+              library,
+              session,
+              a,
+              stage,
+              true,
+              intent,
+              openedAt,
+            );
+          throw error;
+        }
+      }
       try {
         return await liveStageSummary(
           library,
@@ -171,10 +192,13 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
           stage,
           offline && (!onLaptop || !!a.needsInferenceCheck),
           intent,
+          openedAt,
         );
       } catch (error) {
         // A poll can publish a new edition between delivery and opening a depth.
         // Deliver it first. Reader will request again with the new revision and grants.
+        if (error instanceof ServiceError && error.code === "depth_disabled")
+          await syncDepths(library, session).catch(() => {});
         if (error instanceof ServiceError && error.code === "edition_changed")
           await syncAfterChanges();
         throw error;
@@ -183,6 +207,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     [library, session, checkOriginal, syncAfterChanges, onLaptop],
   );
   return {
+    depths,
     sharing,
     hybrid,
     onLaptop,

@@ -290,12 +290,53 @@ export class Summaries {
     checkSummarySource(a, revision, this.provider, this.bases, this.now());
     return a;
   }
+  // Earlier simulated readers saved on-demand Essences before there was
+  // a delivery queue. Never rely on historical regeneration to surface a
+  // permitted result, or promote a simulation to a personal reading.
+  savedSimulation(owner: string, id: string): StageSummary | undefined {
+    if (this.provider.id !== "simulation") return;
+    const rows = this.catalog.db
+      .prepare(
+        `SELECT c.key,c.revision,c.result FROM ai_cache c
+      JOIN essence_jobs j ON j.article_id=c.article_id
+      WHERE j.owner=? AND c.article_id=? AND json_extract(c.result,'$.depth')='essence'
+      ORDER BY c.rowid DESC`,
+      )
+      .all(owner, id);
+    for (const row of rows) {
+      const s: StageSummary = JSON.parse(String(row.result));
+      if (
+        s.engine !== this.engine &&
+        s.engine !== "simulation/" + this.provider.model + "/source-passages-v2"
+      )
+        continue;
+      const revision = String(row.revision);
+      try {
+        const a = this.source(owner, id, revision);
+        if (
+          row.key ===
+            summaryCacheKey(owner, id, revision, a, "essence", s.engine) &&
+          displayableSummary(
+            s,
+            revision,
+            a.coverage,
+            "essence",
+            a.paragraphs.length,
+          )
+        )
+          return s;
+      } catch (error) {
+        if (!(error instanceof FeedError)) throw error;
+      }
+    }
+  }
   request(
     owner: string,
     id: string,
     revision: string,
     depth: Depth,
   ): Promise<StageSummary> {
+    this.catalog.depths.check(owner, depth);
     if (
       this.external &&
       (!this.externalFor ||
@@ -453,10 +494,12 @@ export class Summaries {
         "AI summaries are switched off. Enable them in Manage subscriptions.",
       );
     const a = this.source(owner, id, revision);
+    const access = this.catalog.depths.guard(owner, depth);
     const coverage = a.coverage as Coverage;
     const input = summaryInput(a.paragraphs, depth, coverage);
     const max = this.provider.maxOutputTokens;
     for (let attempt = 0; ; attempt++) {
+      access.check();
       this.source(owner, id, revision);
       const reservation = this.reserve(owner, key, input, pref.generation);
       if (reservation.hit) {
@@ -481,7 +524,12 @@ export class Summaries {
       let result: ProviderOutput;
       try {
         result = await Promise.race([
-          this.provider.generate(reservation.request!, controller.signal),
+          this.provider.generate(
+            reservation.request!,
+            access.signal
+              ? AbortSignal.any([controller.signal, access.signal])
+              : controller.signal,
+          ),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               controller.abort();
@@ -561,6 +609,7 @@ export class Summaries {
           micros: this.price(result.inputTokens, result.outputTokens),
         });
         try {
+          access.check();
           if (result.refused)
             throw blocked(
               "insufficient_evidence",

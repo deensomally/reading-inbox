@@ -23,9 +23,11 @@ The revised Essence uses `ollama/qwen35-4b/4310275f6cc7/local-review-1/essence-2
 
 Use Node 24. Run `npm run reading-box` or its explicit local equivalent `npm run reading-box:qwen`. The standalone collector (`npm run feeds:start`) uses the same local route. Keep one collector per data directory. For a disposable trial set `READING_BOX_DATA_DIR` to an empty directory and choose unused ports. For an upgrade keep the same directory, reader origin and browser profile.
 
-In the paired reader open **Manage subscriptions → AI summary settings**, select **Enable local summaries** and choose **Save local settings**. Clear the same option to pause. The local switch starts off, requires no API key and leaves paid settings, spend limits and reservations unchanged. Existing paid approval never enables local inference.
+In the paired subscriptions reader open **Menu → AI settings**, select **Enable local summaries** and choose **Save local settings**. Clear the same option to pause. The local switch starts off, requires no API key and leaves paid settings, spend limits and reservations unchanged. Existing paid approval never enables local inference.
 
 The ordinary launch ignores `operating-models.json`. The separate `npm run reading-box:beta` selects the paid beta. To deliberately use legacy configured providers, including any previously authorised external providers, use `npm run reading-box -- --configured-models`. Select only one mode. The fictional demo and publisher-passage mode remain available.
+
+For [Milestone 10 preparation](READING_FIRST.md), use **Menu → Essence preparation**. Home can prepare new eligible revisions. Older unread articles need a separate opt-in. Pause preparation to stop background work and retain the queue for new deliveries. Turning off local summaries instead also stops foreground requests and retains the activation cutoff rule on re-enabling. The laptop can request work from home and still works independently on demand.
 
 ## Reviewed model and settings
 
@@ -36,7 +38,7 @@ The ordinary launch ignores `operating-models.json`. The separate `npm run readi
 
 The service only connects to Ollama on `127.0.0.1:11434` for inference. Use a local-only Ollama instance with cloud disabled. The tag and digest in `service/qwen.ts` must already be installed. An absent or different build cannot start a summary. Publisher polling still uses the normal feed connection.
 
-The service stores a separate per-owner opt-in and delivery sequence. Enabling again skips the paused period. A new subscription's first delivery and subsequent revisions are eligible. The queue holds off while a reader is waiting. A headline asks for Brief where the edition supports it. A deeper reading requires a reader action. Previous reviewed beta results for the same permitted edition can be reopened. Their original labels and advisories stay attached.
+The service stores a separate per-owner opt-in and delivery sequence. Enabling again skips the paused period. An initial or reactivated feed snapshot counts as history, including OPML and laptop additions. Later new articles and genuine text revisions can qualify as fresh. The queue holds off while a reader is waiting. A headline asks for Brief where enabled and supported. Otherwise it opens Essence. Understanding requires an explicit request and starts off. [Reading preferences](READING_PREFERENCES.md) sync independently of local activation. Previous reviewed beta results for the same permitted edition can be reopened. Their original labels and advisories stay attached.
 
 Ollama orders response properties alphabetically, so the schema prefixes sentence roles in reading order. The server resolves each sentence's one or two passage IDs, checks quotations, numbers and explicit reporting subjects, and sends a fresh context for source review. For paired references both links receive their own verdict. Every sentence and the overall point must also pass. Uncertain, missing and unsupported verdicts prevent display. No draft or review transcript is persisted by the service. The approved summary, passage IDs and model version use the existing edition-bound cache.
 
@@ -46,6 +48,6 @@ Run `npm run test:unit` and `npm run test:e2e -- --project=desktop tests/e2e/loc
 
 ### Queue recovery and shutdown
 
-A reader requesting the same Essence shares the running job. An uncached foreground request for a different reading interrupts background generation. The queue defers the interrupted delivery and gives the reader priority. Stopping the service cancels active local inference. Pausing and enabling again keeps the existing rule that only later deliveries and revisions are eligible for automatic processing.
+A reader requesting the same Essence shares the running job. An uncached foreground request for a different reading interrupts background generation. The queue defers the interrupted delivery and gives the reader priority. Stopping the service cancels active local inference. Re-enabling local AI limits the fresh queue to later deliveries and revisions.
 
-Connection failures, busy responses and the 180-second deadline release the job for retry. Backoff starts at 30 seconds after the interruption and grows to one hour. A model identity mismatch, unsupported review or oversized edition cannot supply a preview. The reader keeps the publisher passage and Original path. A late reply cannot populate the cache after cancellation.
+The background worker retries temporary local failures at most three times after the first attempt, normally after 30, 60 and 120 seconds. An occupied foreground slot defers the job without using a retry. A model identity mismatch, unsupported review or oversized edition cannot supply a preview. The article retains access to publisher passages and Original, subject to permissions. The inbox leaves a clean headline. A late reply cannot populate the cache after cancellation.

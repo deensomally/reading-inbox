@@ -1,3 +1,12 @@
+import { ReadingPreferencesStore } from "./reading-preferences.ts";
+import {
+  Arrivals,
+  changedText,
+  installArrivals,
+  finalEntries,
+  weakIdentity,
+  prose,
+} from "./arrivals.ts";
 import { isDeepStrictEqual } from "node:util";
 import { privateUses } from "./private-policy.ts";
 import type { Outline } from "../shared/opml.ts";
@@ -136,8 +145,47 @@ CREATE INDEX deliveries ON changes(feed_id,seq);
 CREATE INDEX revisions ON changes(article_id,seq);
 PRAGMA user_version=1;`;
 
+// The offline diagnostic can read the same effective edition without opening a
+// writable catalog, applying migrations or obtaining the installation key.
+export function retainedEdition(
+  feed: Record<string, unknown>,
+  body: string,
+  page?: { metadata: string; body: string | null },
+) {
+  const data = JSON.parse(body);
+  const article = {
+    ...feed,
+    ...(Array.isArray(data) ? { paragraphs: data } : data),
+    ...(page && JSON.parse(page.metadata)),
+    ...(page?.body && JSON.parse(page.body)),
+  };
+  if (
+    article.policyVersion === 2 &&
+    article.permissions.externalReviewable === undefined &&
+    article.provenance &&
+    !article.pageUrl &&
+    !article.withdrawn &&
+    article.permissions.retain &&
+    article.permissions.copy &&
+    !article.useLimits?.copy &&
+    !article.useLimits?.externalAI
+  ) {
+    // Older syndicated editions retain their private body and recorded use
+    // limits. Only derive local eligibility here. Page headers need a fresh check.
+    article.permissions.summarise = privateUses(
+      true,
+      article.license,
+      "",
+      article.paragraphs.join(" "),
+    ).summarise;
+  }
+  return article;
+}
+
 export class Catalog {
   readonly db: DatabaseSync;
+  readonly arrivals: Arrivals;
+  readonly depths = new ReadingPreferencesStore(this);
   private statements = new Map<string, StatementSync>();
   private key: Buffer;
   constructor(path: string) {
@@ -274,10 +322,12 @@ export class Catalog {
               json_extract(NEW.metadata,'$.permissions.retain') IS NOT 1 OR json_extract(NEW.metadata,'$.permissions.display') IS NOT 1);
           END;
           PRAGMA user_version=10;`);
+        installArrivals(this.db);
         this.db
           .prepare("DELETE FROM beta_diagnostics WHERE created < ?")
           .run(Date.now() - 7 * 86400000);
       });
+      this.arrivals = new Arrivals(this.db);
       this.key = Buffer.from(
         String(
           this.db
@@ -384,6 +434,7 @@ export class Catalog {
       id,
       owner,
     );
+    if (result.changes) this.arrivals.expectSnapshot(id);
     if (!result.changes && !this.get(owner, id).active)
       throw new FeedError(
         "subscription_limit",
@@ -465,8 +516,8 @@ export class Catalog {
         this.aliases(known, edition.aliases);
         this.keepOutline(known.id, outline);
         if (known.active) return { ...known, added: false };
-        this.reactivate(owner, known.id, now);
-        this.apply(known, edition, now, jitter);
+        const resumed = this.reactivate(owner, known.id, now);
+        this.apply(resumed, edition, now, jitter);
         return { ...this.get(owner, known.id), added: true };
       }
       if (
@@ -495,6 +546,7 @@ export class Catalog {
         digest(edition.aliases.at(-1)!),
       );
       const f = this.get(owner, id);
+      this.arrivals.expectSnapshot(id);
       this.apply(f, edition, now, jitter);
       this.keepOutline(id, outline);
       return { ...this.get(owner, id), added: true };
@@ -641,6 +693,7 @@ export class Catalog {
         "SELECT metadata,body,checked FROM page_editions WHERE article_id=?",
         row.id,
       );
+      this.arrivals.changingPolicy(row.id);
       const base = narrow(row.metadata);
       let json = JSON.stringify(base);
       this.run(
@@ -679,6 +732,7 @@ export class Catalog {
     cause: "no_store" | "license" | "review",
   ) {
     const m = JSON.parse(row.metadata);
+    this.arrivals.changingPolicy(row.id);
     const removeText = cause !== "review";
     if (removeText) {
       delete m.provenance;
@@ -764,19 +818,16 @@ export class Catalog {
     parsed: ParsedFeed,
     now: number,
     inferenceOrigin: string,
+    beforeRightsCheck: ReadonlyMap<string, string>,
   ) {
-    const counts = new Map<string, Set<string>>();
-    for (const e of parsed.entries)
-      if (e.url) {
-        const keys = counts.get(e.url) ?? new Set<string>();
-        keys.add(e.sourceId ?? e.fingerprint);
-        counts.set(e.url, keys);
-      }
+    const snapshot = this.arrivals.pendingPoll(f.id);
+    const baseline = new Map<string, { body: string; carry: number }>();
     let used = this.one<{ n: number }>(
       "SELECT coalesce(sum(a.body_bytes),0) n FROM articles a JOIN feeds f ON f.id=a.feed_id WHERE f.owner=?",
       f.owner,
     )!.n;
-    for (const e of parsed.entries) {
+    let anonymous: Set<string> | undefined;
+    for (const { entry: e, aliases } of finalEntries(parsed.entries)) {
       if (
         e.sourceId &&
         this.one(
@@ -786,11 +837,9 @@ export class Catalog {
         )
       )
         continue;
-      const aliases = [];
-      if (e.sourceId) aliases.push("id:" + e.sourceId);
-      if (e.url && counts.get(e.url)!.size === 1) aliases.push("url:" + e.url);
-      if (!aliases.length) aliases.push("hash:" + e.fingerprint);
-      const observed = aliases.map((a) => this.itemId(f.id, a)).find(Boolean);
+      const observed = [...aliases]
+        .map((a) => this.itemId(f.id, a))
+        .find(Boolean);
       // Owner-requested recovery may revisit a removed subscription's history.
       if (!f.active && !observed) continue;
       const id = observed ?? randomUUID();
@@ -843,6 +892,33 @@ export class Catalog {
       );
       if (prior?.revision !== revision) {
         const json = JSON.stringify({ ...metadata, revision });
+        // A changed byline or permalink can invalidate a weak observation
+        // fingerprint. Keep distinct observations without scheduling a copy.
+        const ambiguous =
+          !prior &&
+          !snapshot &&
+          !e.sourceId &&
+          bytes > 0 &&
+          (anonymous ??= this.arrivals.anonymousText(f.id)).has(
+            weakIdentity(
+              aliases.has("hash:" + e.fingerprint) ? "" : e.title,
+              prose(body),
+            ),
+          );
+        // Compare against the pre-poll text, even if a publisher repeats an
+        // identity with different terms. A first body inherits the original
+        // delivery cutoff, including after a worker saw a headline only.
+        if (prior && !snapshot && !baseline.has(id))
+          baseline.set(id, {
+            body: beforeRightsCheck.get(id) ?? prior.body,
+            carry: this.arrivals.carry(id),
+          });
+        const previousEdition = baseline.get(id);
+        const fresh =
+          !snapshot &&
+          !ambiguous &&
+          (!prior || (fits && changedText(previousEdition?.body, body)));
+        const carry = previousEdition?.carry ?? 0;
         // Refreshing only the inference policy must not evict a retained
         // publisher Original. Recheck its own rights separately before inference.
         let carriedPage: { metadata: string; body: string | null } | undefined;
@@ -887,13 +963,18 @@ export class Catalog {
             carriedPage.metadata,
             carriedPage.body,
           );
-        this.run(
+        const change = this.run(
           "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,?,?)",
           f.id,
           id,
           published ? Date.parse(published) : received,
           "upsert",
           carriedPage?.metadata ?? json,
+        );
+        this.arrivals.observe(
+          id,
+          snapshot || ambiguous,
+          fresh ? change.lastInsertRowid : carry,
         );
         this.trackArticle(
           f.owner,
@@ -976,40 +1057,11 @@ export class Catalog {
     const portableId = digest(
       JSON.stringify([sourceRef, row.first_alias ?? id]),
     );
-    const data = JSON.parse(row.body);
     const page = this.one<{ metadata: string; body: string | null }>(
       "SELECT metadata,body FROM page_editions WHERE article_id=?",
       id,
     );
-    const article = {
-      ...feed,
-      sourceRef,
-      portableId,
-      ...(Array.isArray(data) ? { paragraphs: data } : data),
-      ...(page && JSON.parse(page.metadata)),
-      ...(page?.body && JSON.parse(page.body)),
-    };
-    if (
-      article.policyVersion === 2 &&
-      article.permissions.externalReviewable === undefined &&
-      article.provenance &&
-      !article.pageUrl &&
-      !article.withdrawn &&
-      article.permissions.retain &&
-      article.permissions.copy &&
-      !article.useLimits?.copy &&
-      !article.useLimits?.externalAI
-    ) {
-      // Older syndicated editions retain their private body and recorded use
-      // limits. Only derive local eligibility here. Page headers need a fresh check.
-      article.permissions.summarise = privateUses(
-        true,
-        article.license,
-        "",
-        article.paragraphs.join(" "),
-      ).summarise;
-    }
-    return article;
+    return { ...retainedEdition(feed, row.body, page), sourceRef, portableId };
   }
   pageGone(id: string) {
     // A changed feed edition invalidates this page row in the same transaction.
@@ -1089,6 +1141,7 @@ export class Catalog {
         if (modes.includes("no-retention"))
           this.restrictContent(row, row.feed_id, "no_store");
         else if (m.pageCandidate) {
+          this.arrivals.changingPolicy(row.id);
           delete m.pageCandidate;
           m.pagePolicy =
             "The recorded publisher terms prohibit page retrieval.";
@@ -1227,6 +1280,7 @@ export class Catalog {
           f.id,
         )) {
           const m = JSON.parse(row.metadata);
+          this.arrivals.changingPolicy(row.id);
           delete m.pageCandidate;
           m.pagePolicy = edition.parsed.pagePolicy;
           m.revision = digest(row.revision + m.pagePolicy);
@@ -1251,12 +1305,21 @@ export class Catalog {
           );
         }
       }
+      // An edition can change both its licence and its text. Compare
+      // against the pre-check body only within this transaction, even
+      // when an intervening rights change cleared the stored edition.
+      const beforeRightsCheck = new Map<string, string>();
+      const restrict = (row: StoredArticle) => {
+        if (!beforeRightsCheck.has(row.id))
+          beforeRightsCheck.set(row.id, row.body);
+        this.restrictContent(row, f.id, "license");
+      };
       if (edition.parsed.pageRestriction) {
         for (const row of this.all<StoredArticle>(
           "SELECT * FROM articles WHERE feed_id=? AND (body_bytes>0 OR json_extract(metadata,'$.pageCandidate') IS NOT NULL)",
           f.id,
         ))
-          this.restrictContent(row, f.id, "license");
+          restrict(row);
       }
       // Feed-level rights also apply to articles that have rolled out of its window.
       const affected = this.all<StoredArticle>(
@@ -1264,8 +1327,15 @@ export class Catalog {
         f.id,
         edition.parsed.license,
       );
-      for (const row of affected) this.restrictContent(row, f.id, "license");
-      this.ingest(f, edition.parsed, now, new URL(edition.url).origin);
+      for (const row of affected) restrict(row);
+      this.ingest(
+        f,
+        edition.parsed,
+        now,
+        new URL(edition.url).origin,
+        beforeRightsCheck,
+      );
+      if (f.active) this.arrivals.complete(f.id);
     }
   }
   prepareRecovery(
@@ -1415,8 +1485,8 @@ export class Catalog {
       meta.revision = digest(
         JSON.stringify([base.revision, patch, body && digest(body)]),
       );
-      const old = this.one<{ metadata: string }>(
-        "SELECT metadata FROM page_editions WHERE article_id=?",
+      const old = this.one<{ metadata: string; body: string | null }>(
+        "SELECT metadata,body FROM page_editions WHERE article_id=?",
         id,
       );
       if (old && JSON.parse(old.metadata).revision === meta.revision) {
@@ -1429,6 +1499,7 @@ export class Catalog {
         return;
       }
       const metadata = JSON.stringify(meta);
+      const carry = this.arrivals.carry(id, !!document && !old?.body);
       this.run(
         "INSERT OR REPLACE INTO page_editions VALUES(?,?,?,?)",
         id,
@@ -1436,12 +1507,17 @@ export class Catalog {
         body,
         checked,
       );
-      this.run(
+      const change = this.run(
         "INSERT INTO changes(feed_id,article_id,sort_at,kind,metadata) VALUES(?,?,?,'upsert',?)",
         base.feedId,
         id,
         Date.parse(base.published ?? base.received),
         metadata,
+      );
+      this.arrivals.observe(
+        id,
+        false,
+        changedText(old?.body, body) ? change.lastInsertRowid : carry,
       );
     });
   }

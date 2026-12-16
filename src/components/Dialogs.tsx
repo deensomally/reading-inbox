@@ -1,26 +1,42 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { X } from "lucide-react";
 export function Dialog({
   title,
   onClose,
   children,
+  className,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  const id = useId();
+  // Close while still attached so the browser can restore keyboard focus.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      // A detached dialog’s native close event cannot reach the feed.
+      window.dispatchEvent(new Event("readingdialogclose"));
+    };
   }, []);
   return (
     <dialog
       ref={ref}
-      aria-labelledby="dialog-title"
+      aria-labelledby={id}
+      className={className}
       onCancel={(event) => {
         event.preventDefault();
+        event.stopPropagation();
         onClose();
       }}
       onClick={(e) => {
@@ -29,7 +45,7 @@ export function Dialog({
     >
       <div className="dialog-inner">
         <div className="dialog-head">
-          <h2 id="dialog-title">{title}</h2>
+          <h2 id={id}>{title}</h2>
           <button
             className="icon-btn"
             aria-label="Close dialog"

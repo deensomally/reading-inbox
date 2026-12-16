@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { essenceIndex } from "./essence-index.ts";
+import { preparationRoutes } from "./preparation-api.ts";
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
 import { EssenceQueue } from "./essence-queue.ts";
 import { Summaries, type AIOptions } from "./summaries.ts";
@@ -192,6 +195,8 @@ export function feedApp(
       );
     req.installation = installation;
   });
+  if (essences?.preparation)
+    preparationRoutes(app, catalog, essences.preparation, replica, options.now);
   if (replica) {
     if (!replica.laptop)
       app.post<{ Body: Wire }>(
@@ -407,6 +412,59 @@ export function feedApp(
       );
     },
   );
+  // The optional Essence-only filter must work beyond the currently visible
+  // rows. Page through cache IDs only, then use the same edition checks as the
+  // ordinary inbox. Never use this route to request new work.
+  // Order snapshots at the authority, before the transport can delay them.
+  // A boot nonce separates restarts (including a restored older database).
+  // A header keeps the snapshot out of portable readings and replica data.
+  const boot = randomUUID();
+  let snapshot = 0;
+  const order = () => boot + "/" + ++snapshot;
+  // Two booleans with independent clocks. Available to every authenticated
+  // browser, including standalone installations without article-state sync.
+  app.post("/api/reading-depths", { bodyLimit: 512 }, async (req) => {
+    const before = catalog.depths.read(req.installation);
+    const choices = catalog.depths.exchange(req.installation, req.body);
+    if (
+      replica?.laptop &&
+      req.installation === replica.owner &&
+      JSON.stringify(before) !== JSON.stringify(choices)
+    )
+      void replica.sync();
+    return choices;
+  });
+  let index: ReturnType<typeof essenceIndex> | undefined;
+  app.get<{ Querystring: { after?: string; since?: string } }>(
+    "/api/essence-index",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            after: { type: "string", maxLength: 80 },
+            since: { type: "string", maxLength: 96 },
+          },
+        },
+      },
+    },
+    async (req, reply) => {
+      reply.header("x-reading-box-snapshot", order());
+      index ??= essenceIndex(catalog.db);
+      const { ids, after, cursor } = index(
+        req.installation,
+        req.query.after,
+        req.query.since,
+      );
+      return {
+        items: essences?.previews(req.installation, ids) ?? [],
+        after,
+        // Other modes can publish legacy previews separately from ai_cache.
+        ...(essences?.preparation && { cursor }),
+      };
+    },
+  );
   app.post<{ Body: { ids: string[] } }>(
     "/api/inbox-essences",
     {
@@ -425,36 +483,9 @@ export function feedApp(
         },
       },
     },
-    async (req) => {
-      const previews = essences?.previews(req.installation, req.body.ids) ?? [];
-      if ((!options.tailnet && !replica) || !(summaries instanceof LocalQwen))
-        return previews;
-      // Opening an older article can cache an Essence without ever creating
-      // a queue preview. Let the other browser discover it without generation.
-      const ready = new Set(previews.map((p) => p.id));
-      const cached = catalog.db
-        .prepare(`SELECT c.revision FROM ai_cache c JOIN articles a ON a.id=c.article_id JOIN feeds f ON a.feed_id=f.id
-         WHERE f.owner=? AND c.article_id=? AND json_extract(c.result,'$.depth')='essence' LIMIT 1`);
-      for (const id of new Set(req.body.ids)) {
-        if (ready.has(id)) continue;
-        const row = cached.get(req.installation, id);
-        if (!row) continue;
-        try {
-          const summary = await summaries.request(
-            req.installation,
-            id,
-            String(row.revision),
-            "essence",
-            false,
-            "cached",
-          );
-          previews.push({ id, summary });
-        } catch (error) {
-          if (!(error instanceof FeedError)) throw error;
-          // An obsolete or restricted reading must never supply the inbox.
-        }
-      }
-      return previews;
+    async (req, reply) => {
+      reply.header("x-reading-box-snapshot", order());
+      return essences?.previews(req.installation, req.body.ids) ?? [];
     },
   );
   app.post<{
@@ -464,6 +495,7 @@ export function feedApp(
       depth: Depth;
       cachedOnly?: boolean;
       moreDetail?: boolean;
+      depthClock?: number;
     };
   }>(
     "/api/articles/:id/summary",
@@ -478,37 +510,34 @@ export function feedApp(
             depth: { enum: summaryDepths },
             cachedOnly: { type: "boolean" },
             moreDetail: { type: "boolean" },
+            depthClock: { type: "integer", minimum: 0, maximum: 1_000_000_000 },
           },
         },
       },
     },
-    async (req) => {
+    async (req, reply) => {
       requireSummaries();
-      if (
-        req.body.cachedOnly ||
-        (req.body.moreDetail && !(summaries instanceof Summaries))
-      ) {
-        if (summaries instanceof Summaries)
-          throw new FeedError(
-            "cache_miss",
-            "Cached personal beta summaries require the personal beta service.",
-            409,
-          );
-        return summaries.request(
+      const { cachedOnly, moreDetail, revision, depth } = req.body;
+      catalog.depths.check(req.installation, depth, req.body.depthClock);
+      if (cachedOnly && summaries instanceof Summaries)
+        throw new FeedError(
+          "cache_miss",
+          "Cached personal beta summaries require the personal beta service.",
+          409,
+        );
+      try {
+        return await summaries.request(
           req.installation,
           req.params.id,
-          req.body.revision,
-          req.body.depth,
+          revision,
+          depth,
           false,
-          req.body.cachedOnly ? "cached" : "detail",
+          cachedOnly ? "cached" : moreDetail ? "detail" : undefined,
         );
+      } finally {
+        // A delayed rejection may otherwise evict a later confirmed reading.
+        reply.header("x-reading-box-snapshot", order());
       }
-      return summaries.request(
-        req.installation,
-        req.params.id,
-        req.body.revision,
-        req.body.depth,
-      );
     },
   );
   app.get("/api/recovery", async (req) =>

@@ -1,3 +1,6 @@
+import type { BackgroundPermit } from "./preparation-meter.ts";
+import { preferences, tableExists, stopped } from "./preparation-store.ts";
+import { permittedLocally } from "./essence-edition.ts";
 import { randomUUID } from "node:crypto";
 import type { Catalog } from "./catalog.ts";
 import { depthEvidence, evidenceReasons } from "./depth-evidence.ts";
@@ -34,6 +37,7 @@ export class LocalQwen {
     {
       owner: string;
       background: boolean;
+      permit?: BackgroundPermit;
       abort: AbortController;
       promise: Promise<StageSummary>;
     }
@@ -49,15 +53,7 @@ export class LocalQwen {
     for (const task of this.pending.values()) task.abort.abort();
   }
   private preference(owner: string) {
-    const row = this.catalog.db
-      .prepare("SELECT value FROM settings WHERE name=?")
-      .get(name(owner));
-    const p = row && JSON.parse(String(row.value));
-    return {
-      enabled: p?.engine === qwenEngine && p.enabled === true,
-      after: Number(p?.after ?? 0),
-      generation: String(p?.generation ?? ""),
-    };
+    return preferences(this.catalog.db, owner);
   }
   // Local settings never borrow activation, credentials, caps or usage from the paid service.
   settings(owner: string): AISettings {
@@ -88,6 +84,8 @@ export class LocalQwen {
     const db = this.catalog.db;
     this.catalog.transaction(() => {
       const p = this.preference(owner);
+      if (!enabled && tableExists(db, "preparation_window"))
+        db.prepare("DELETE FROM preparation_window WHERE owner=?").run(owner);
       const after =
         enabled && !p.enabled
           ? Number(
@@ -160,8 +158,11 @@ export class LocalQwen {
     depth: Depth,
     background = false,
     intent?: DepthIntent,
+    permit?: BackgroundPermit,
   ): Promise<StageSummary> {
+    const access = this.catalog.depths.guard(owner, depth);
     const current = () => {
+      access.check();
       const a = this.catalog.article(owner, id);
       checkSummarySource(
         a,
@@ -170,7 +171,7 @@ export class LocalQwen {
         [],
         Date.now(),
       );
-      if (!a.permissions.copy || a.useLimits?.copy || a.useLimits?.localAI)
+      if (!permittedLocally(a))
         throw new FeedError(
           "ineligible",
           "This edition does not permit local summaries. Read Original.",
@@ -185,7 +186,7 @@ export class LocalQwen {
       id,
       revision,
       depth,
-      !pref.enabled || intent === "cached",
+      background || !pref.enabled || intent === "cached",
     );
     if (hit) return hit;
     if (intent === "cached")
@@ -219,7 +220,10 @@ export class LocalQwen {
     const active = this.pending.get(key);
     if (active) {
       // A reader joining the same Essence now depends on this work too.
-      if (!background) active.background = false;
+      if (!background) {
+        active.permit?.promote();
+        active.background = false;
+      }
       return active.promise;
     }
     if (!background) {
@@ -227,15 +231,28 @@ export class LocalQwen {
         if (task.background) task.abort.abort();
     }
     const abort = new AbortController();
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(180000)]);
+    const signal = AbortSignal.any([
+      abort.signal,
+      AbortSignal.timeout(180000),
+      ...(access.signal ? [access.signal] : []),
+      ...(permit ? [permit.signal] : []),
+    ]);
     const interrupted = () =>
-      abort.signal.aborted
-        ? new FeedError("cancelled", "Local generation was interrupted.", 409)
-        : new FeedError(
-            "provider_timeout",
-            "Local Qwen timed out. Try again or read Original.",
-            503,
-          );
+      access.signal?.aborted
+        ? access.signal.reason
+        : permit?.signal.aborted && permit.signal.reason instanceof FeedError
+          ? permit.signal.reason
+          : abort.signal.aborted
+            ? new FeedError(
+                "cancelled",
+                "Local generation was interrupted.",
+                409,
+              )
+            : new FeedError(
+                "provider_timeout",
+                "Local Qwen timed out. Try again or read Original.",
+                503,
+              );
     const guard = () => {
       if (signal.aborted) throw interrupted();
       const latest = current();
@@ -250,12 +267,14 @@ export class LocalQwen {
           "Local settings changed. Reopen the reading.",
           409,
         );
+      permit?.validate();
       if (
         background &&
+        !permit &&
         (depth !== "essence" ||
           !this.catalog.db
             .prepare(
-              "SELECT 1 FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id WHERE j.owner=? AND j.article_id=? AND j.change_seq>? AND f.active=1",
+              "SELECT 1 FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id JOIN article_origins o ON o.article_id=j.article_id WHERE j.owner=? AND j.article_id=? AND min(j.change_seq,o.fresh_seq)>? AND f.active=1",
             )
             .get(owner, id, p.after))
       )
@@ -279,6 +298,7 @@ export class LocalQwen {
       return localReading(a, depth, {
         guard,
         transport: this.transport,
+        phase: permit ? (name) => permit.phase(name) : undefined,
         signal,
       });
     };
@@ -308,16 +328,49 @@ export class LocalQwen {
               );
           }
           this.catalog.db
-            .prepare("INSERT OR IGNORE INTO ai_cache VALUES(?,?,?,?)")
+            // saved() rechecked this exact key in this transaction. A row
+            // still occupying it has failed display or evidence validation.
+            .prepare("INSERT OR REPLACE INTO ai_cache VALUES(?,?,?,?)")
             .run(key, id, revision, JSON.stringify(summary));
           return summary;
         }),
       )
+      .catch((error: unknown) => {
+        // Only an actual rejection of the current Essence closes this
+        // edition to automatic retries. An explicit request is still allowed.
+        if (
+          !background &&
+          depth === "essence" &&
+          error instanceof FeedError &&
+          [
+            "unsupported_claim",
+            "invalid_review",
+            "invalid_summary",
+            "source_limit",
+          ].includes(error.code) &&
+          !signal.aborted &&
+          this.preference(owner).generation === pref.generation
+        ) {
+          const latest = this.catalog.article(owner, id);
+          if (
+            latest.revision === revision &&
+            summaryCacheKey(owner, id, revision, latest, depth, engine) === key
+          )
+            this.catalog.db
+              .prepare(
+                // A process can restart while an old lease is outstanding.
+                // An explicit rejection closes that same edition even then.
+                "UPDATE essence_jobs SET due=?,reason=?,lease=NULL,preview=NULL WHERE owner=? AND article_id=?",
+              )
+              .run(stopped, error.code, owner, id);
+        }
+        throw error;
+      })
       .finally(() => {
         signal.removeEventListener("abort", cancel);
         this.pending.delete(key);
       });
-    this.pending.set(key, { owner, background, abort, promise });
+    this.pending.set(key, { owner, background, permit, abort, promise });
     return promise;
   }
 }

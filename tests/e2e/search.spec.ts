@@ -21,6 +21,7 @@ test("searches retained publisher text and categories offline after pairing and 
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await page.context().setOffline(true);
     await page.reload();
+    await page.getByRole("button", { name: "Search and filter" }).click();
     await page.getByRole("searchbox").fill("rene estu observ");
     await expect(page.locator(".count")).toHaveAttribute(
       "aria-label",

@@ -401,3 +401,52 @@ it("retains a previous simulated depth when a paid beta result takes its place",
     await db.delete();
   }
 });
+
+it("a delayed rejection for the previous edition cannot delete a newly delivered Essence or other cached readings", async () => {
+  const db = new LiveLibrary(crypto.randomUUID());
+  const first = adaptDelivery(original);
+  const next = { ...first, bodyHash: "edition-b" };
+  const started = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const session = {
+    async request<T>(): Promise<T> {
+      started.resolve();
+      await release.promise;
+      throw new ServiceError(409, "edition_changed", "Stale");
+    },
+  };
+  try {
+    await db.articles.put(first);
+    const old = liveStageSummary(db, session, first, "brief", false);
+    await started.promise;
+    await db.articles.put(next);
+    for (const depth of ["brief", "essence"] as const) {
+      const summary: StageSummary = {
+        coverage: "complete",
+        depth,
+        revision: next.bodyHash,
+        engine: betaEngine,
+        paragraphs: ["A new reading."],
+        evidence: [[1]],
+      };
+      await db.summaries.put({
+        key: depthKey(next.id, depth),
+        articleId: next.id,
+        summary,
+        paragraphs: summary.paragraphs,
+      });
+    }
+    release.resolve();
+    await expect(old).rejects.toThrow("Stale");
+    for (const depth of ["brief", "essence"] as const)
+      expect(
+        (await liveStageSummary(db, session, next, depth, true)).revision,
+      ).toBe("edition-b");
+    await expect(
+      liveStageSummary(db, session, next, "brief", false),
+    ).rejects.toThrow("Stale");
+    expect(await db.summaries.count()).toBe(0);
+  } finally {
+    await db.delete();
+  }
+});

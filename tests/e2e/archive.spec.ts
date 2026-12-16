@@ -1,3 +1,4 @@
+import { openUpdatedInbox } from "../upgrade/journey.ts";
 import { expect, test } from "@playwright/test";
 import { backupJourney, restoreFile } from "../archive/journey";
 import { addFeed, pairPage } from "../owner/journey";
@@ -56,7 +57,9 @@ test.describe("New York local dates", () => {
       });
       await pairPage(page, site);
       await addFeed(page, example.replace("/feed", "/dates"), "Field reports");
+      await page.getByRole("button", { name: "Search and filter" }).click();
       await expect(page.locator(".count")).toHaveText("9");
+      await page.getByRole("button", { name: "Open menu" }).click();
       await page.getByRole("button", { name: "Library actions" }).click();
       await page
         .getByRole("button", { name: "Archive articles", exact: true })
@@ -91,6 +94,7 @@ test.describe("New York local dates", () => {
         example.replace("/feed", "/late"),
         "Late dispatches",
       );
+      await second.getByRole("button", { name: "Search and filter" }).click();
       await expect(second.locator(".count")).toHaveText("10");
       await page.getByRole("button", { name: "Confirm archive of 7" }).click();
       await page.getByRole("button", { name: "Close dialog" }).click();
@@ -132,7 +136,9 @@ test("upgrades the Milestone 6 library with a paired browser and legacy saved an
       page.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
     await site.publishCurrent();
-    await page.goto(site.url + "/api/open.html");
+    await openUpdatedInbox(page, site.url);
+    const open = page.getByRole("button", { name: "Open menu" });
+    await open.click();
     await expect(
       page.getByRole("button", { name: "Library actions" }),
     ).toBeVisible();
@@ -140,9 +146,11 @@ test("upgrades the Milestone 6 library with a paired browser and legacy saved an
       page.getByRole("button", { name: "Manage subscriptions" }),
     ).toBeVisible();
     for (const name of ["Saved", "Archive"]) {
+      if (name === "Archive") await open.click();
       await page.getByRole("link", { name, exact: true }).click();
       await expect(page.locator(".row-link")).toContainText("First dispatch");
     }
+    await open.click();
     await page.getByRole("button", { name: "Library actions" }).click();
     await page.getByRole("button", { name: "Library backup" }).click();
     const [download] = await Promise.all([

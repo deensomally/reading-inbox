@@ -287,6 +287,7 @@ export async function dispatchTerra(
   request: Envelope,
   key: string,
   transport: typeof fetch,
+  stop?: AbortSignal,
 ) {
   let response: Response;
   const controller = new AbortController();
@@ -304,7 +305,9 @@ export async function dispatchTerra(
     response = await transport(terraEndpoint, {
       method: "POST",
       redirect: "error",
-      signal: controller.signal,
+      signal: stop
+        ? AbortSignal.any([controller.signal, stop])
+        : controller.signal,
       headers: {
         "content-type": "application/json",
         authorization: "Bearer " + key,

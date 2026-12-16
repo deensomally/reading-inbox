@@ -14,6 +14,7 @@ import type { LiveLibrary } from "./live-library";
 import type { ReadingState, Stage } from "./model";
 
 export type Marker = {
+  depths?: import("../../shared/reading-preferences").ReadingPreferences;
   id: string;
   value: number;
   anchor?: string;

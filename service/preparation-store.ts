@@ -1,0 +1,83 @@
+import type { DatabaseSync } from "node:sqlite";
+import {
+  preparationDefaults,
+  type PreparationOptions,
+} from "../shared/preparation.ts";
+import { qwenEngine } from "../shared/summary.ts";
+
+// Additive and local, like reading_fields. No changes to the delivery journal,
+// model opt-in, hybrid outbox, cache keys, paid ledger or browser credentials.
+export function installPreparation(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS preparation_options (
+      owner TEXT PRIMARY KEY, value TEXT NOT NULL, fresh_after INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS preparation_window (
+      owner TEXT NOT NULL, view TEXT NOT NULL, article_id TEXT NOT NULL REFERENCES articles(id),
+      change_seq INTEGER NOT NULL, expires INTEGER NOT NULL, rank INTEGER NOT NULL,
+      PRIMARY KEY(owner,view,article_id));
+    CREATE INDEX IF NOT EXISTS window_lookup ON preparation_window(article_id,change_seq);
+    CREATE TABLE IF NOT EXISTS preparation_days (
+      day INTEGER PRIMARY KEY, ms INTEGER NOT NULL CHECK(ms>=0));
+    CREATE TABLE IF NOT EXISTS preparation_worker (
+      slot INTEGER PRIMARY KEY CHECK(slot=1), owner TEXT NOT NULL, lease TEXT NOT NULL,
+      expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS preparation_samples (
+      seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, finished INTEGER NOT NULL,
+      outcome TEXT NOT NULL, generate INTEGER NOT NULL, shorten INTEGER NOT NULL, review INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS sample_owner ON preparation_samples(owner,seq);
+    CREATE TRIGGER IF NOT EXISTS drop_old_window AFTER INSERT ON essence_jobs BEGIN
+      DELETE FROM preparation_window WHERE article_id=NEW.article_id AND change_seq != NEW.change_seq;
+    END;
+  `);
+}
+
+export function tableExists(db: DatabaseSync, table: string) {
+  return !!db
+    .prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+    .get(table);
+}
+export function preferences(db: DatabaseSync, owner: string) {
+  const value = db
+    .prepare("SELECT value FROM settings WHERE name=?")
+    .get("qwen/" + owner);
+  const p = value && JSON.parse(String(value.value));
+  return {
+    enabled: p?.engine === qwenEngine && p.enabled === true,
+    after: Number(p?.after ?? 0),
+    generation: String(p?.generation ?? ""),
+  };
+}
+export function plan(db: DatabaseSync, owner: string) {
+  const row = tableExists(db, "preparation_options")
+    ? db.prepare("SELECT * FROM preparation_options WHERE owner=?").get(owner)
+    : undefined;
+  const options: PreparationOptions = row
+    ? JSON.parse(String(row.value))
+    : { ...preparationDefaults };
+  const pref = preferences(db, owner);
+  return {
+    ...pref,
+    options,
+    freshAfter: Math.max(pref.after, Number(row?.fresh_after ?? 0)),
+  };
+}
+export function scheduled(options: PreparationOptions, time: number) {
+  if (!options.hours) return true;
+  const { start, end } = options.hours,
+    hour = new Date(time).getHours();
+  return start < end
+    ? hour >= start && hour < end
+    : hour >= start || hour < end;
+}
+
+export const day = (ms: number) => Math.floor(ms / 86400000);
+export function used(db: DatabaseSync, now: number) {
+  return Number(
+    db.prepare("SELECT ms FROM preparation_days WHERE day=?").get(day(now))
+      ?.ms ?? 0,
+  );
+}
+export const stopped = Number.MAX_SAFE_INTEGER;
+export const attemptLimit = 4;
+export const leaseTime = 300000;
+export const preparationError = "Local preparation was interrupted.";

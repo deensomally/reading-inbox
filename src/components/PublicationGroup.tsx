@@ -8,7 +8,7 @@ export function PublicationGroup({
   children,
 }: {
   group: PublicationPage;
-  resize: (limit: number) => void;
+  resize: (limit: number, heading?: HTMLButtonElement) => void;
   children: ReactNode;
 }) {
   const id = useId();
@@ -20,7 +20,9 @@ export function PublicationGroup({
           type="button"
           aria-expanded={expanded}
           aria-controls={id}
-          onClick={() => resize(expanded ? 0 : pageSize)}
+          onClick={(event) =>
+            resize(expanded ? 0 : pageSize, event.currentTarget)
+          }
         >
           <ChevronRight aria-hidden="true" />
           <span className="publication-group">{group.name}</span>

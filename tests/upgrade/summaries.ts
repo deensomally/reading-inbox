@@ -1,3 +1,5 @@
+import { openUpdatedInbox } from "./journey.ts";
+import { setReadingDepths } from "../reading/depths.ts";
 import { expect, type Page } from "@playwright/test";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
 import { rss } from "../feeds/publisher.ts";
@@ -38,10 +40,12 @@ export async function verifySummaryUpgrade(
       return Boolean(revision && revision !== legacyRevision);
     })
     .toBe(true);
-  await page.goto(site.url + "/api/open.html");
+  await openUpdatedInbox(page, site.url);
   const dialog = await manage(page);
   await dialog.getByRole("button", { name: "Check for deliveries" }).click();
   await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await setReadingDepths(page);
+  await page.getByRole("button", { name: "Actions for Canal survey" }).click();
   await page
     .getByRole("link", { name: "Read original of Canal survey" })
     .click();
@@ -108,11 +112,16 @@ export async function verifyInboxUpgrade(
   ).toContainText("Engineers surveyed");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const cache = () =>
+    site.catalog().db.prepare("SELECT * FROM ai_cache ORDER BY key").all();
+  const before = cache();
+  expect(before).toHaveLength(1);
   await site.publishCurrent();
-  await page.goto(site.url + "/api/open.html");
+  await openUpdatedInbox(page, site.url);
   await expect(page.locator(".inbox-essence")).toContainText(
     "Engineers surveyed",
   );
+  expect(cache()).toEqual(before);
   await expect(page.locator(".row-link")).toHaveAttribute("href", /\/brief$/);
   await page.locator(".row-link").click();
   await expect(

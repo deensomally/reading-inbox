@@ -165,11 +165,11 @@ export class PrivateBeta {
     const counts = db
       .prepare(
         `SELECT
-      count(*) FILTER (WHERE j.change_seq<=$cutoff AND json_extract(j.preview,'$.engine') IS NOT $engine) historical,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason IS NULL AND j.preview IS NULL) pending,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason='budget' AND j.preview IS NULL) budget,
-      count(*) FILTER (WHERE j.change_seq>$cutoff AND j.reason IS NOT NULL AND j.reason!='budget' AND j.preview IS NULL) unavailable
-      FROM essence_jobs j JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)<=$cutoff AND json_extract(j.preview,'$.engine') IS NOT $engine) historical,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason IS NULL AND j.preview IS NULL) pending,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason='budget' AND j.preview IS NULL) budget,
+      count(*) FILTER (WHERE min(j.change_seq,o.fresh_seq)>$cutoff AND j.reason IS NOT NULL AND j.reason!='budget' AND j.preview IS NULL) unavailable
+      FROM essence_jobs j JOIN article_origins o ON o.article_id=j.article_id JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
       WHERE j.owner=$owner AND f.active=1`,
       )
       .get({
@@ -256,6 +256,7 @@ export class PrivateBeta {
     background = false,
     intent?: DepthIntent,
   ): Promise<StageSummary> {
+    this.catalog.depths.check(owner, depth);
     const a = this.catalog.article(owner, id);
     // Check local reading permission before even returning a cached result.
     checkSummarySource(
@@ -463,6 +464,7 @@ export class PrivateBeta {
     fingerprint: string,
   ) {
     const c = this.catalog;
+    const access = c.depths.guard(owner, "understanding");
     const step = c.transaction(() => {
       const pending = this.pendingReview(owner, generation, held);
       if (pending.plan.fingerprint !== fingerprint)
@@ -491,16 +493,20 @@ export class PrivateBeta {
       return { ...pending, usage, credential, phase: "review" as const };
     });
     const { article, revision } = step.plan;
-    const reply = await this.dispatch(step, () =>
-      checkSummarySource(
-        c.article(owner, article),
-        revision,
-        processor,
-        this.options.bases ?? [],
-        this.now(),
-        true,
-      ),
+    const reply = await this.dispatch(
+      step,
+      () =>
+        checkSummarySource(
+          c.article(owner, article),
+          revision,
+          processor,
+          this.options.bases ?? [],
+          this.now(),
+          true,
+        ),
+      access.signal,
     );
+    access.check();
     return c.transaction(() => {
       const current = this.recovery(owner, generation, held);
       if (current.plan.fingerprint !== fingerprint)
@@ -538,6 +544,7 @@ export class PrivateBeta {
       input: SummaryInput;
     },
     source: () => void,
+    stop?: AbortSignal,
   ) {
     const db = this.catalog.db,
       depth = step.input.depth;
@@ -547,6 +554,7 @@ export class PrivateBeta {
         step.packet,
         step.credential,
         this.options.transport ?? fetch,
+        stop,
       );
     } catch (error) {
       if (error instanceof IncompleteDispatch) {
@@ -617,6 +625,7 @@ export class PrivateBeta {
     once?: ReturnType<PrivateBeta["foregroundPlan"]>,
   ): Promise<StageSummary> {
     const db = this.catalog.db;
+    const access = this.catalog.depths.guard(owner, depth);
     const source = () => {
       const a = this.catalog.article(owner, id);
       checkSummarySource(
@@ -642,6 +651,7 @@ export class PrivateBeta {
     // Exactly one generation, one optional format-only repair, and one review.
     for (;;) {
       const step = this.catalog.transaction(() => {
+        access.check();
         const a = source(),
           pref = this.preference(owner),
           credential = this.key();
@@ -726,7 +736,8 @@ export class PrivateBeta {
         };
       });
       if (step.kind === "cached") return step.summary;
-      const reply = await this.dispatch(step, source);
+      const reply = await this.dispatch(step, source, access.signal);
+      access.check();
       const outcome = this.catalog.transaction(() => {
         let a: ReturnType<typeof source>;
         try {

@@ -6,16 +6,18 @@ import {
   type DepthIntent,
 } from "../shared/summary";
 import { readableEdition } from "../shared/edition";
+import { depthEnabled, fullDepths } from "../shared/reading-preferences";
 import { usefulDepth } from "../shared/reading-depth";
 import {
   useEffect,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { useInboxEssences, useDemoEssences } from "./data/inbox-essences";
+import { useEssenceFilter, useDemoEssences } from "./data/inbox-essences";
 import { publisherPassagesOnly } from "./data/verbatim";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -50,12 +52,8 @@ import { ArticleBody } from "./components/ArticleBody";
 
 import { LibraryActions } from "./components/LibraryActions";
 import { collect, LiveLibrary } from "./data/live-library";
-import { connections, BrowserSession } from "./data/connection";
-import {
-  Subscriptions,
-  useCollector,
-  type Collector,
-} from "./components/Subscriptions";
+import { connections, BrowserSession, type Pairing } from "./data/connection";
+import { Subscriptions, useCollector } from "./components/Subscriptions";
 import { LibraryContext } from "./data/library-context";
 import {
   defaults,
@@ -66,6 +64,10 @@ import {
   type Row,
   type SearchOptions,
 } from "./data/search";
+import { ReadingFeed } from "./components/ReadingFeed";
+import type { PreparationTab } from "./data/reading-window";
+import type { Feeds } from "./components/ReadingMenu";
+import { captureList } from "./components/FeedPages";
 import { InboxRow } from "./components/InboxRow";
 import { AppUpdate } from "./components/AppUpdate";
 import { PublicationGroup } from "./components/PublicationGroup";
@@ -139,6 +141,31 @@ function LiveWorkspace({ hash }: { hash: string }) {
     async () => (await connections.pairing.get("browser")) ?? null,
     [],
   );
+  if (pairing === undefined) return <OpeningLibrary />;
+  // Do not resolve a restored link using the unpaired store's defaults
+  // while the paired library's live queries are still opening.
+  return (
+    <SubscriptionWorkspace
+      key={pairing?.libraryId ?? "unpaired"}
+      pairing={pairing}
+      hash={hash}
+    />
+  );
+}
+function OpeningLibrary() {
+  return (
+    <main className="fallback" role="status">
+      Opening your subscriptions…
+    </main>
+  );
+}
+function SubscriptionWorkspace({
+  hash,
+  pairing,
+}: {
+  hash: string;
+  pairing: Pairing | null;
+}) {
   const session = useMemo(
     () => (pairing ? new BrowserSession(pairing) : undefined),
     [pairing],
@@ -148,30 +175,31 @@ function LiveWorkspace({ hash }: { hash: string }) {
     [pairing?.libraryId],
   );
   const collector = useCollector(library, session);
-  const personalBeta = useLiveQuery(async () => {
+  const mode = useLiveQuery(async () => {
     const [mode, previous] = await library.summaryConfig.bulkGet([
       "reader",
       "active",
     ]);
     const engine = (mode ?? previous)?.engine;
-    return (
-      engine === betaEngine ||
-      engine === qwenEngine ||
-      engine === qwenEssenceEngine
-    );
+    return engine ?? "standard";
   }, [library]);
-  if (pairing === undefined || personalBeta === undefined)
-    return (
-      <main className="fallback" role="status">
-        Opening your subscriptions…
-      </main>
-    );
+  if (mode === undefined || !collector.depths.choices)
+    return <OpeningLibrary />;
   return (
     <Workspace
       key={library.name}
       hash={hash}
       library={library}
-      feeds={{ collector, library, paired: !!pairing, personalBeta }}
+      feeds={{
+        collector,
+        library,
+        paired: !!pairing,
+        personalBeta:
+          mode === betaEngine ||
+          mode === qwenEngine ||
+          mode === qwenEssenceEngine,
+        local: mode === qwenEngine || mode === qwenEssenceEngine,
+      }}
     />
   );
 }
@@ -182,19 +210,14 @@ function Workspace({
 }: {
   hash: string;
   library: Library;
-  feeds?: {
-    collector: Collector;
-    library: LiveLibrary;
-    paired: boolean;
-    personalBeta: boolean;
-  };
+  feeds?: Feeds;
 }) {
   const live = !!feeds;
   const {
     collection,
     id,
     stage: requested,
-    intent,
+    intent: requestedIntent,
     publisher,
     discussion,
   } = route(hash);
@@ -205,6 +228,8 @@ function Workspace({
     remembered?.library === library.name && remembered.collection === collection
       ? remembered
       : undefined;
+  const position = useRef(context?.position);
+  const preparation = useRef<PreparationTab>({});
   const [filters, setFilters] = useState<Omit<SearchOptions, "text">>(
     () => context?.options ?? defaults,
   );
@@ -248,12 +273,20 @@ function Workspace({
       clearTimeout(noticeTimer.current);
     };
   }, [library, live]);
-  const catalog = useLiveQuery(
+  const rawCatalog = useLiveQuery(
     async () =>
       loaded
         ? library.searchCatalog(live ? "subscriptions" : "demo")
         : undefined,
     [loaded, library, live],
+  );
+  const catalog = useEssenceFilter(
+    library,
+    feeds?.collector.session,
+    rawCatalog,
+    live && !publisherPassagesOnly && !!options.essence,
+    !!id || (offline && !feeds?.collector.onLaptop),
+    !!feeds?.personalBeta,
   );
   useEffect(() => {
     if (catalog?.needsIndex.size)
@@ -290,13 +323,26 @@ function Workspace({
         : undefined,
     [catalog, matches, ordered, collection, filters, limit, id, groupLimits],
   );
+  // Pin the first open group by name. A later delivery can add a
+  // publication before it in the alphabet without changing the disclosure.
+  if (
+    filters.grouped &&
+    !groupLimits.size &&
+    page?.text === text &&
+    page.groups.length
+  )
+    setGroupLimits(new Map([[page.groups[0].name, pageSize]]));
   function changeOptions({ text, ...patch }: Partial<SearchOptions>) {
+    position.current = undefined;
     if (text !== undefined) setText(text);
     if (Object.keys(patch).length)
       setFilters((previous) => ({ ...previous, ...patch }));
     setLimit(pageSize);
     setGroupLimits((previous) => (previous.size ? new Map() : previous));
-    if (list.current) list.current.scrollTop = 0;
+    if (list.current) {
+      list.current.scrollTop = 0;
+      list.current.parentElement?.removeAttribute("data-away");
+    }
   }
   function clearOptions() {
     changeOptions(defaults);
@@ -304,16 +350,6 @@ function Workspace({
   }
   const visible = page?.rows ?? [];
   const demoPreviews = useDemoEssences(library, !live);
-  const previews = useInboxEssences(
-    library,
-    feeds?.collector.session,
-    live && !publisherPassagesOnly
-      ? options.grouped
-        ? (page?.groups.flatMap((g) => g.rows) ?? [])
-        : visible
-      : [],
-    offline && !feeds?.collector.onLaptop,
-  );
   const selected = id
     ? page?.selected?.a.id === id
       ? page.selected
@@ -323,7 +359,7 @@ function Workspace({
     subscribeLayout,
     () => narrowLayout.matches,
   );
-  const selectedId = id || !narrow ? selected?.a.id : undefined;
+  const selectedId = id || (!live && !narrow) ? selected?.a.id : undefined;
   const article = useLiveQuery(
     () => (selectedId ? library.articles.get(selectedId) : undefined),
     [library, selectedId],
@@ -348,26 +384,69 @@ function Workspace({
         : undefined,
     [adaptive, article, id],
   );
-  const stage =
+  const depths = feeds?.collector.depths.choices ?? fullDepths;
+  const disabled =
+    live && !publisherPassagesOnly && !depthEnabled(depths, requested);
+  // A stale link or an active depth being turned off may display a saved
+  // Essence. It must not start a different inference as a side effect.
+  const intent = disabled ? "cached" : requestedIntent;
+  const recommended =
     !intent &&
     limitDepth &&
     requested !== "original" &&
     summaryDepths.indexOf(requested) > summaryDepths.indexOf(limitDepth)
       ? limitDepth
       : requested;
+  const stage =
+    disabled || (!publisherPassagesOnly && !depthEnabled(depths, recommended))
+      ? "essence"
+      : recommended;
   useEffect(() => {
     if (id && stage !== requested)
       navigate(
-        readerUrl(collection, id, stage, live),
+        readerUrl(collection, id, stage, live, intent),
         true,
         !!history.state?.fromList,
         history.state?.listContext,
       );
-  }, [collection, id, stage, requested, live]);
+  }, [collection, id, stage, requested, live, intent]);
   const ready = loaded && !!page;
+  const rememberFeed = useCallback(() => {
+    if (!list.current || location.hash !== hash || id || !live) return;
+    const saved: ListContext = {
+      library: library.name,
+      collection,
+      options,
+      limit,
+      groupLimits,
+      position: captureList(list.current),
+    };
+    try {
+      history.replaceState({ ...history.state, listContext: saved }, "");
+    } catch {
+      /* The in-memory reading position still works on Back. */
+    }
+  }, [collection, groupLimits, hash, id, library.name, limit, live, options]);
   useEffect(() => {
     const pane = list.current;
-    if (!ready || id || !pane) return;
+    if (!live || id || !ready || !pane) return;
+    // A discarded PWA may next open directly in a long filtered list.
+    const write = () => rememberFeed();
+    pane.addEventListener("scrollend", write);
+    window.addEventListener("pagehide", write);
+    const hide = () => {
+      if (document.hidden) write();
+    };
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      pane.removeEventListener("scrollend", write);
+      window.removeEventListener("pagehide", write);
+      document.removeEventListener("visibilitychange", hide);
+    };
+  }, [collection, id, live, ready, rememberFeed]);
+  useEffect(() => {
+    const pane = list.current;
+    if (live || !ready || id || !pane) return;
     const key = (live ? "feeds-list-" : "list-") + collection;
     const save = () => sessionStorage.setItem(key, String(pane.scrollTop));
     pane.addEventListener("scrollend", save);
@@ -378,7 +457,7 @@ function Workspace({
     };
   }, [collection, id, live, ready]);
   useLayoutEffect(() => {
-    if (!ready) return;
+    if (!ready || live) return;
     if (ready && list.current && !id) {
       list.current.scrollTop =
         Number(
@@ -406,7 +485,9 @@ function Workspace({
   function open(articleId: string, s: Stage, intent?: DepthIntent) {
     if (articleId !== id) {
       origin.current = articleId;
-      if (list.current)
+      if (list.current && live) {
+        position.current = captureList(list.current, articleId);
+      } else if (list.current)
         sessionStorage.setItem(
           (live ? "feeds-list-" : "list-") + collection,
           String(list.current.scrollTop),
@@ -416,7 +497,14 @@ function Workspace({
       readerUrl(collection, articleId, s, live, intent),
       !!id,
       !id || !!history.state?.fromList,
-      { library: library.name, collection, options, limit, groupLimits },
+      {
+        library: library.name,
+        collection,
+        options,
+        limit,
+        groupLimits,
+        position: position.current,
+      },
     );
   }
   function back() {
@@ -424,22 +512,12 @@ function Workspace({
     else navigate(listUrl(collection, live), true);
   }
   function renderRow(row: Row) {
-    const preview = previews?.get(row.a.id);
     return (
       <InboxRow
         key={row.a.id}
         row={row}
-        essence={
-          live
-            ? preview &&
-              preview.revision === row.a.summaryRevision &&
-              preview.coverage === row.a.editionCoverage
-              ? preview
-              : undefined
-            : demoPreviews?.get(row.a.id)
-        }
+        essence={demoPreviews?.get(row.a.id)}
         selected={row.a.id === selected?.a.id}
-        live={live}
         collection={collection}
         showLength={options.sort === "shortest" || options.sort === "longest"}
       />
@@ -448,74 +526,85 @@ function Workspace({
   const layoutReady = ready && !failure;
   return (
     <LibraryContext.Provider value={library}>
-      <div className={"app" + (id ? " reading" : "")}>
-        <header className="masthead">
-          <a className="brand" href={listUrl("Inbox", live)}>
-            <span className="brand-mark">
-              <BookOpenText />
-            </span>
-            Reading Box
-          </a>
-          {!publisher && (
-            <nav className="collections" aria-label="Collections">
-              {collections.map((c) => {
-                const Icon = icons[c];
-                return (
-                  <a
-                    key={c}
-                    href={listUrl(c, live)}
-                    onClick={(e) => {
-                      if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey)
-                        changeOptions(defaults);
-                    }}
-                    aria-current={collection === c ? "page" : undefined}
-                  >
-                    <Icon />
-                    {c}
-                  </a>
-                );
-              })}
-            </nav>
-          )}
-          <div className="edition">
-            <Appearance />
-            {offline && (
-              <span className="offline">
-                <WifiOff /> Offline
+      <div
+        className={
+          "app" + (id ? " reading" : "") + (live ? " subscriptions-app" : "")
+        }
+      >
+        {!live && (
+          <header className="masthead">
+            <a className="brand" href={listUrl("Inbox", live)}>
+              <span className="brand-mark">
+                <BookOpenText />
               </span>
-            )}
+              Reading Box
+            </a>
             {!publisher && (
-              <a
-                className="plain library-switch"
-                href={listUrl("Inbox", !live)}
-                onClick={() => {
-                  try {
-                    localStorage.setItem(
-                      "reading-box.library",
-                      live ? "demo" : "subscriptions",
-                    );
-                  } catch {
-                    /* Navigation still works. */
-                  }
-                }}
-              >
-                {live ? <BookOpen /> : <Rss />}
-                {live ? "Fictional demo" : "Subscriptions"}
-              </a>
+              <nav className="collections" aria-label="Collections">
+                {collections.map((c) => {
+                  const Icon = icons[c];
+                  return (
+                    <a
+                      key={c}
+                      href={listUrl(c, live)}
+                      onClick={(e) => {
+                        if (
+                          !e.ctrlKey &&
+                          !e.metaKey &&
+                          !e.shiftKey &&
+                          !e.altKey
+                        )
+                          changeOptions(defaults);
+                      }}
+                      aria-current={collection === c ? "page" : undefined}
+                    >
+                      <Icon />
+                      {c}
+                    </a>
+                  );
+                })}
+              </nav>
             )}
-            {!live && (
-              <button
-                className="demo-badge"
-                onClick={() => setAbout(true)}
-                aria-label="About the fictional demo"
-              >
-                <span />
-                Fictional demo
-                <Info />
-              </button>
-            )}
-          </div>
-        </header>
+            <div className="edition">
+              <Appearance />
+              {offline && (
+                <span className="offline">
+                  <WifiOff /> Offline
+                </span>
+              )}
+              {!publisher && (
+                <a
+                  className="plain library-switch"
+                  href={listUrl("Inbox", !live)}
+                  onClick={() => {
+                    try {
+                      localStorage.setItem(
+                        "reading-box.library",
+                        live ? "demo" : "subscriptions",
+                      );
+                    } catch {
+                      /* Navigation still works. */
+                    }
+                  }}
+                >
+                  {live ? <BookOpen /> : <Rss />}
+                  {live ? "Fictional demo" : "Subscriptions"}
+                </a>
+              )}
+              {!live && (
+                <button
+                  className="demo-badge"
+                  onClick={() => setAbout(true)}
+                  aria-label="About the fictional demo"
+                >
+                  <span />
+                  Fictional demo
+                  <Info />
+                </button>
+              )}
+            </div>
+          </header>
+        )}
         {!layoutReady ? (
           <main className="fallback" role="status">
             <BookOpen />
@@ -562,184 +651,249 @@ function Workspace({
             </p>
           </main>
         ) : (
-          <main className="layout">
-            <section
-              className="collection-panel"
-              aria-label={collection + " articles"}
-            >
-              <header className="list-heading">
-                <div className="section-label">
-                  <LibraryBig /> {live ? "Subscriptions" : "Your library"}
-                </div>
-                <div className="list-title">
-                  <h1 tabIndex={-1} ref={title}>
-                    {collection}
-                  </h1>
-                  <span
-                    className="count"
-                    role="status"
-                    aria-label={
-                      page?.text
-                        ? page.total +
-                          (page.total === 1 ? " match for " : " matches for ") +
-                          page.text
-                        : (page?.total ?? 0) + " articles"
-                    }
-                  >
-                    {page?.total ?? 0}
-                  </span>
-                  <button
-                    ref={actionsButton}
-                    className="plain library-actions-trigger"
-                    disabled={!matches || text !== matches.text}
-                    onClick={() => setActions(true)}
-                  >
-                    Library actions
-                  </button>
-                </div>
-                <div className="list-meta">
-                  <span>
-                    {collection === "Inbox" && filtered(options)
-                      ? "Across your library"
-                      : collection === "Inbox"
-                        ? (catalog?.inboxUnread ?? 0) + " unread"
-                        : (page?.total ?? 0) +
-                          " " +
-                          (page?.total === 1 ? "article" : "articles")}
-                  </span>
-                  <div className="quick-sort">
-                    <ArrowDownWideNarrow aria-hidden="true" />
-                    <SortOrder sort={options.sort} change={changeOptions} />
-                  </div>
-                </div>
-                {catalog && matches && (
-                  <InboxControls
-                    options={options}
-                    change={changeOptions}
-                    clear={clearOptions}
-                    catalog={catalog}
-                    terms={matches.terms}
-                    collection={collection}
-                    total={page?.total ?? 0}
-                  />
-                )}
-                {feeds && (
-                  <div className="subscription-tools">
-                    <button
-                      className="text-action"
-                      onClick={() => setManage(true)}
-                    >
-                      <Rss />{" "}
-                      {feeds.paired
-                        ? "Manage subscriptions"
-                        : "Connect browser"}
-                    </button>
-                    {feeds.collector.status && (
-                      <p role="status">{feeds.collector.status}</p>
-                    )}
-                  </div>
-                )}
-              </header>
-              <div
-                className="list-scroll"
-                aria-busy={page?.text !== options.text}
-                ref={list}
-                onClick={(e) => {
-                  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-                  const link =
-                    e.target instanceof Element
-                      ? e.target.closest<HTMLAnchorElement>(
-                          "a.row-link, a.quick-original",
-                        )
-                      : null;
-                  if (!link) return;
-                  const target = route(link.hash);
-                  if (target.id) {
-                    e.preventDefault();
-                    open(target.id, target.stage);
-                  }
-                }}
+          <main
+            className="layout"
+            onClick={(e) => {
+              if (
+                e.ctrlKey ||
+                e.metaKey ||
+                e.shiftKey ||
+                e.altKey ||
+                e.defaultPrevented
+              )
+                return;
+              const link =
+                e.target instanceof Element
+                  ? e.target.closest<HTMLAnchorElement>(
+                      "a.row-link,a.quick-original",
+                    )
+                  : null;
+              if (!link) return;
+              const target = route(link.hash);
+              if (target.id) {
+                e.preventDefault();
+                open(target.id, target.stage);
+              }
+            }}
+          >
+            {feeds && !id && catalog && ordered && matches && page && (
+              <ReadingFeed
+                key={collection}
+                feeds={feeds}
+                pane={list}
+                preparation={preparation}
+                blocked={actions || manage}
+                options={options}
+                catalog={catalog}
+                ordered={ordered}
+                terms={matches.terms}
+                page={page}
+                change={changeOptions}
+                clear={clearOptions}
+                resize={(size, name) =>
+                  name === undefined
+                    ? setLimit(size)
+                    : setGroupLimits((previous) =>
+                        new Map(previous).set(name, size),
+                      )
+                }
+                actions={() => setActions(true)}
+                manage={() => setManage(true)}
+                offline={offline}
+                position={position.current}
+                openOriginal={(article) => open(article, "original")}
               >
-                {options.grouped
-                  ? page?.groups.map((group) => (
-                      <PublicationGroup
-                        key={group.name}
-                        group={group}
-                        resize={(size) =>
-                          setGroupLimits((previous) =>
-                            new Map(previous).set(group.name, size),
-                          )
-                        }
-                      >
-                        {group.rows.map(renderRow)}
-                      </PublicationGroup>
-                    ))
-                  : visible.map(renderRow)}
-                {!options.grouped && (page?.total ?? 0) > visible.length && (
-                  <button
-                    className="secondary load-more"
-                    onClick={() => setLimit((n) => n + pageSize)}
-                  >
-                    Show more articles
-                  </button>
-                )}
-                {page?.total === 0 && (
+                {page.total === 0 && (
                   <div className="empty">
                     <BookOpen />
                     <h2>
                       {filtered(options)
                         ? "No matching articles"
-                        : live && collection === "Inbox"
+                        : collection === "Inbox"
                           ? "No articles in the inbox"
                           : empty[collection][0]}
                     </h2>
                     <p>
                       {filtered(options)
                         ? "Try another search or clear your filters."
-                        : live && collection === "Inbox"
-                          ? "Add a publication in Subscriptions to collect its articles."
+                        : collection === "Inbox"
+                          ? feeds.paired
+                            ? "Add a publication in Subscriptions to collect its articles."
+                            : "Connect to your Reading Box service to start reading."
                           : empty[collection][1]}
                     </p>
+                    {filtered(options) ? (
+                      <button className="secondary" onClick={clearOptions}>
+                        Reset to Inbox
+                      </button>
+                    ) : (
+                      collection === "Inbox" && (
+                        <button
+                          className="secondary"
+                          onClick={() => setManage(true)}
+                        >
+                          {feeds.paired
+                            ? "Manage subscriptions"
+                            : "Connect browser"}
+                        </button>
+                      )
+                    )}
                   </div>
                 )}
-              </div>
-            </section>
-            {current ? (
-              <Reader
-                key={current.a.id + "/" + (id ? stage : "preview")}
-                limitDepth={limitDepth}
-                intent={intent}
-                liveSummary={feeds?.collector.summary}
-                sharedReadings={feeds?.collector.sharing}
-                checkOriginal={feeds?.collector.checkOriginal}
-                offline={offline}
-                a={current.a}
-                state={current.s}
-                stage={id ? stage : undefined}
-                onBack={back}
-                onStage={(s, choice) => open(current.a.id, s, choice)}
-                notify={notify}
-              />
-            ) : (
-              <section className="desk empty-desk">
-                <BookOpen />
-                {selected ? (
-                  <p role="status">Opening article…</p>
-                ) : id ? (
-                  <>
-                    <h2>Article unavailable</h2>
-                    <button className="plain" onClick={back}>
-                      <ArrowLeft /> Back to list
+              </ReadingFeed>
+            )}
+            {!live && (
+              <section
+                className="collection-panel"
+                aria-label={collection + " articles"}
+              >
+                <header className="list-heading">
+                  <div className="section-label">
+                    <LibraryBig /> {live ? "Subscriptions" : "Your library"}
+                  </div>
+                  <div className="list-title">
+                    <h1 tabIndex={-1} ref={title}>
+                      {collection}
+                    </h1>
+                    <span
+                      className="count"
+                      role="status"
+                      aria-label={
+                        page?.text
+                          ? page.total +
+                            (page.total === 1
+                              ? " match for "
+                              : " matches for ") +
+                            page.text
+                          : (page?.total ?? 0) + " articles"
+                      }
+                    >
+                      {page?.total ?? 0}
+                    </span>
+                    <button
+                      ref={actionsButton}
+                      className="plain library-actions-trigger"
+                      disabled={!matches || text !== matches.text}
+                      onClick={() => setActions(true)}
+                    >
+                      Library actions
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <h2>Reading desk</h2>
-                    <p>Articles from this collection open here.</p>
-                  </>
-                )}
+                  </div>
+                  <div className="list-meta">
+                    <span>
+                      {collection === "Inbox" && filtered(options)
+                        ? "Across your library"
+                        : collection === "Inbox"
+                          ? (catalog?.inboxUnread ?? 0) + " unread"
+                          : (page?.total ?? 0) +
+                            " " +
+                            (page?.total === 1 ? "article" : "articles")}
+                    </span>
+                    <div className="quick-sort">
+                      <ArrowDownWideNarrow aria-hidden="true" />
+                      <SortOrder sort={options.sort} change={changeOptions} />
+                    </div>
+                  </div>
+                  {catalog && matches && (
+                    <InboxControls
+                      options={options}
+                      change={changeOptions}
+                      clear={clearOptions}
+                      catalog={catalog}
+                      terms={matches.terms}
+                      collection={collection}
+                      total={page?.total ?? 0}
+                    />
+                  )}
+                </header>
+                <div
+                  className="list-scroll"
+                  aria-busy={page?.text !== options.text}
+                  ref={list}
+                >
+                  {options.grouped
+                    ? page?.groups.map((group) => (
+                        <PublicationGroup
+                          key={group.name}
+                          group={group}
+                          resize={(size) =>
+                            setGroupLimits((previous) =>
+                              new Map(previous).set(group.name, size),
+                            )
+                          }
+                        >
+                          {group.rows.map(renderRow)}
+                        </PublicationGroup>
+                      ))
+                    : visible.map(renderRow)}
+                  {!options.grouped && (page?.total ?? 0) > visible.length && (
+                    <button
+                      className="secondary load-more"
+                      onClick={() => setLimit((n) => n + pageSize)}
+                    >
+                      Show more articles
+                    </button>
+                  )}
+                  {page?.total === 0 && (
+                    <div className="empty">
+                      <BookOpen />
+                      <h2>
+                        {filtered(options)
+                          ? "No matching articles"
+                          : live && collection === "Inbox"
+                            ? "No articles in the inbox"
+                            : empty[collection][0]}
+                      </h2>
+                      <p>
+                        {filtered(options)
+                          ? "Try another search or clear your filters."
+                          : live && collection === "Inbox"
+                            ? "Add a publication in Subscriptions to collect its articles."
+                            : empty[collection][1]}
+                      </p>
+                    </div>
+                  )}
+                </div>
               </section>
             )}
+            {(!live || id) &&
+              (current ? (
+                <Reader
+                  key={current.a.id + "/" + (id ? stage : "preview")}
+                  depths={depths}
+                  limitDepth={limitDepth}
+                  intent={intent}
+                  liveSummary={feeds?.collector.summary}
+                  sharedReadings={feeds?.collector.sharing}
+                  checkOriginal={feeds?.collector.checkOriginal}
+                  offline={offline}
+                  a={current.a}
+                  state={current.s}
+                  stage={id ? stage : undefined}
+                  onBack={back}
+                  onStage={(s, choice) => open(current.a.id, s, choice)}
+                  notify={notify}
+                />
+              ) : (
+                <section className="desk empty-desk">
+                  <BookOpen />
+                  {selected ? (
+                    <p role="status">Opening article…</p>
+                  ) : id ? (
+                    <>
+                      <h2>Article unavailable</h2>
+                      <button className="plain" onClick={back}>
+                        <ArrowLeft /> Back to list
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <h2>Reading desk</h2>
+                      <p>Articles from this collection open here.</p>
+                    </>
+                  )}
+                </section>
+              ))}
           </main>
         )}
         <div className={"toast" + (message ? " visible" : "")} role="status">
@@ -761,7 +915,14 @@ function Workspace({
             ordered={ordered}
             onClose={() => {
               setActions(false);
-              requestAnimationFrame(() => actionsButton.current?.focus());
+              requestAnimationFrame(() =>
+                (
+                  actionsButton.current ??
+                  document.querySelector<HTMLButtonElement>(
+                    ".reading-bar button",
+                  )
+                )?.focus(),
+              );
             }}
             checkService={
               feeds?.collector.session

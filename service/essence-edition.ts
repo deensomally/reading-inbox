@@ -1,0 +1,153 @@
+import type { DatabaseSync } from "node:sqlite";
+import { displayableSummary, readableEdition } from "../shared/edition.ts";
+import type { Exclusion } from "../shared/preparation.ts";
+import {
+  betaEngine,
+  qwenEngine,
+  qwenEssenceEngine,
+  type StageSummary,
+} from "../shared/summary.ts";
+import type { ReviewEdition } from "./claim-review.ts";
+import { depthEvidence } from "./depth-evidence.ts";
+import { fitsEssence } from "./qwen.ts";
+import { summaryCacheKey } from "./summaries.ts";
+import { retainedEdition } from "./catalog.ts";
+
+type Edition = ReviewEdition & {
+  permissions: { copy: boolean };
+  useLimits?: { copy: boolean; localAI?: boolean };
+  reason?: string;
+  outcome?: string;
+  pagePolicy?: string;
+  document?: { limitations: string[] };
+};
+
+export function permittedLocally(a: Edition) {
+  return (
+    readableEdition(a) &&
+    a.paragraphs.length > 0 &&
+    a.permissions.summarise &&
+    a.permissions.copy &&
+    !a.useLimits?.copy &&
+    !a.useLimits?.localAI
+  );
+}
+
+export function exclusion(a: Edition): Exclusion | undefined {
+  if (a.withdrawn) return "withdrawn";
+  if (!readableEdition(a) || !a.paragraphs?.length) {
+    if (
+      a.subscriberOnly ||
+      a.outcome === "restriction" ||
+      a.outcome === "access" ||
+      a.pagePolicy === "prohibited" ||
+      /prohibits storage|no storage|permission for retaining|cannot be transferred/i.test(
+        a.reason ?? "",
+      )
+    )
+      return "permission";
+    if (
+      a.outcome === "technical" ||
+      /cache is full|unsupported format|format is unavailable|cannot be extracted/i.test(
+        a.reason ?? "",
+      )
+    )
+      return "technical";
+    return "missing";
+  }
+  if (!permittedLocally(a)) return "permission";
+  if (!fitsEssence(a)) return "length";
+  if (!depthEvidence(a, "essence").admit) return "evidence";
+}
+
+// Old releases used one delivery job for several operating modes. A
+// simulator result or a paid-only routing refusal says nothing about Qwen.
+// Never reset a local rejection, active lease or a currently valid answer.
+export function otherRoute(row: {
+  reason?: string;
+  preview: unknown;
+  lease: unknown;
+}) {
+  return (
+    !row.lease &&
+    (row.reason === "local_only" || (!row.reason && !!row.preview))
+  );
+}
+
+// Both the read-only inventory and the live window use the effective page
+// edition. Avoid loading images or parsing bodies during an idle queue tick.
+export class EssenceEditions {
+  private readonly getRow;
+  private readonly cache;
+  private readonly read;
+  constructor(db: DatabaseSync) {
+    this.getRow =
+      db.prepare(`SELECT a.metadata,a.body,p.metadata page,p.body page_body,
+        f.active,j.change_seq,j.due,j.reason,j.attempts,j.lease,j.preview
+        FROM articles a JOIN feeds f ON f.id=a.feed_id
+        LEFT JOIN page_editions p ON p.article_id=a.id
+        LEFT JOIN essence_jobs j ON j.article_id=a.id
+        WHERE f.owner=? AND a.id=?`);
+    this.cache = db.prepare("SELECT result FROM ai_cache WHERE key=?");
+    this.read = db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='reading_fields'")
+      .get()
+      ? db.prepare(`SELECT json_extract(payload,'$.opened') opened FROM reading_fields
+        WHERE owner=? AND article_id=? AND field='progress'`)
+      : undefined;
+  }
+  opened(owner: string, id: string) {
+    return !!this.read?.get(owner, id)?.opened;
+  }
+  get(owner: string, id: string) {
+    const row = this.getRow.get(owner, id);
+    if (!row) return;
+    const article: Edition = retainedEdition(
+      JSON.parse(String(row.metadata)),
+      String(row.body),
+      row.page
+        ? {
+            metadata: String(row.page),
+            body: row.page_body ? String(row.page_body) : null,
+          }
+        : undefined,
+    );
+    return {
+      article,
+      active: !!row.active,
+      seq: Number(row.change_seq),
+      due: Number(row.due),
+      reason: row.reason ? String(row.reason) : undefined,
+      attempts: Number(row.attempts),
+      lease: row.lease,
+      preview: row.preview,
+    };
+  }
+  saved(owner: string, a: Edition) {
+    if (!permittedLocally(a)) return;
+    for (const engine of [qwenEssenceEngine, betaEngine, qwenEngine]) {
+      const key = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        a,
+        "essence",
+        engine,
+      );
+      const row = this.cache.get(key);
+      if (!row) continue;
+      const s: StageSummary = JSON.parse(String(row.result));
+      if (
+        s.engine === engine &&
+        displayableSummary(
+          s,
+          a.revision,
+          a.coverage,
+          "essence",
+          a.paragraphs.length,
+        )
+      )
+        return s;
+    }
+  }
+}

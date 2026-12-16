@@ -1,3 +1,4 @@
+import { setReadingDepths } from "../reading/depths.ts";
 import { test, expect } from "@playwright/test";
 import { verifySummaryUpgrade, verifyInboxUpgrade } from "../upgrade/summaries";
 import { subscriptionUpgradePreview } from "../upgrade/preview";
@@ -20,17 +21,19 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
 }) => {
   const site = await ownerPreview();
   try {
-    site.publisher.routes.set("/journal", {
-      body: rss(
-        "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
-      ),
-    });
+    site.publisher.routes.set("/journal", { body: rss("") });
+    const edition = rss(
+      "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
+    );
     const calls: string[] = [];
     page.on("request", (r) => {
       if (r.url().endsWith("/summary")) calls.push(r.postDataJSON().depth);
     });
     await pairPage(page, site);
+    await setReadingDepths(page);
     await addFeed(page, site.testSource, "Field reports");
+    await site.deliverJournal(edition);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.locator(".row-link")).toContainText("Tide report");
     await expect(page.locator(".inbox-essence")).toContainText(
       "The evening tide is forecast to arrive late.",
@@ -81,7 +84,7 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
   }
 });
 
-test("shows a permitted attributed inbox passage while new summaries are disabled", async ({
+test("reserves permitted attributed passages for the reader while new summaries are disabled", async ({
   page,
 }) => {
   const site = await ownerPreview();
@@ -106,11 +109,20 @@ test("shows a permitted attributed inbox passage while new summaries are disable
     await settings.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
     const row = page.locator(".row-link").filter({ hasText: "Ferry notice" });
-    await expect(row).toContainText(
-      "Verbatim passage · Publisher excerpt · Field reports",
-    );
-    await expect(row).toContainText(quote);
+    await expect(row).not.toContainText("Verbatim passage");
+    await expect(row).not.toContainText(quote);
     await expect(row).not.toContainText("Essence");
+    await row.click();
+    await expect(page.locator(".verbatim")).toContainText("Verbatim passage");
+    await expect(page.locator(".verbatim")).toContainText("Field reports");
+    await expect(page.locator(".verbatim blockquote")).toHaveText(quote);
+    await expect(page.locator(".edition-label")).toHaveText(
+      "Publisher excerpt",
+    );
+    await page.getByRole("button", { name: "Back to list" }).click();
+    await page
+      .getByRole("button", { name: "Actions for Ferry notice" })
+      .click();
     await page
       .getByRole("link", { name: "Read original of Ferry notice" })
       .click();
@@ -139,9 +151,13 @@ test("measures first and cached reading-depth opens on the paired local service"
     });
     await pairPage(page, site);
     await addFeed(page, site.testSource, "Field reports");
+    await setReadingDepths(page);
     for (const pass of ["first-open", "cached"]) {
       const times: Record<string, number[]> = {};
       for (const id of ids) {
+        await page
+          .getByRole("button", { name: "Actions for Survey number " + id + "" })
+          .click();
         await page
           .getByRole("link", {
             name: "Read original of Survey number " + id,

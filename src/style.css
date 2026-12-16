@@ -1496,13 +1496,6 @@ textarea {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.inbox-passage,
-.inbox-passage > span {
-  display: block;
-}
-.inbox-passage {
-  min-height: 1px;
-}
 .edition-label,
 .verbatim figcaption,
 .verbatim > p {

@@ -6,6 +6,8 @@
 
 Jump to [delivery milestones](#delivery-milestones), [operating costs](#operating-costs) or [decisions-for-the-owner](#decisions-for-the-owner). The agreed requirements and earlier evidence remain in the [product specification](../PRODUCT_SPEC.md), [repository guidance](../AGENTS.md), [Phase 0 architecture](../ARCHITECTURE.md), [implementation plan](../IMPLEMENTATION_PLAN.md) and [Phase 1 setup guide](../README.md).
 
+**Milestone 10 update.** The [reading-first design](READING_FIRST.md) and [synchronised preferences](READING_PREFERENCES.md) supersede the earlier default navigation and initial collection policy. Brief starts on and Understanding off. The first batch on subscription or reactivation is historical. Provider opt-ins remain separate.
+
 Milestone 7B revises the original pilot policy for the owner’s private, single-user build. Ordinary retrieval no longer needs individual publisher approvals or an origin list. Explicit source restrictions still apply. [Current private reading policy](PRIVATE_CONTENT.md)
 
 After milestone 9, the owner authorised an explicitly experimental private beta. It uses Terra medium, a separate paid activation, a delivery cutoff for background Essence, and advisory handling of verifier uncertainty. Its quality and cost can be assessed during private reading. The failed independent production gate remains recorded. [Personal beta scope and Windows check](PRIVATE_AI_BETA.md) · [Independent production result](FINAL_BLOCK_A.md)

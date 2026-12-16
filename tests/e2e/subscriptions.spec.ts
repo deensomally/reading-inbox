@@ -32,6 +32,8 @@ test("pairs, reads and copies a verified edition, keeps it offline, and returns 
       page.getByRole("button", { name: "Saved", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Back to list" }).click();
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("button", { name: "Application settings" }).click();
     await page.getByRole("link", { name: "Fictional demo" }).click();
     await expect(page.locator(".row-link")).toHaveCount(8);
     await page
@@ -81,6 +83,7 @@ test("collects with the reader closed, survives a service restart, and acknowled
       "New while closed",
       "Second dispatch, corrected",
     ]);
+    await back.getByRole("button", { name: "Open menu" }).click();
     await back.getByRole("link", { name: "Saved", exact: true }).click();
     await back
       .locator(".row-link")
@@ -116,6 +119,7 @@ test("collects with the reader closed, survives a service restart, and acknowled
     ).toHaveCount(0);
     await panel.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(back, site.testSource, "Field reports");
+    await back.getByRole("button", { name: "Open menu" }).click();
     await back.getByRole("link", { name: "Inbox", exact: true }).click();
     await expect(back.locator(".row-link h2")).toHaveText([
       "New while closed",
@@ -173,6 +177,9 @@ test("separates excerpt, unverified and publisher-only editions and keeps the pa
     });
     await addFeed(page, "https://publisher.example.org/briefs", "Press desk");
     await page
+      .getByRole("button", { name: "Actions for Short bulletin" })
+      .click();
+    await page
       .getByRole("link", { name: "Read original of Short bulletin" })
       .click();
     await expect(
@@ -182,6 +189,9 @@ test("separates excerpt, unverified and publisher-only editions and keeps the pa
       page.getByRole("button", { name: "Copy excerpt" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to list" }).click();
+    await page
+      .getByRole("button", { name: "Actions for Unverified dispatch" })
+      .click();
     await page
       .getByRole("link", { name: "Read original of Unverified dispatch" })
       .click();
@@ -193,6 +203,7 @@ test("separates excerpt, unverified and publisher-only editions and keeps the pa
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to list" }).click();
     await addFeed(page, "fieldnotes.substack.com", "One Useful Thing");
+    await page.getByRole("button", { name: "Actions for Fable" }).click();
     await page.getByRole("link", { name: /Read original of Fable/ }).click();
     await expect(
       page.getByRole("heading", { name: "Publisher excerpt" }),

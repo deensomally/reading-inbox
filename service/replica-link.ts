@@ -269,25 +269,32 @@ export class Link {
     requirePeer(token.id === p.id && token.value);
     this.session = { value: token.value, expires: Date.now() + 240000 };
   }
-  async call<T>(op: Operation, timeout?: number): Promise<T> {
+  async call<T>(op: Operation, timeout?: number, renew = true): Promise<T> {
     if (!this.session || this.session.expires < Date.now()) {
       this.login ??= this.authenticate().finally(() => {
         this.login = undefined;
       });
       await this.login;
     }
+    const token = this.session!.value;
     try {
       return await this.post<T>(
         {
           action: "exchange",
           client: this.journal.config.id,
-          session: this.session!.value,
+          session: token,
           op,
         },
         timeout,
       );
     } catch (e) {
-      if (e instanceof FeedError && e.status === 401) this.session = undefined;
+      // A home restart invalidates the in-memory session. Reauthenticate
+      // once on a definite pre-operation refusal. Never replay an ambiguous
+      // write, or fall through to local generation on stale preferences.
+      if (e instanceof FeedError && e.status === 401) {
+        if (this.session?.value === token) this.session = undefined;
+        if (renew) return this.call<T>(op, timeout, false);
+      }
       throw e;
     }
   }

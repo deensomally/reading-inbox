@@ -44,10 +44,13 @@ export async function verifyWorkerUpdate(
     // Open the address printed by the real launcher. The legacy worker still
     // controls the reading tab; the test never unregisters or updates it.
     await inbox.goto(site.url + readerLaunchPath);
+    await inbox.getByRole("button", { name: "Search and filter" }).click();
     await expect(inbox.getByRole("searchbox")).toBeVisible();
+    await inbox.getByRole("button", { name: "Open menu" }).click();
     await expect(
       inbox.getByRole("button", { name: "Manage subscriptions" }),
     ).toBeVisible();
+    await inbox.getByRole("button", { name: "Close dialog" }).click();
     const current = await bundle(inbox);
     expect(current).not.toBe(old);
     await expect(inbox.locator("html")).toHaveCSS("color-scheme", "dark");
@@ -60,7 +63,11 @@ export async function verifyWorkerUpdate(
     expect(after.retained.blocks).toEqual(before.retained.blocks);
     await context.setOffline(true);
     await inbox.reload();
+    await inbox.getByRole("button", { name: "Search and filter" }).click();
     await expect(inbox.getByRole("searchbox")).toBeVisible();
+    await inbox
+      .getByRole("button", { name: "Actions for " + debianReview.title + "" })
+      .click();
     await inbox
       .getByRole("link", { name: "Read original of " + debianReview.title })
       .click();
@@ -87,13 +94,56 @@ export async function verifyWorkerUpdate(
     await expect(update).toHaveCount(0);
     await expect(inbox.locator(".original-body p")).toHaveCount(5);
     await inbox.getByRole("button", { name: "Back to list" }).click();
+    // The prompt is outside the feed. Its visibility alone does not mean
+    // that Back has finished restoring the article and its focus.
+    await expect(inbox.locator(".feed-entry .row-link").first()).toBeFocused();
     await expect(update).toBeVisible();
-    await update.click();
+    await expect(update).toBeInViewport();
+    // Activation and cache cleanup finish before the app reloads. Observe
+    // that navigation explicitly so we never sample the outgoing document.
+    const list = inbox.url();
+    const touch = await inbox.evaluate(() => navigator.maxTouchPoints > 0);
+    const waiting = await reader.evaluateHandle(
+      async () => (await navigator.serviceWorker.ready).waiting,
+    );
+    expect(await waiting.evaluate((worker) => worker?.state)).toBe("installed");
+    try {
+      await Promise.all([
+        inbox.waitForEvent("load"),
+        touch ? update.tap() : update.click(),
+        // Distinguish a missed tap (the idle button remains) from an
+        // interrupted activation (button disabled or an error reported).
+        expect(update).toHaveCount(0),
+      ]);
+      expect(await waiting.evaluate((worker) => worker?.state)).toBe(
+        "activated",
+      );
+    } catch (error) {
+      // Only report lifecycle details. Never print a page URL or reading data.
+      console.error("Worker update", {
+        touch,
+        state: await waiting.evaluate((worker) => worker?.state),
+        prompt: await inbox.locator(".app-update").allTextContents(),
+        online: await inbox.evaluate(() => navigator.onLine),
+      });
+      throw error;
+    } finally {
+      await waiting.dispose();
+    }
+    await expect(inbox).toHaveURL(list);
+    expect(
+      await inbox.evaluate(() => {
+        const [entry] = performance.getEntriesByType("navigation");
+        return (entry as PerformanceNavigationTiming).type;
+      }),
+    ).toBe("reload");
     await expect.poll(() => bundle(inbox)).toBe(old);
     await expect(
       inbox.getByRole("button", { name: "Manage subscriptions" }),
     ).toBeVisible();
     expect((await browserLibrary(inbox)).device).toBe(before.device);
+    await expect(reader).toHaveURL(entry);
+    await expect(body.locator("p")).toHaveCount(5);
   } finally {
     await context.setOffline(false);
     await inbox.close();

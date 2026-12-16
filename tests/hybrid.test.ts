@@ -3,6 +3,13 @@ import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  defaultDepths,
+  setDepth,
+  type OptionalDepth,
+} from "../shared/reading-preferences.ts";
+import { essenceInventory } from "../service/essence-inventory.ts";
+import { preparationDefaults } from "../shared/preparation.ts";
 import { randomUUID } from "node:crypto";
 import { Catalog } from "../service/catalog.ts";
 import { feedApp } from "../service/app.ts";
@@ -23,7 +30,7 @@ import { localFixture } from "./ai/qwen-fixture.ts";
 import { fixtureFeed, source } from "./ai/terra-fixture.ts";
 import { example, rss, item } from "./feeds/publisher.ts";
 import type { ReadingEdit } from "../shared/reading-sync.ts";
-import type { Download } from "../service/types.ts";
+import { FeedError, type Download } from "../service/types.ts";
 
 const host = "computer.example.ts.net",
   login = "owner@example.org",
@@ -40,9 +47,10 @@ let dir: string,
   now: number;
 let content: string, store: boolean, offline: boolean;
 let interrupt: ((wire: Wire) => boolean) | undefined;
+let failBefore: typeof interrupt;
 let packets: string[];
 async function transmit(wire: Wire) {
-  if (offline) throw Error("Disconnected");
+  if (offline || failBefore?.(wire)) throw Error("Disconnected");
   const res = await home.app.inject({
     method: "POST",
     url: "/api/peer",
@@ -50,6 +58,10 @@ async function transmit(wire: Wire) {
     payload: wire,
   });
   packets.push(JSON.stringify(wire) + res.body);
+  // Match privateTransport's authentication boundary, including when
+  // the home process restarted but the laptop still holds a session.
+  if (res.statusCode === 401)
+    throw new FeedError("unpaired_replica", "Reauthenticate.", 401);
   if (res.statusCode !== 200)
     throw Error("Refused " + res.statusCode + " " + res.body);
   if (interrupt?.(wire)) throw Error("Interrupted after server commit");
@@ -156,6 +168,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "rb-three-"));
   now = Date.UTC(2026, 11, 13);
   packets = [];
+  failBefore = undefined;
   interrupt = undefined;
   offline = false;
   content = fixtureFeed();
@@ -570,6 +583,22 @@ it("queues genuine offline discoveries at home after cache exchange and never re
   await laptop.poller.subscribe(owner, example);
   offline = false;
   await sync();
+  now += 120001;
+  await queue.tick();
+  expect(home.mock.calls).toEqual([]);
+  expect(home.db.arrivals.origin(home.a().id)).toEqual({
+    initial: true,
+    fresh: false,
+  });
+  offline = true;
+  now += 3600000;
+  content = fixtureFeed("Revised inlet report", [
+    ...source,
+    "The harbour is scheduled for another survey.",
+  ]);
+  await laptop.rep.refresh(laptop.a().feedId);
+  offline = false;
+  await sync();
   await queue.tick();
   expect(home.mock.calls).toEqual([]);
   now += 120001;
@@ -685,4 +714,384 @@ it("does not allow an offline revision to undo a storage ban and keeps browser p
       })
     ).statusCode,
   ).toBe(200);
+}, 30000);
+it("forwards bounded laptop demand to home without a second worker, then replicates a reviewed Essence", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  const prep = home.rep.preparation!;
+  prep.configure(owner, { ...preparationDefaults, history: true });
+  const a = laptop.a();
+  const message = {
+    view: randomUUID(),
+    extend: false,
+    editions: [{ id: a.id, revision: a.revision }],
+  };
+  const request = (payload: object) =>
+    laptop.app.inject({
+      method: "POST",
+      url: "/api/preparation/window",
+      headers: laptop.admin,
+      payload,
+    });
+  expect(
+    (
+      await laptop.app.inject({
+        headers: laptop.admin,
+        url: "/api/preparation/window",
+      })
+    ).json(),
+  ).toMatchObject({ active: true, initial: 50, batch: 25 });
+  expect(
+    (
+      await laptop.app.inject({
+        method: "POST",
+        headers: laptop.admin,
+        url: "/api/preparation",
+        payload: {
+          options: preparationDefaults,
+          expected: preparationDefaults,
+        },
+      })
+    ).statusCode,
+  ).toBe(403);
+  packets = [];
+  expect((await request(message)).json()).toEqual({ positions: [0] });
+  expect(packets.join("")).toContain('"action":"prepare"');
+  expect(packets.join("")).not.toContain(source[0]);
+  // Another paired reader sees the same edition. Both demands share one job.
+  await prep.demand(owner, { ...message, view: randomUUID() });
+  await laptop.rep.preparation!.work();
+  expect(laptop.mock.calls).toEqual([]);
+  await prep.work();
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  await sync();
+  await sync();
+  const previews = await laptop.app.inject({
+    method: "POST",
+    url: "/api/inbox-essences",
+    headers: laptop.admin,
+    payload: { ids: [a.id] },
+  });
+  expect(previews.json()).toMatchObject([
+    {
+      id: a.id,
+      summary: { depth: "essence", evidence: [[1, 2]], revision: a.revision },
+    },
+  ]);
+  expect(
+    (
+      await laptop.app.inject({
+        url: "/api/essence-index",
+        headers: laptop.admin,
+      })
+    ).json().items,
+  ).toEqual(previews.json());
+  expect((await laptop.req("essence", true)).statusCode).toBe(200);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.rep.status().pending).toBe(0);
+  offline = true;
+  await expect(laptop.rep.forwardWindow(message)).rejects.toThrow();
+  expect(laptop.rep.pending()).toBe(0);
+  await laptop.rep.preparation!.work();
+  expect(laptop.mock.calls).toEqual([]);
+  offline = false;
+  await sync();
+  expect(home.mock.calls).toHaveLength(2);
+}, 30000);
+
+it("rejects a delayed browser hint after a laptop withdrawal that has not yet been uploaded", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  const prep = home.rep.preparation!;
+  prep.configure(owner, { ...preparationDefaults, history: true });
+  const old = laptop.a(),
+    message = {
+      view: randomUUID(),
+      extend: false,
+      editions: [{ id: old.id, revision: old.revision }],
+    };
+  expect(await laptop.rep.forwardWindow(message)).toEqual({ positions: [0] });
+  laptop.db.withdrawPeer(old.feedId, "inlet");
+  expect(laptop.a().withdrawn).toBe(true);
+  expect(home.a().withdrawn).toBe(false);
+  expect(await laptop.rep.forwardWindow(message)).toEqual({ positions: [] });
+  await prep.work();
+  expect(home.mock.calls).toEqual([]);
+  expect(laptop.mock.calls).toEqual([]);
+});
+
+function choose(m: typeof home, depth: OptionalDepth, enabled: boolean) {
+  const preferences = m.db.depths;
+  return preferences.exchange(
+    owner,
+    setDepth(preferences.read(owner), depth, enabled),
+  );
+}
+it("merges separate offline depth edits after restart and a lost handshake with no article edits or activation", async () => {
+  await pair();
+  await sync();
+  home.enable();
+  const install = home.ai.settings(owner);
+  offline = true;
+  choose(home, "brief", false);
+  choose(laptop, "understanding", true);
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeTruthy();
+  await laptop.app.close();
+  laptop = machine("laptop");
+  expect(laptop.db.depths.read(owner).understanding.enabled).toBe(true);
+  offline = false;
+  interrupt = (w) => w.action === "exchange" && w.op.action === "head";
+  await laptop.rep.sync();
+  expect(laptop.rep.status().issue).toBeTruthy();
+  interrupt = undefined;
+  await home.app.close();
+  home = machine("home");
+  await sync();
+  await sync();
+  const desired = {
+    brief: { enabled: false, clock: 1 },
+    understanding: { enabled: true, clock: 1 },
+  };
+  expect(home.db.depths.read(owner)).toEqual(desired);
+  expect(laptop.db.depths.read(owner)).toEqual(desired);
+  expect(home.db.depths.read("other")).toEqual(defaultDepths);
+  expect(home.ai.settings(owner)).toEqual(install);
+  expect(laptop.ai.settings(owner).enabled).toBe(false);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.mock.calls).toEqual([]);
+  choose(laptop, "brief", true);
+  choose(home, "understanding", false);
+  await sync();
+  expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+  expect(home.db.depths.read(owner)).toEqual({
+    brief: { enabled: true, clock: 2 },
+    understanding: { enabled: false, clock: 2 },
+  });
+}, 30000);
+
+it.each(["disabled", "changed interval", "lost reply"])(
+  "checks the laptop request clock with home before inference (%s)",
+  async (scenario) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    laptop.enable();
+    choose(home, "brief", false);
+    if (scenario === "changed interval") choose(home, "brief", true);
+    if (scenario === "lost reply")
+      interrupt = (w) => w.action === "exchange" && w.op.action === "claim";
+    const refused = await laptop.req("brief");
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe("depth_disabled");
+    expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+    expect(laptop.mock.calls).toEqual([]);
+    expect(home.mock.calls).toEqual([]);
+  },
+  30000,
+);
+
+it("cancels in-flight laptop generation and permits a new explicit request after re-enabling without waiting for an old claim", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  laptop.mock.data.change = () => {
+    choose(laptop, "brief", false);
+  };
+  expect((await laptop.req("brief")).json().error).toBe("depth_disabled");
+  expect(laptop.mock.calls).toEqual(["brief"]);
+  await sync();
+  expect((await home.req("brief")).json().error).toBe("depth_disabled");
+  choose(home, "brief", true);
+  await sync();
+  expect((await home.req("brief")).statusCode).toBe(200);
+  expect((await laptop.req("brief")).statusCode).toBe(200);
+  expect(home.mock.calls).toEqual(["brief", "review"]);
+  expect(laptop.mock.calls).toEqual(["brief"]);
+}, 30000);
+
+const issues = (count: number, start = 0) =>
+  rss(
+    Array.from({ length: count }, (_, i) => {
+      const n = start + i;
+      return (
+        "<item><guid>issue-" +
+        n +
+        "</guid><title>Inlet " +
+        n +
+        "</title><link>/issue-" +
+        n +
+        "</link><description><![CDATA[<p>" +
+        source.join("</p><p>") +
+        "</p><p>Station " +
+        n +
+        "</p>]]></description></item>"
+      );
+    }).join(""),
+  );
+it.each([1, 2])(
+  "an interrupted laptop subscription before article page %i stays historical across home restart, poll and retry",
+  async (page) => {
+    home.enable();
+    await pair();
+    content = issues(43);
+    await laptop.poller.subscribe(owner, example);
+    let sent = 0;
+    failBefore = (w) =>
+      w.action === "exchange" &&
+      w.op.action === "push" &&
+      w.op.topic === "article" &&
+      ++sent === page;
+    await laptop.rep.sync();
+    expect(laptop.rep.status().issue).toBeTruthy();
+    expect(home.db.articles(owner, 100).items).toHaveLength((page - 1) * 40);
+    failBefore = undefined;
+    await home.app.close();
+    home = machine("home");
+    const poll = async () => {
+      now += 3600000;
+      await home.poller.refresh(owner, home.db.find(owner, example)!.id);
+    };
+    await poll();
+    await sync();
+    await sync();
+    now += 120001;
+    const queue = new EssenceQueue(home.db, home.ai, () => now);
+    await queue.tick();
+    const inventory = await essenceInventory(home.db.db, owner, now);
+    expect(inventory.status).toMatchObject({
+      total: 43,
+      eligible: 43,
+      queued: 0,
+    });
+    expect(inventory.arrivals.excludedInitial).toBe(43);
+    expect(home.mock.calls).toEqual([]);
+    content = issues(44);
+    await poll();
+    await queue.tick();
+    expect(home.mock.calls).toEqual(["essence", "review"]);
+  },
+  30000,
+);
+
+it.each([true, false])(
+  "does not use unrelated article counts to end a reactivation snapshot (cooldown %s)",
+  async (cooldown) => {
+    home.enable();
+    content = issues(5);
+    const f = await home.poller.subscribe(owner, example);
+    home.db.unsubscribe(owner, f.subscription.id);
+    await pair();
+    if (!cooldown) {
+      failBefore = (w) =>
+        w.action === "exchange" &&
+        w.op.action === "pull" &&
+        w.op.topic === "article";
+      await laptop.rep.sync();
+      expect(laptop.rep.status().issue).toBeTruthy();
+      failBefore = undefined;
+      now += 3600000;
+    } else await sync();
+    content = issues(2, 5);
+    const reactivated = await laptop.poller.subscribe(owner, example);
+    if (cooldown) {
+      expect(reactivated.status).toBe("cooldown");
+      await sync();
+      now += 3600000;
+      await laptop.poller.refresh(owner, laptop.db.find(owner, example)!.id);
+    }
+    failBefore = (w) =>
+      w.action === "exchange" &&
+      w.op.action === "push" &&
+      w.op.topic === "article";
+    await laptop.rep.sync();
+    expect(laptop.rep.status().issue).toBeTruthy();
+    failBefore = undefined;
+    now += 3600000;
+    await home.poller.refresh(owner, f.subscription.id);
+    await sync();
+    now += 120001;
+    const queue = new EssenceQueue(home.db, home.ai, () => now);
+    await queue.tick();
+    expect(home.mock.calls).toEqual([]);
+    expect(
+      (await essenceInventory(home.db.db, owner, now)).arrivals.excludedInitial,
+    ).toBe(7);
+    content = issues(3, 5);
+    now += 3600000;
+    await home.poller.refresh(owner, f.subscription.id);
+    await queue.tick();
+    expect(home.mock.calls).toEqual(["essence", "review"]);
+  },
+  30000,
+);
+
+it.each([true, false])(
+  "losing the claim acknowledgement reuses a home reading or renews the same claim (cached %s)",
+  async (cached) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    home.enable();
+    laptop.enable();
+    if (cached) expect((await home.req("brief")).statusCode).toBe(200);
+    for (const machine of [laptop, home]) {
+      choose(machine, "brief", false);
+      choose(machine, "brief", true);
+    }
+    let dropped = false;
+    interrupt = (w) => {
+      if (!dropped && w.action === "exchange" && w.op.action === "claim")
+        return (dropped = true);
+      return false;
+    };
+    expect((await laptop.req("brief")).statusCode).toBe(200);
+    expect(dropped).toBe(true);
+    expect(laptop.mock.calls).toEqual(cached ? [] : ["brief", "review"]);
+    expect(home.mock.calls).toEqual(cached ? ["brief", "review"] : []);
+  },
+  30000,
+);
+
+it("a separate profile cannot start a configured laptop's exchange by changing reading depths", async () => {
+  await pair();
+  await sync();
+  const count = packets.length;
+  const res = await laptop.app.inject({
+    method: "POST",
+    url: "/api/reading-depths",
+    headers: { authorization: "Bearer " + laptop.db.credential("other") },
+    payload: setDepth(defaultDepths, "understanding", true),
+  });
+  expect(res.statusCode).toBe(200);
+  expect(laptop.db.depths.read("other").understanding.enabled).toBe(true);
+  expect(laptop.rep.status().syncing).toBe(false);
+  expect(packets).toHaveLength(count);
+  expect(home.db.depths.read(owner)).toEqual(defaultDepths);
+}, 30000);
+
+it("checks a changed home preference after a lost handshake for a new unsynchronised laptop edition", async () => {
+  await pair();
+  await sync();
+  laptop.enable();
+  await laptop.poller.subscribe(owner, example);
+  expect(home.db.articles(owner, 1).items).toHaveLength(0);
+  choose(home, "brief", false);
+  let heads = 0;
+  interrupt = (w) =>
+    w.action === "exchange" && w.op.action === "head" && ++heads === 1;
+  const result = await laptop.req("brief");
+  expect(heads).toBe(2);
+  expect(result.json().error).toBe("depth_disabled");
+  expect(laptop.db.depths.read(owner)).toEqual(home.db.depths.read(owner));
+  expect(laptop.mock.calls).toEqual([]);
+  expect(home.mock.calls).toEqual([]);
 }, 30000);

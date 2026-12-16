@@ -1,14 +1,226 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { BrowserSession } from "./connection";
 import type { Library } from "./store";
-import type { Row } from "./search";
-import type { StageSummary } from "../../shared/summary";
+import type { Row, SearchCatalog } from "./search";
+import {
+  betaEngine,
+  qwenEngine,
+  qwenEssenceEngine,
+  type StageSummary,
+} from "../../shared/summary";
 import { displayableSummary } from "../../shared/edition";
 import type { Coverage } from "../../shared/summary";
 
 import { depthKey, rememberSummary } from "./summary-cache";
 export { depthKey } from "./summary-cache";
+
+import {
+  acceptSnapshots,
+  readingRequest,
+  type Snapshot,
+} from "./summary-order";
+type Delivered = { id: string; summary: StageSummary };
+type Received = Delivered & { snapshot: Snapshot };
+
+// Keep the simulation cache available in its own mode. A legacy simulated
+// preview never counts as an accepted reading on a personal reader.
+const reviewedEngines = new Set([qwenEssenceEngine, qwenEngine, betaEngine]);
+function inMode(s: StageSummary | undefined, personal: boolean) {
+  return !personal || (!!s && reviewedEngines.has(s.engine));
+}
+async function receive(
+  library: Library,
+  values: Received[],
+  ids: Map<string, string>,
+) {
+  if (!values.length) return true;
+  return library.transaction(
+    "rw",
+    library.articleList,
+    library.summaries,
+    library.meta,
+    async () => {
+      const mapped = values.flatMap(({ id, summary, snapshot }) => {
+        const local = ids.get(id);
+        return local ? [{ local, id, summary, snapshot }] : [];
+      });
+      const [rows, previous] = await Promise.all([
+        library.articleList.bulkGet(mapped.map((m) => m.local)),
+        library.summaries.bulkGet(
+          mapped.map((m) => depthKey(m.local, "essence")),
+        ),
+      ]);
+      const valid = mapped.flatMap(({ local, id, summary, snapshot }, i) => {
+        const row = rows[i];
+        return row?.summarySource === id &&
+          row.summaryRevision &&
+          row.editionCoverage &&
+          displayableSummary(
+            summary,
+            row.summaryRevision,
+            row.editionCoverage,
+            "essence",
+          )
+          ? [
+              {
+                local,
+                summary,
+                key: depthKey(local, "essence"),
+                snapshot,
+                previous: previous[i]?.summary,
+              },
+            ]
+          : [];
+      });
+      const { accepted, retry } = await acceptSnapshots(library, valid);
+      for (const [i, { local, summary, previous }] of valid.entries()) {
+        if (!accepted[i]) continue;
+        // Two disconnected readers may have generated different accepted
+        // readings on the same engine. Follow the service's reconciled winner.
+        if (JSON.stringify(previous) !== JSON.stringify(summary))
+          await rememberSummary(library, local, summary);
+      }
+      return !retry;
+    },
+  );
+}
+
+// The normal feed never scans the library for summaries. On explicit filter,
+// start with current local pointers and also retrieve the service's already
+// accepted results (including those outside any loaded page). No generation.
+export function useEssenceFilter(
+  library: Library,
+  session: BrowserSession | undefined,
+  catalog: SearchCatalog | undefined,
+  enabled: boolean,
+  offline: boolean,
+  personal: boolean,
+) {
+  const pointers = useLiveQuery(async () => {
+    if (!enabled) return;
+    const entries = await library.summaries
+      .where("key")
+      .startsWith('["last-summary",')
+      .toArray();
+    return entries.flatMap((e) => {
+      const s = e.summary;
+      if (
+        s?.depth !== "essence" ||
+        !inMode(s, personal) ||
+        e.key !== depthKey(e.articleId, "essence") ||
+        !displayableSummary(s, s.revision, s.coverage, "essence")
+      )
+        return [];
+      return [{ id: e.articleId, revision: s.revision, coverage: s.coverage }];
+    });
+  }, [enabled, library, personal]);
+  const cursor = useRef<
+    | { session: BrowserSession; value: string; editions: Map<string, string> }
+    | undefined
+  >(undefined);
+  // The cursor has meaning only for this browser's current id/revision
+  // mapping. A delayed delivery or a restored collector can remap an id.
+  const sources = useMemo(() => {
+    if (!enabled || !catalog) return;
+    const ids = new Map<string, string>(),
+      editions = new Map<string, string>();
+    for (const { a } of catalog.rows.values())
+      if (a.summarySource && a.summaryRevision) {
+        ids.set(a.summarySource, a.id);
+        editions.set(a.id, a.summarySource + "/" + a.summaryRevision);
+      }
+    return { ids, editions };
+  }, [enabled, catalog]);
+  useEffect(() => {
+    if (!sources || !session || offline) return;
+    const { ids, editions } = sources;
+    const prior = cursor.current;
+    let since =
+      prior &&
+      prior.session === session &&
+      prior.editions.size === editions.size
+        ? prior.value
+        : "";
+    if (since)
+      for (const [id, key] of editions)
+        if (prior?.editions.get(id) !== key) {
+          since = "";
+          break;
+        }
+    let cancel = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      let current = true;
+      try {
+        if (document.visibilityState !== "visible") return;
+        let after = "",
+          high = "";
+        const buffer: Received[] = [];
+        while (!cancel) {
+          const params = new URLSearchParams();
+          if (after) params.set("after", after);
+          if (since) params.set("since", since);
+          const { value: data, snapshot } = await readingRequest<{
+            items: Delivered[];
+            after?: string;
+            cursor?: string;
+          }>(
+            library,
+            session!,
+            "essence-index" + (params.size ? "?" + params : ""),
+          );
+          // Advance only after every page was committed. Changes during
+          // pagination will be included on the next delta pass.
+          if (!after) high = data.cursor ?? "";
+          if (cancel) return;
+          buffer.push(...data.items.map((item) => ({ ...item, snapshot })));
+          // Bound both memory and invalidations of the full filter during
+          // the first retrieval. Show the first page as soon as it arrives.
+          if (!after || buffer.length >= 512) {
+            current = await receive(library, buffer.splice(0), ids);
+            if (!current) return;
+          }
+          if (!data.after || data.after <= after) break;
+          after = data.after;
+        }
+        if (!cancel) current = await receive(library, buffer, ids);
+        if (!cancel && current && high) {
+          since = high;
+          cursor.current = { session: session!, value: high, editions };
+        }
+      } catch {
+        /* Offline or a service being upgraded. Keep the local filter usable. */
+      } finally {
+        if (!cancel)
+          timer = setTimeout(refresh, !current ? 400 : since ? 8000 : 60000);
+      }
+    }
+    timer = setTimeout(refresh, 400);
+    return () => {
+      cancel = true;
+      clearTimeout(timer);
+    };
+  }, [sources, offline, session, library]);
+  return useMemo(() => {
+    if (!enabled || !catalog) return catalog;
+    const essence = new Set<string>();
+    for (const entry of pointers ?? []) {
+      const a = catalog.rows.get(entry.id)?.a;
+      if (
+        a?.summarySource &&
+        a.summaryRevision === entry.revision &&
+        a.editionCoverage === entry.coverage
+      )
+        essence.add(entry.id);
+    }
+    return {
+      ...catalog,
+      essenceReady: pointers !== undefined,
+      status: { ...catalog.status, essence },
+    };
+  }, [enabled, catalog, pointers]);
+}
 
 // Only fetch completed summaries for the displayed result page. A slow service
 // never holds up the metadata query, first paint, keyboard navigation or Back.
@@ -17,6 +229,7 @@ export function useInboxEssences(
   session: BrowserSession | undefined,
   rows: Row[],
   offline: boolean,
+  personal: boolean,
 ) {
   const page = JSON.stringify(
     rows.flatMap(({ a }) =>
@@ -32,6 +245,7 @@ export function useInboxEssences(
     );
     return new Map(
       entries.flatMap((entry, i) =>
+        inMode(entry?.summary, personal) &&
         displayableSummary(
           entry?.summary,
           refs[i][2],
@@ -42,65 +256,50 @@ export function useInboxEssences(
           : [],
       ),
     );
-  }, [library, page]);
+  }, [library, page, personal]);
   useEffect(() => {
     if (!session || offline || page === "[]") return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    const received = new Map<string, number>();
+    let emptyChecks = 0;
     async function refresh() {
+      let complete = false;
       try {
         if (document.visibilityState !== "visible") return;
-        const refs = JSON.parse(page) as string[][];
+        const refs = (JSON.parse(page) as string[][]).filter(
+          ([, id]) => (received.get(id) ?? 0) <= Date.now(),
+        );
+        let available = 0;
         for (let i = 0; active && i < refs.length; i += 64) {
           const batch = refs.slice(i, i + 64);
-          const values = await session!.request<
-            { id: string; summary: StageSummary }[]
-          >("inbox-essences", "POST", { ids: batch.map((r) => r[1]) });
-          if (!active) return;
-          await library.transaction(
-            "rw",
-            library.articleList,
-            library.summaries,
-            async () => {
-              for (const { id, summary } of values) {
-                const ref = batch.find((r) => r[1] === id);
-                if (
-                  !ref ||
-                  !displayableSummary(
-                    summary,
-                    ref[2],
-                    ref[3] as Coverage,
-                    "essence",
-                  )
-                )
-                  continue;
-                const key = depthKey(ref[0], "essence");
-                const old = (await library.summaries.get(key))?.summary;
-                if (
-                  displayableSummary(
-                    old,
-                    ref[2],
-                    ref[3] as Coverage,
-                    "essence",
-                  ) &&
-                  old.engine === summary.engine
-                )
-                  continue;
-                const current = await library.articleList.get(ref[0]);
-                if (
-                  current?.summaryRevision === summary.revision &&
-                  current.editionCoverage === summary.coverage &&
-                  current.summarySource === id
-                )
-                  await rememberSummary(library, ref[0], summary);
-              }
-            },
+          const { value: values, snapshot } = await readingRequest<Delivered[]>(
+            library,
+            session!,
+            "inbox-essences",
+            { ids: batch.map((r) => r[1]) },
           );
+          if (!active) return;
+          const current = await receive(
+            library,
+            values.map((item) => ({ ...item, snapshot })),
+            new Map(batch.map(([local, source]) => [source, local])),
+          );
+          if (current) {
+            available += values.length;
+            for (const { id } of values) received.set(id, Date.now() + 60000);
+          }
         }
+        complete = available === refs.length;
+        emptyChecks = available ? 0 : Math.min(4, emptyChecks + 1);
       } catch {
         /* A disconnected service leaves already delivered previews usable. */
       } finally {
-        if (active) timer = setTimeout(refresh, 4000);
+        if (active)
+          timer = setTimeout(
+            refresh,
+            complete ? 60000 : emptyChecks >= 4 ? 12000 : 4000,
+          );
       }
     }
     timer = setTimeout(refresh, 180);

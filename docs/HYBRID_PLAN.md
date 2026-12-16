@@ -1,5 +1,7 @@
 # Hybrid library · deployment handover
 
+**Upgrading already paired installations** · Start with the [Milestone 10 upgrade checklist](READING_FIRST_WINDOWS.md). Keep existing roles, addresses and pairings. Skip new-device enrolment, new model timing and shortcut creation when upgrading.
+
 This review builds on [PR #17](https://github.com/deensomally/reading-inbox/pull/17). Deploy **only after owner approval** using the same approved hybrid commit on both computers. Use a temporary installation with fictional data for the first end-to-end rehearsal. The existing single-reader and [remote browser](PRIVATE_DEVICES.md) modes remain available.
 
 | Device          | Daily address                                                  | Responsibility                                                                                |
@@ -60,7 +62,7 @@ This review builds on [PR #17](https://github.com/deensomally/reading-inbox/pull
 
 2. In another laptop terminal, run `npm.cmd run feeds -- hybrid-join`. Enter the home installation code at the private prompt. Use `npm.cmd run feeds -- hybrid-status` until paired, no issue, no pending items, sync finished and the last exchange time populated. Leave both services running for the initial paged transfer. A failed transfer retries without clearing local state.
 3. Run `npm.cmd run feeds -- pair` **on the laptop**. Open `http://localhost:5173/api/open.html` on the laptop, choose **Connect browser** and enter this new browser code. Check deliveries. Confirm subscriptions, folder paths, archived articles, originals, earlier readings and supporting references. Allow the first browser collection and service worker install to finish.
-4. In **Manage subscriptions → AI summary settings** opt into local Qwen separately on the laptop after compatibility checks. Laptop generation is on demand. Opening the remote bookmark uses the home settings. **Sync with home** flushes browser edits, contacts home and collects again. During an outage use the local bookmark. If the laptop has internet, refresh a public feed manually. With no internet the local service supports search, retained articles and eligible on-demand reading. If the service itself stops, only material already cached by the browser remains available.
+4. In **Menu → AI settings** opt into local Qwen separately on the laptop after compatibility checks. Laptop generation is on demand. Opening the remote bookmark uses the home settings. **Sync with home** flushes browser edits, contacts home and collects again. During an outage use the local bookmark. If the laptop has internet, refresh a public feed manually. With no internet the local service supports search, retained articles and eligible on-demand reading. If the service itself stops, only material already cached by the browser remains available.
 5. For the second bookmark, issue `npm.cmd run feeds -- pair-laptop` **on home**. Open `https://your-pc.your-tailnet.ts.net/api/open.html` on the laptop. Verify HTTPS, then connect the browser using this remote code. Create two desktop shortcuts in the Windows account whose default browser has the paired profile.
 
    ```powershell

@@ -10,9 +10,11 @@ import type { LiveLibrary } from "../data/live-library";
 export function SummarySettings({
   session,
   laptop,
+  expanded,
   library,
 }: {
   session: BrowserSession;
+  expanded?: boolean;
   laptop?: boolean;
   library: LiveLibrary;
 }) {
@@ -56,6 +58,7 @@ export function SummarySettings({
           (agreed || settings.enabled) && { approval: betaPolicy }),
       });
       setSettings(s);
+      if (s.localQwen) window.dispatchEvent(new Event("preparationchange"));
       setAgreed(false);
       setMessage(
         s.localQwen
@@ -78,7 +81,7 @@ export function SummarySettings({
   }
   if (settings?.localQwen)
     return (
-      <details className="discussion">
+      <details className="discussion" open={expanded}>
         <summary>AI summary settings</summary>
         <div>
           <h3>Local Qwen · Experimental</h3>
@@ -91,9 +94,9 @@ export function SummarySettings({
           <p>
             {laptop
               ? "This laptop generates only when you request a reading."
-              : "New permitted deliveries get an Essence in the background."}{" "}
-            Open a headline for Brief or choose Understanding for more detail.
-            Earlier deliveries stay on demand.
+              : "Use Essence preparation to manage new deliveries and reading ahead."}{" "}
+            Choose reading depths in Application settings. Deeper readings are
+            always on demand.
           </p>
           <p>
             No paid requests. Pausing local generation keeps saved readings
@@ -132,7 +135,7 @@ export function SummarySettings({
       </details>
     );
   return (
-    <details className="discussion">
+    <details className="discussion" open={expanded}>
       <summary>AI summary settings</summary>
       <div>
         {settings?.beta ? (
@@ -149,10 +152,10 @@ export function SummarySettings({
               publisher passage or Original.
             </p>
             <p>
-              With paid AI on, new deliveries and revisions get an Essence while
-              the service runs. A new subscription’s first delivery counts too.
-              Older editions stay on demand. Brief and Understanding run when
-              selected on editions with enough distinct detail.
+              With paid AI on, the service prepares Essence for eligible new
+              articles and text revisions. The first batch from a subscription
+              or reactivation stays on demand. Choose optional reading depths in
+              Application settings.
             </p>
             <p>
               Standard API pricing used here is $1 per million input tokens and
@@ -164,8 +167,8 @@ export function SummarySettings({
           </>
         ) : (
           <p>
-            The running feed service prepares inbox Essences, newest articles
-            first. Opening a headline requests Brief.
+            The running feed service prepares eligible new Essences, newest
+            articles first. Choose reading depths in Application settings.
           </p>
         )}
         {settings && (

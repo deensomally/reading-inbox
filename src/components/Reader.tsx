@@ -1,4 +1,8 @@
 import {
+  depthEnabled,
+  type ReadingPreferences,
+} from "../../shared/reading-preferences";
+import {
   betaEngine,
   summaryDepths,
   type Depth,
@@ -50,6 +54,7 @@ import {
 import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 
 interface Props {
+  depths: ReadingPreferences;
   a: Article;
   limitDepth?: Depth;
   sharedReadings?: boolean;
@@ -59,6 +64,7 @@ interface Props {
     stage: Exclude<Stage, "original">,
     offline: boolean,
     intent?: DepthIntent,
+    openedAt?: number,
   ) => Promise<import("../../shared/summary").StageSummary>;
   offline: boolean;
   checkOriginal?: (id: string) => Promise<OriginalCheck | undefined>;
@@ -95,9 +101,10 @@ export function DepthMark({ n }: { n: number }) {
 }
 export function Reader({
   a: current,
+  depths,
   sharedReadings,
   limitDepth,
-  intent,
+  intent: routeIntent,
   liveSummary,
   offline,
   checkOriginal,
@@ -127,6 +134,16 @@ export function Reader({
   const a = hold ? edition : current,
     live = !!a.library;
   const publisherMode = live && publisherPassagesOnly;
+  // The reader is keyed by article and stage. Keep the interval of that
+  // navigation across asynchronous original checks and session renewal.
+  const clock =
+    stage === "brief" || stage === "understanding"
+      ? depths[stage].clock
+      : undefined;
+  const [openedAt] = useState(clock);
+  // If a device reconnects after a complete off/on interval, reopen only
+  // a valid cache. A new generation requires fresh navigation.
+  const intent = openedAt === clock ? routeIntent : "cached";
   const [response, setResult] = useState<Result>();
   const result =
     response?.articleId === a.id &&
@@ -191,16 +208,17 @@ export function Reader({
     (publisherMode || preparing || (result && "error" in result))
       ? verbatimPassage(a)
       : undefined;
+  const available = stages.filter((s) => depthEnabled(depths, s));
   const readingOptions: readonly Stage[] = publisherMode
     ? ["brief", "original"]
     : limitDepth
-      ? stages.filter(
+      ? available.filter(
           (s) =>
             s === "original" ||
             summaryDepths.indexOf(s) <= summaryDepths.indexOf(limitDepth) ||
             s === stage,
         )
-      : stages;
+      : available;
   // A fresh laptop does not know about cached depths beyond this edition's
   // recommended path. The cache-only intent cannot dispatch generation.
   useEffect(() => {
@@ -218,12 +236,21 @@ export function Reader({
     for (const d of summaryDepths.slice(
       summaryDepths.indexOf(limitDepth) + 1,
     )) {
-      if (d !== stage)
+      if (d !== stage && depthEnabled(depths, d))
         void liveSummary(a, d, false, "cached").catch(() => {
           /* No prior reading for this depth. */
         });
     }
-  }, [sharedReadings, liveSummary, a, limitDepth, stage, offline, allowed]);
+  }, [
+    sharedReadings,
+    liveSummary,
+    a,
+    limitDepth,
+    stage,
+    offline,
+    allowed,
+    depths,
+  ]);
   const olderDepths = useLiveQuery(async () => {
     if (
       !stage ||
@@ -251,11 +278,12 @@ export function Reader({
         ),
     );
   }, [db, a, limitDepth, allowed, stage]);
+  const older = olderDepths?.filter((d) => depthEnabled(depths, d));
   const activeOption = publisherMode && !original ? "brief" : stage;
   const optionName = (s: Stage) =>
     publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
   const index = stage ? readingOptions.indexOf(stage) : -1;
-  const next = stage && stages[stages.indexOf(stage) + 1];
+  const next = stage && available[available.indexOf(stage) + 1];
   const extra =
     !!limitDepth &&
     !!next &&
@@ -268,17 +296,19 @@ export function Reader({
   useEffect(() => {
     if (!stage) return;
     let active = true;
-    void db.markRead(a.id, "opened");
+    const redirected = live && stage === "essence" && intent === "cached";
+    if (!redirected) void db.markRead(a.id, "opened");
     if (original || !allowed || publisherMode) {
-      void db.viewed(
-        a.id,
-        stage,
-        original && allowed && a.coverage === "complete",
-      );
+      if (!redirected)
+        void db.viewed(
+          a.id,
+          stage,
+          original && allowed && a.coverage === "complete",
+        );
     } else {
       const work = live
         ? liveSummary
-          ? liveSummary(a, stage, offline, intent)
+          ? liveSummary(a, stage, offline, intent, clock)
           : Promise.reject(Error("Reconnect to the feed service."))
         : requestSummary(a, stage).then((paragraphs) => ({ paragraphs }));
       void work
@@ -291,7 +321,7 @@ export function Reader({
               articleId: a.id,
               coverage: a.coverage,
             });
-            void db.viewed(a.id, stage, true);
+            if (!redirected) void db.viewed(a.id, stage, true);
           }
         })
         .catch((e: unknown) => {
@@ -320,6 +350,7 @@ export function Reader({
     attempt,
     live,
     liveSummary,
+    clock,
     offline,
     db,
     publisherMode,
@@ -554,6 +585,12 @@ export function Reader({
                 </>
               )}
               <span>{dateLabel(a, true)}</span>
+              {live && offline && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="offline">Offline</span>
+                </>
+              )}
             </div>
           </header>
           {hold && (
@@ -635,25 +672,33 @@ export function Reader({
                   </button>
                 ))}
               </nav>
-              {limitDepth && limitDepth !== "understanding" && (
-                <div className="depth-note">
-                  <p>{depthExplanation[limitDepth]}</p>
-                  {!!olderDepths?.length && (
-                    <details>
-                      <summary>Previously cached depths</summary>
-                      {olderDepths.map((d) => (
-                        <button
-                          key={d}
-                          className="text-action"
-                          onClick={() => onStage(d, "cached")}
-                        >
-                          Read cached {stageInfo[d][0]}
-                        </button>
-                      ))}
-                    </details>
-                  )}
-                </div>
-              )}
+              {limitDepth &&
+                limitDepth !== "understanding" &&
+                (limitDepth === "essence"
+                  ? available.length > 2
+                  : depths.understanding.enabled) && (
+                  <div className="depth-note">
+                    <p>
+                      {limitDepth === "brief" && !depths.brief.enabled
+                        ? "This edition has limited supporting detail. A deeper reading may have little to add."
+                        : depthExplanation[limitDepth]}
+                    </p>
+                    {!!older?.length && (
+                      <details>
+                        <summary>Previously cached depths</summary>
+                        {older.map((d) => (
+                          <button
+                            key={d}
+                            className="text-action"
+                            onClick={() => onStage(d, "cached")}
+                          >
+                            Read cached {stageInfo[d][0]}
+                          </button>
+                        ))}
+                      </details>
+                    )}
+                  </div>
+                )}
               <section
                 className={
                   "stage-content" + (original ? " source-content" : "")
@@ -768,11 +813,9 @@ export function Reader({
                   </>
                 ) : original ? (
                   <>
-                    {live &&
-                      (a.coverage === "unverified" ||
-                        a.coverage === "excerpt") && (
-                        <p className="notice">{a.reason}</p>
-                      )}
+                    {live && a.coverage === "unverified" && (
+                      <p className="notice">{a.reason}</p>
+                    )}
                     <ArticleBody a={a} />
                     {live && a.license && (
                       <details className="discussion">
@@ -875,6 +918,24 @@ export function Reader({
                         <p>{result.error}</p>
                       </>
                     )}
+                    {live &&
+                      stage === "essence" &&
+                      intent === "cached" &&
+                      !offline &&
+                      result &&
+                      "error" in result &&
+                      result.code === "cache_miss" &&
+                      a.permissions.summarise && (
+                        <button
+                          className="text-action"
+                          onClick={() => {
+                            setResult(undefined);
+                            onStage("essence");
+                          }}
+                        >
+                          Prepare Essence
+                        </button>
+                      )}
                     {publisherMode && !passage && (
                       <p>Open Original to read this edition in context.</p>
                     )}
@@ -916,6 +977,7 @@ export function Reader({
                       result &&
                       "error" in result &&
                       ![
+                        "depth_disabled",
                         "unsettled",
                         "invalid_usage",
                         "depth_covered",
@@ -932,9 +994,6 @@ export function Reader({
                           Try again <RotateCcw />
                         </button>
                       )}
-                    {!publisherMode && a.coverage === "excerpt" && (
-                      <PublisherLink a={a} />
-                    )}
                   </div>
                 ) : (
                   <p role="status" className="loading">
@@ -948,7 +1007,7 @@ export function Reader({
                 {!original &&
                   !publisherMode &&
                   next &&
-                  (!limitDepth || next !== "original") && (
+                  (!live || next !== "original") && (
                     <button
                       className={extra ? "secondary" : "primary"}
                       title={"Read " + optionName(next)}
@@ -963,7 +1022,7 @@ export function Reader({
                   <button
                     className={
                       publisherMode ||
-                      (limitDepth && readingOptions[index + 1] === "original")
+                      (live && readingOptions[index + 1] === "original")
                         ? "primary"
                         : "secondary"
                     }

@@ -3,6 +3,8 @@ import { request } from "node:http";
 import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
+import { rss } from "../feeds/publisher.ts";
+import { setReadingDepths } from "../reading/depths.ts";
 import { draft, localFixture } from "../ai/qwen-fixture.ts";
 
 const tailnet = { host: "desk.private-lab.ts.net", login: "owner@example.com" };
@@ -92,7 +94,7 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await route.fulfill(response);
   });
   try {
-    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/journal", { body: rss("") });
     site.publisher.routes.set("/inlet", { status: 503 });
     await pairPage(page, site);
     const setup = await manage(page);
@@ -102,6 +104,9 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await expect(setup.getByText("Local generation is on.")).toBeVisible();
     await setup.getByRole("button", { name: "Close dialog" }).click();
     await addFeed(page, site.testSource, "Field reports");
+    expect(fixture.calls).toEqual([]);
+    await site.deliverJournal(fixtureFeed());
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.locator(".inbox-essence")).toContainText(
       draft.point.text,
       { timeout: 20000 },
@@ -129,10 +134,10 @@ test("two paired browsers share the personal AI beta and sync offline edits over
       .getByRole("dialog")
       .getByRole("button", { name: "Connect browser" })
       .click();
-    await expect(laptop.locator(".row-link [aria-label=Saved]")).toBeVisible({
+    await expect(laptop.locator(".row-link")).toHaveAccessibleName(/Saved/, {
       timeout: 15000,
     });
-    await expect(laptop.locator(".read-state")).toContainText("Skimmed");
+    await expect(laptop.locator(".row-link")).toContainText("Skimmed");
     await expect(laptop.locator(".inbox-essence")).toContainText(
       draft.point.text,
       { timeout: 15000 },
@@ -158,8 +163,21 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await second.setOffline(false);
     await check(laptop);
     await check(page);
-    await expect(page.locator(".row-link [aria-label=Saved]")).toHaveCount(0);
+    await expect(page.locator(".row-link")).not.toHaveAccessibleName(/Saved/);
     await expect(page.locator(".row-link")).toContainText("Inlet report");
+    await setReadingDepths(laptop, false, true);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator(".row-link")).toHaveAttribute("href", /essence$/);
+    await setReadingDepths(page, true, false);
+    await laptop.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(laptop.locator(".row-link")).toHaveAttribute("href", /brief$/);
+    await laptop.locator(".row-link").click();
+    await expect(laptop.locator(".summary-text")).toContainText(
+      draft.meaning.text,
+    );
+    await expect(laptop.locator(".depth-nav")).not.toContainText(
+      "Understanding",
+    );
     expect(fixture.calls).toEqual(["essence", "review", "brief", "review"]);
     expect(site.catalog().db.prepare("SELECT * FROM ai_usage").all()).toEqual(
       [],

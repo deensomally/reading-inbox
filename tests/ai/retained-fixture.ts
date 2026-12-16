@@ -1,3 +1,4 @@
+import { fullDepths } from "../../shared/reading-preferences.ts";
 import { rejects } from "node:assert/strict";
 import { betaPolicy } from "../../shared/summary.ts";
 import { PrivateBeta } from "../../service/private-beta.ts";
@@ -21,6 +22,7 @@ export const lead =
 // transport is simulated. No ledger IDs, source snapshots or approvals are seeded.
 export async function rejectedUnderstanding(c: Catalog) {
   const owner = "local";
+  c.depths.exchange(owner, fullDepths);
   const { id, revision } = c.articles(owner, 1).items[0];
   let first = true;
   const stub = fixtureTransport((w) => {

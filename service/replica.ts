@@ -1,3 +1,15 @@
+import { randomUUID } from "node:crypto";
+import {
+  isPreferences,
+  type ReadingPreferences,
+} from "../shared/reading-preferences.ts";
+import { EssenceEditions, permittedLocally } from "./essence-edition.ts";
+import { validateDemand, type Preparation } from "./preparation.ts";
+import type {
+  Demand,
+  PreparationHint,
+  PreparedWindow,
+} from "../shared/preparation.ts";
 import { topics, type Topic, type Config } from "./replica-log.ts";
 import { Records, requirePeer, uuid, type Item } from "./replica-records.ts";
 import { Link, type Send, type Wire, maxBytes } from "./replica-link.ts";
@@ -8,11 +20,20 @@ import type { LocalQwen } from "./local-qwen.ts";
 import { summaryDepths, type Depth } from "../shared/summary.ts";
 
 export type Operation =
-  | { action: "head" }
+  | { action: "head"; complete?: boolean; depths?: ReadingPreferences }
+  | { action: "window-hint" }
+  | { action: "prepare"; demand: Demand }
   | { action: "pull"; topic: Topic; cursor: number; until: number }
   | { action: "push"; topic: Topic; items: Item[] }
   | { action: "refresh"; id: string }
-  | { action: "claim"; id: string; revision: string; depth: Depth };
+  | {
+      action: "claim";
+      id: string;
+      revision: string;
+      depth: Depth;
+      claimId?: string;
+      depths?: ReadingPreferences;
+    };
 type Page = { items: Item[]; cursor: number };
 type Ack = { seq: number; id: string };
 const pageSize = 40;
@@ -21,10 +42,11 @@ const resource = (topic: Topic) => (topic === "feed" ? "feed" : "article");
 
 export class Replica extends Records {
   readonly link: Link;
+  preparation?: Preparation;
   private timer?: ReturnType<typeof setInterval>;
   private active?: Promise<void>;
   private issue?: string;
-  private claims = new Map<string, number>();
+  private claims = new Map<string, { expires: number; claimId?: string }>();
   private poller: Poller;
   private ai: LocalQwen;
   constructor(
@@ -101,6 +123,16 @@ export class Replica extends Records {
       cursor: items.length === rows.length ? until : items.at(-1)!.seq,
     };
   }
+  // Claims are valid only while the requested stage stays enabled. An
+  // interrupted, cancelled task from before an off/on change cannot block a
+  // fresh explicit request or grant a stale laptop permission to start.
+  private claimKey(id: string, revision: string, depth: Depth) {
+    const clock =
+      depth === "essence"
+        ? 0
+        : this.catalog.depths.read(this.owner)[depth].clock;
+    return [id, revision, depth, clock].join("/");
+  }
   private receive(client: string, topic: Topic, item: Item): Ack {
     const { data, seq } = item;
     requirePeer(
@@ -126,7 +158,7 @@ export class Replica extends Records {
     let echo = topic;
     if (data.kind === "extra") {
       for (const s of data.readings)
-        this.claims.delete(id + "/" + s.revision + "/" + s.depth);
+        this.claims.delete(this.claimKey(id, s.revision, s.depth));
     }
     if (data.kind === "article") {
       const a = this.catalog.article(this.owner, id);
@@ -148,24 +180,107 @@ export class Replica extends Records {
       .run(echo, id);
     return { id, seq };
   }
+  async windowHint() {
+    return this.link.call<PreparationHint>({ action: "window-hint" }, 4000);
+  }
+  async forwardWindow(input: Demand): Promise<PreparedWindow> {
+    validateDemand(input);
+    // Never put a transient reading window in the durable outbox. An old,
+    // disconnected or revoked peer cannot replay yesterday's reading intent.
+    const editions = new EssenceEditions(this.db);
+    const mapped = input.editions.flatMap(({ id, revision }, index) => {
+      const ref = this.remote("article", id);
+      if (!ref.base || ref.base !== revision) return [];
+      // Our browser may still be showing yesterday's delivery while an
+      // offline restriction, withdrawal or replacement awaits upload.
+      const local = editions.get(this.owner, id);
+      if (
+        !local?.active ||
+        local.article.revision !== revision ||
+        !permittedLocally(local.article) ||
+        editions.opened(this.owner, id)
+      )
+        return [];
+      return [{ index, id: ref.id, revision: ref.base }];
+    });
+    const answer = await this.link.call<PreparedWindow>(
+      {
+        action: "prepare",
+        demand: {
+          view: input.view,
+          extend: input.extend,
+          ...(input.replace && { replace: true }),
+          editions: mapped.map(({ id, revision }) => ({ id, revision })),
+        },
+      },
+      5000,
+    );
+    requirePeer(
+      Array.isArray(answer?.positions) &&
+        answer.positions.length <= mapped.length,
+    );
+    return {
+      positions: answer.positions.map((n) => {
+        requirePeer(safe(n) && n < mapped.length);
+        return mapped[n].index;
+      }),
+    };
+  }
   serve(message: Wire) {
     return this.link.accept(message, (op, client) => {
-      if (op.action === "head") return { head: this.head() };
+      if (op.action === "head") {
+        if (op.complete === true) this.catalog.arrivals.peerComplete(client);
+        return {
+          head: this.head(),
+          ...(op.depths !== undefined && {
+            depths: this.catalog.depths.exchange(this.owner, op.depths),
+          }),
+        };
+      }
+      if (op.action === "window-hint" || op.action === "prepare") {
+        const prep = this.preparation;
+        if (!prep || this.laptop)
+          throw new FeedError("unsupported", "Preparation unavailable.", 409);
+        return op.action === "window-hint"
+          ? prep.hint(this.owner)
+          : prep.demand(this.owner, op.demand);
+      }
       if (op.action === "claim") {
-        requirePeer(uuid(op.id) && summaryDepths.includes(op.depth));
+        requirePeer(
+          uuid(op.id) &&
+            summaryDepths.includes(op.depth) &&
+            (!op.claimId || uuid(op.claimId)),
+        );
+        if (op.depth !== "essence") {
+          const depths =
+            op.depths === undefined
+              ? this.catalog.depths.read(this.owner)
+              : this.catalog.depths.exchange(this.owner, op.depths);
+          if (
+            !depths[op.depth].enabled ||
+            (op.depths && op.depths[op.depth].clock !== depths[op.depth].clock)
+          )
+            return { status: "disabled", depths };
+        }
         const article = this.catalog.article(this.owner, op.id);
         if (article.revision !== op.revision) return { status: "changed" };
-        const key = op.id + "/" + op.revision + "/" + op.depth;
+        const key = this.claimKey(op.id, op.revision, op.depth);
+        const existing = this.claims.get(key);
         if (
           this.ai.inUse(this.owner, op.id, op.revision, op.depth) ||
-          (this.claims.get(key) ?? 0) > Date.now()
+          (existing &&
+            existing.expires > Date.now() &&
+            (!op.claimId || existing.claimId !== op.claimId))
         )
           return { status: "busy" };
         if (this.ai.hasSaved(this.owner, op.id, op.revision, op.depth))
           return { status: "cached" };
-        for (const [k, expires] of this.claims)
+        for (const [k, { expires }] of this.claims)
           if (expires <= Date.now()) this.claims.delete(k);
-        this.claims.set(key, Date.now() + 190000);
+        this.claims.set(key, {
+          expires: Date.now() + 190000,
+          claimId: op.claimId,
+        });
         return { status: "granted" };
       }
       if (op.action === "refresh") {
@@ -216,12 +331,26 @@ export class Replica extends Records {
       });
     }
   }
-  private async transfer() {
-    const { head } = await this.link.call<{ head: number }>(
-      { action: "head" },
+  // The two clocks fit in the existing authenticated handshake. They
+  // converge even with an empty library, a lost reply or a restored cursor.
+  private async exchangeHead(complete = false) {
+    const { head, depths } = await this.link.call<{
+      head: number;
+      depths?: ReadingPreferences;
+    }>(
+      {
+        action: "head",
+        complete,
+        depths: this.catalog.depths.read(this.owner),
+      },
       4000,
     );
     requirePeer(safe(head));
+    if (depths !== undefined) this.catalog.depths.exchange(this.owner, depths);
+    return head;
+  }
+  private async transfer() {
+    const head = await this.exchangeHead();
     if (topics.some((t) => (this.read<number>(t) ?? 0) > head))
       throw new FeedError(
         "restore",
@@ -229,8 +358,7 @@ export class Replica extends Records {
         409,
       );
     for (const topic of topics) await this.push(topic);
-    const until = (await this.link.call<{ head: number }>({ action: "head" }))
-      .head;
+    const until = await this.exchangeHead(true);
     requirePeer(safe(until) && until >= head);
     for (const topic of topics) {
       let cursor = this.read<number>(topic) ?? 0;
@@ -268,6 +396,7 @@ export class Replica extends Records {
         cursor = page.cursor;
       }
     }
+    this.catalog.arrivals.peerComplete("home");
     this.write("updated", Date.now());
   }
   rescan() {
@@ -318,23 +447,71 @@ export class Replica extends Records {
       );
     if (!this.laptop) {
       if (
-        (this.claims.get(id + "/" + revision + "/" + depth) ?? 0) > Date.now()
+        (this.claims.get(this.claimKey(id, revision, depth))?.expires ?? 0) >
+        Date.now()
       )
         throw busy();
       return;
     }
     if (!this.link.paired) return;
     const ref = this.remote("article", id);
-    if (!ref.base || ref.base !== revision) return;
-    let result: { status: string };
+    const prefs = this.catalog.depths.read(this.owner);
+    if (ref.base !== revision) {
+      if (depth === "essence") return;
+      // There is no common edition to claim yet. Repeat the idempotent
+      // preference handshake once if its acknowledgement may have been
+      // lost. An actually offline laptop keeps the last local choices.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await this.exchangeHead();
+          break;
+        } catch (error) {
+          if (error instanceof FeedError) {
+            if (error.code !== "unpaired_replica") throw error;
+            break;
+          }
+        }
+      }
+      this.catalog.depths.check(this.owner, depth, prefs[depth].clock);
+      return;
+    }
+    const op: Operation = {
+      action: "claim",
+      id: ref.id,
+      revision,
+      depth,
+      claimId: randomUUID(),
+      ...(depth !== "essence" && { depths: prefs }),
+    };
+    let result: { status: string; depths?: ReadingPreferences };
     try {
-      result = await this.link.call(
-        { action: "claim", id: ref.id, revision, depth },
-        3500,
-      );
+      result = await this.link.call(op, 3500);
     } catch (e) {
       if (e instanceof FeedError && e.code !== "unpaired_replica") throw e;
-      return; // Disconnected foreground work uses only local permissions.
+      if (depth === "essence" || e instanceof FeedError) return;
+      // A lost reply may have carried a changed choice or a cache hit.
+      // Reconcile before proceeding. A fully disconnected laptop uses
+      // its last known preferences and its own permission checks.
+      await this.sync();
+      this.catalog.depths.check(this.owner, depth, prefs[depth].clock);
+      if (this.issue || this.ai.hasSaved(this.owner, id, revision, depth))
+        return;
+      // Refresh the same claim once. If home still cannot confirm it,
+      // avoid duplicating known connected work.
+      try {
+        result = await this.link.call(op, 3500);
+      } catch {
+        throw busy();
+      }
+    }
+    if (result.status === "disabled") {
+      requirePeer(isPreferences(result.depths));
+      this.catalog.depths.exchange(this.owner, result.depths);
+      throw new FeedError(
+        "depth_disabled",
+        "Reading preferences changed. Return to Essence or Original.",
+        409,
+      );
     }
     if (result.status === "granted") return;
     if (result.status === "busy") throw busy();

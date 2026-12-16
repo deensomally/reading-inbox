@@ -1,3 +1,4 @@
+import { changedText, type Origin } from "./arrivals.ts";
 import { originalTags, type OriginalNode } from "../shared/original.ts";
 import { displayableSummary, readableEdition } from "../shared/edition.ts";
 import {
@@ -32,6 +33,7 @@ export const uuid = (s: string) =>
   typeof s === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(s);
 const hash = (s: string) => typeof s === "string" && /^[\da-f]{64}$/.test(s);
 interface FeedRecord {
+  snapshotComplete?: boolean;
   kind: "feed";
   id: string;
   url: string;
@@ -66,6 +68,7 @@ interface Edition {
   body: string | null;
 }
 interface ArticleRecord {
+  origin?: Origin;
   kind: "article";
   id: string;
   feed: string;
@@ -245,6 +248,7 @@ export class Records extends Journal {
         .get(id);
       return {
         kind: "feed",
+        snapshotComplete: !this.catalog.arrivals.pendingPoll(id),
         id: this.remote("feed", id).id,
         active: !!f.active,
         title: f.title,
@@ -312,6 +316,7 @@ export class Records extends Journal {
       .get(id);
     const out: ArticleRecord = {
       kind: "article",
+      origin: this.catalog.arrivals.origin(id),
       id: remote,
       feed: this.remote("feed", a.feedId).id,
       aliases: strings(
@@ -334,7 +339,7 @@ export class Records extends Journal {
     return out;
   }
 
-  private feed(data: FeedRecord, base: string | null) {
+  private feed(data: FeedRecord, base: string | null, client?: string) {
     const db = this.db,
       owner = this.owner;
     requirePeer(
@@ -405,6 +410,13 @@ export class Records extends Journal {
         id,
       );
     }
+    if (active)
+      this.catalog.arrivals.peerFeed(
+        id,
+        client ?? "home",
+        !existing?.active,
+        data.snapshotComplete === true,
+      );
     for (const url of aliases)
       db.prepare("INSERT OR IGNORE INTO feed_aliases VALUES(?,?,?)").run(
         owner,
@@ -551,8 +563,27 @@ export class Records extends Journal {
         e.meta.received = new Date(firstSeen).toISOString();
       }
     const prior = db
-      .prepare("SELECT revision FROM articles WHERE id=?")
+      .prepare(
+        "SELECT a.body,p.body page FROM articles a LEFT JOIN page_editions p ON a.id=p.article_id WHERE a.id=?",
+      )
       .get(id);
+    const origin = data.origin;
+    requirePeer(
+      !origin ||
+        (typeof origin.initial === "boolean" &&
+          typeof origin.fresh === "boolean"),
+    );
+    // A collector on an older version has no provenance. Unseen entries
+    // from that peer stay historical, but genuine edits can still qualify.
+    const fresh = prior
+      ? origin?.fresh !== false &&
+        (changedText(String(prior.body), data.edition.body) ||
+          changedText(prior.page as string | null, data.page?.body))
+      : origin?.fresh === true;
+    const carry =
+      prior && !fresh
+        ? this.catalog.arrivals.carry(id, !!data.page?.body && !prior.page)
+        : 0;
     // Replacing the syndicated row must fence a concurrent manual poll on
     // either machine. Its older response cannot undo an imported restriction.
     if (prior)
@@ -605,6 +636,11 @@ export class Records extends Journal {
         next.withdrawn ? "withdrawal" : "upsert",
         JSON.stringify(next),
       );
+    this.catalog.arrivals.observe(
+      id,
+      origin?.initial ?? true,
+      fresh ? change.lastInsertRowid : carry,
+    );
     if (this.laptop) {
       // Seeding or rescanning the laptop must never backfill old articles.
       db.prepare(
@@ -760,7 +796,7 @@ export class Records extends Journal {
   apply(item: Item, client?: string) {
     const d = item.data;
     requirePeer(uuid(d.id) && Number.isSafeInteger(item.seq) && item.seq > 0);
-    if (d.kind === "feed") return this.feed(d, item.base);
+    if (d.kind === "feed") return this.feed(d, item.base, client);
     if (d.kind === "article")
       return this.article(d, item.base, item.seq, client);
     requirePeer(d.kind === "extra");

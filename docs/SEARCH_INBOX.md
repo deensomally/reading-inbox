@@ -1,5 +1,7 @@
 # Search and organise the inbox
 
+In the current [subscription reader](READING_FIRST.md), open search with the magnifying glass. Use **Filters** for grouped publications and **Only articles with an Essence**. Scroll to load more or disable automatic loading in **Menu → Application settings**. Tap the date for article actions and direct Original. The older examples below describe the original search release and the demo layout. For existing paired readers use [the current upgrade instructions](READING_FIRST_WINDOWS.md).
+
 ## Try it on Windows
 
 1. Stop a running reader with **Ctrl+C**. In PowerShell, from your existing clone with Node.js 24, run:

@@ -245,6 +245,31 @@ export class Library extends Dexie {
       await noteState(this, state, field);
     });
   }
+  // A gesture has an explicit target. Undo must not invert a newer device
+  // edit, even when it set the same value.
+  async setFlag(
+    id: string,
+    field: "saved" | "archived",
+    value: boolean,
+    undoOf?: number,
+  ) {
+    return this.transaction("rw", this.states, this.meta, async () => {
+      const s = await this.states.get(id);
+      if (
+        !s ||
+        s[field] === value ||
+        (undoOf !== undefined && s.modified?.[field] !== undoOf)
+      )
+        return;
+      const at = Math.max(Date.now(), (s.modified?.[field] ?? 0) + 1);
+      s[field] = value;
+      s.modified = { ...s.modified, [field]: at };
+      if (field === "archived") delete s.archiveOperation;
+      await this.states.put(s);
+      await noteState(this, s, field);
+      return at;
+    });
+  }
   changeFlag(id: string, field: "saved" | "archived") {
     return this.editState(id, field, (s) => {
       s[field] = !s[field];

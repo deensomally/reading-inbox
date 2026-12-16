@@ -1,3 +1,5 @@
+import { rss } from "../feeds/publisher.ts";
+import { setReadingDepths } from "../reading/depths.ts";
 import { test, expect } from "@playwright/test";
 import { ownerPreview } from "../owner/preview.ts";
 import { addFeed, manage, pairPage } from "../owner/journey.ts";
@@ -9,10 +11,16 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
 }) => {
   const site = await ownerPreview();
   const fixture = localFixture();
+  const gate = Promise.withResolvers<void>();
+  const transport: typeof fetch = async (...args) => {
+    const reply = await fixture.transport(...args);
+    if (fixture.calls.at(-1) === "understanding") await gate.promise;
+    return reply;
+  };
   try {
-    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/journal", { body: rss("") });
     site.publisher.routes.set("/inlet", { status: 503 });
-    await site.upgradeService(false, false, undefined, fixture);
+    await site.upgradeService(false, false, undefined, { transport });
     await pairPage(page, site);
     const dialog = await manage(page);
     await dialog.getByText("AI summary settings", { exact: true }).click();
@@ -22,10 +30,16 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     await dialog.getByRole("button", { name: "Save local settings" }).click();
     await expect(dialog.getByText("Local generation is on.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close dialog" }).click();
+    await setReadingDepths(page);
     await addFeed(page, site.testSource, "Field reports");
-    await expect(page.locator(".inbox-essence")).toContainText(
-      "AI Essence · Local Qwen",
-      { timeout: 15000 },
+    expect(fixture.calls).toEqual([]);
+    await site.deliverJournal(fixtureFeed());
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.locator(".inbox-essence")).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(page.locator(".inbox-essence")).not.toContainText(
+      /AI Essence|Local Qwen/,
     );
     await expect(page.locator(".inbox-essence")).toContainText(
       draft.point.text,
@@ -50,15 +64,34 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
       name: "Understanding",
       exact: true,
     });
-    await expect(deeper).toContainText(draft.explanation.text);
+    // The verbatim loading passage also contains the explanation. Prove
+    // that distinction before letting the draft proceed to source review.
+    await expect(deeper.locator(".verbatim")).toContainText(
+      draft.explanation.text,
+    );
+    await expect(deeper.locator(".summary-text")).toHaveCount(0);
+    gate.resolve();
+    async function reviewedUnderstanding() {
+      await expect(deeper.locator(".summary-text > p:not(.notice)")).toHaveText(
+        [
+          draft.point.text + " " + draft.context.text,
+          draft.example.text + " " + draft.explanation.text,
+          draft.implication.text + " " + draft.qualification.text,
+        ],
+      );
+      await expect(
+        deeper.getByText("Supporting passages", { exact: true }),
+      ).toBeVisible();
+    }
+    await reviewedUnderstanding();
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await site.stop();
     await site.start();
     await page.reload();
-    await expect(deeper).toContainText(draft.explanation.text);
+    await reviewedUnderstanding();
     await page.context().setOffline(true);
     await page.reload();
-    await expect(deeper).toContainText(draft.explanation.text);
+    await reviewedUnderstanding();
     await deeper.getByText("Supporting passages", { exact: true }).click();
     for (const line of source)
       await expect(deeper.locator("details[open]")).toContainText(line);
@@ -81,6 +114,7 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
       "review",
     ]);
   } finally {
+    gate.resolve();
     await page.context().setOffline(false);
     await site.close();
   }
