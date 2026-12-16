@@ -1,4 +1,4 @@
-import { legacyOrigins } from "./arrivals.ts";
+import { originUpgrade } from "./arrival-upgrade.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToReader } from "node:timers/promises";
 import { readableEdition } from "../shared/edition.ts";
@@ -101,12 +101,12 @@ export async function essenceInventory(
       technical: 0,
     },
   };
-  const classified = tableExists(db, "article_origins");
+  const upgrade = originUpgrade(db);
   const entries = db
     .prepare(
       `SELECT a.id,a.first_seen,f.active,
     o.initial,o.fresh_seq
-    FROM articles a JOIN feeds f ON a.feed_id=f.id JOIN ${classified ? "article_origins" : "(" + legacyOrigins + ")"} o ON o.article_id=a.id WHERE f.owner=?`,
+    FROM articles a JOIN feeds f ON a.feed_id=f.id JOIN ${upgrade ? "(" + upgrade + ")" : "article_origins"} o ON o.article_id=a.id WHERE f.owner=?`,
     )
     .all(owner);
   const pending = tableExists(db, "preparation_window")

@@ -19,6 +19,17 @@ Independent follow-up included lost preference replies for known and unmapped ed
 
 The [reading-depth matrix](READING_PREFERENCES.md) covers the default and three alternate configurations. Paired profiles exercise both services, the private HTTPS route, offline edits and a reconnect. The local fake transport counts generation and review separately. A prior personal-beta fixture checks the original credit, advisory, references, an exact 330 px reading position and an unchanged cache after hiding and reopening offline. Simulated cancellation checks keep ledger outcomes independent of the preference switch.
 
+### Upgrading the service from PR #18
+
+From a full Git checkout on Node 24, run `npx playwright test tests/e2e/arrival-upgrade.spec.ts --project=desktop --workers=1`. This suite uses the same pinned PR #18 release (`f36bfbd`) as the browser upgrade journey. It opens its actual service on disposable SQLite files, then reopens those files with the candidate. It uses fictional feeds, in-process authenticated replication and simulated generation and review. It needs no installed model, provider account or paired device.
+
+| Scenario                                                                        | Reviewed build `505534b`                                          | Required result                                                                                                                         |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Reactivate, then refresh 101 unchanged entries after 30 minutes or two hours    | The report and queue showed 0 or 100 jobs depending on the delay. | Both show zero. The file hash stays unchanged during the report. A subsequent arrival still runs once after restart.                    |
+| Sync two stories, upgrade, sync again, then refresh independently on the laptop | All three stories reached home but the third was marked initial.  | Only the third story receives one Essence and one review at home. The laptop receives the accepted result without a generation request. |
+
+Other cases cover an interrupted 40-of-43 transfer, an empty feed, activation on either device, delayed and failed polls, a first offline refresh, a poll finishing during the handshake, a changed home feed, a title edit and withdrawal. The preparation tests also check repeated gaps, uninterrupted legacy feeds and the one-time repair of an earlier upgrade. Run the service checks above alongside the release suite.
+
 ### Timing and recovery
 
 - Refine a search on the same offline Unread result. The same accepted Essence should remain mounted and the input should keep focus. Broaden the query to all dispatches. It should start at the top with one page, even when the narrowed result came from page seven.

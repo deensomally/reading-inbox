@@ -1329,3 +1329,92 @@ it.each([true, false])(
     expect(w.calls).toEqual(initial ? [] : ["essence", "review"]);
   },
 );
+
+it("keeps all legacy reactivation batches out when an old gap survives multiple subscriptions", async () => {
+  const w = work();
+  deliver(1, 0, source, "", true);
+  w.enable();
+  const id = db.find(owner, example)!.id;
+  for (let i = 1; i <= 2; i++) {
+    db.unsubscribe(owner, id);
+    now += 3600000;
+    db.acceptKnown(owner, id, now);
+    deliver(1, i);
+  }
+  // PR18 coalesced gaps, so only the first return had a visible boundary.
+  db.db.exec("DROP TABLE article_origins; DROP TABLE pending_snapshots;");
+  const report = await inspect();
+  expect(report.arrivals.excludedInitial).toBe(3);
+  expect(report.status.queued).toBe(0);
+  restart();
+  expect((await inspect()).status.queued).toBe(0);
+  now += 40000;
+  const [revision] = deliver(1, 2, [
+    ...source,
+    "The office will repeat the checks.",
+  ]);
+  restart();
+  const resumed = work();
+  expect((await inspect()).status.queued).toBe(1);
+  await run(resumed.queue, 2);
+  expect(resumed.calls).toEqual(["essence", "review"]);
+  expect(resumed.queue.previews(owner, [revision.id])).toHaveLength(1);
+});
+
+it("keeps a proven pending delivery on a continuous legacy feed", async () => {
+  const w = work();
+  deliver(1, 0, source, "", true);
+  w.enable();
+  now += 40000;
+  const [fresh] = deliver(1, 1);
+  db.db.exec("DROP TABLE article_origins; DROP TABLE pending_snapshots;");
+  expect((await inspect()).status.queued).toBe(1);
+  restart();
+  const resumed = work();
+  await resumed.queue.tick();
+  expect(resumed.queue.previews(owner, [fresh.id])).toHaveLength(1);
+});
+
+it("repairs an early M10 gap inference once without losing cached results, revisions or later arrivals", async () => {
+  const w = work();
+  deliver(1, 0, source, "", true);
+  w.enable();
+  now += 2 * 3600000;
+  const [cached, ambiguous] = deliver(3, 1);
+  await w.ai.request(owner, cached.id, cached.revision, "essence");
+  now += 40000;
+  const [revision] = deliver(1, 3, [
+    ...source,
+    "The office will repeat the checks.",
+  ]);
+  const preferences = () =>
+    db.db.prepare("SELECT value FROM settings WHERE name='qwen/local'").get();
+  const prior = preferences();
+  expect((await inspect()).status.queued).toBe(2);
+  // This is the shape left by #19 with a first-change eligibility marker
+  // and no way to distinguish inferred from observed first deliveries.
+  db.db.exec("DROP TABLE legacy_snapshots");
+  const before = await inspect();
+  expect(before.status).toMatchObject({ queued: 1, accepted: 1 });
+  restart();
+  expect((await inspect()).status).toEqual(before.status);
+  expect(preferences()).toEqual(prior);
+  expect(db.arrivals.origin(ambiguous.id)).toEqual({
+    initial: true,
+    fresh: false,
+  });
+  expect(db.arrivals.origin(revision.id).fresh).toBe(true);
+  now += 40000;
+  const [fresh] = deliver(1, 4);
+  restart();
+  const resumed = work();
+  expect((await inspect()).status.queued).toBe(2);
+  await run(resumed.queue, 3);
+  expect(resumed.calls).toEqual(["essence", "review", "essence", "review"]);
+  const ids = [cached.id, revision.id, fresh.id];
+  expect(
+    resumed.queue.previews(owner, [...ids, ambiguous.id]).map((p) => p.id),
+  ).toEqual(ids);
+  await resumed.ai.request(owner, ambiguous.id, ambiguous.revision, "essence");
+  expect(resumed.queue.previews(owner, [ambiguous.id])).toHaveLength(1);
+});

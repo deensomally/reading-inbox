@@ -57,7 +57,7 @@ try {
           "Snapshot of recorded editions and rights. No fetch, model call or publisher recheck.",
           "Accepted counts distinct current, permitted Essences only. A validation refusal does not remove source eligibility.",
           "No matching title means no identification. Multiple matches are ambiguous. Reasons reflect current records only.",
-          "UTC rates include zero days and exclude partial endpoints and the earliest first-seen batch of every feed. This can exclude genuine first arrivals.",
+          "UTC rates include zero days and exclude partial endpoints and initial batches. Earlier databases can undercount genuine arrivals when gaps or peer imports obscure subscription boundaries.",
           "Eligibility uses retained editions today. Offline gaps, unobserved entries and past revisions cannot be reconstructed.",
           "Timings cover recorded background attempts only. Estimates need five completed source reviews. Workload excludes extra revisions and retries. Scenarios are illustrative, before cache reuse.",
         ],

@@ -1,3 +1,10 @@
+import {
+  type SnapshotCheck,
+  snapshotChecks,
+  finishUpload,
+  completedSnapshots,
+  resolveOffline,
+} from "./arrival-upgrade.ts";
 import { randomUUID } from "node:crypto";
 import {
   isPreferences,
@@ -20,7 +27,12 @@ import type { LocalQwen } from "./local-qwen.ts";
 import { summaryDepths, type Depth } from "../shared/summary.ts";
 
 export type Operation =
-  | { action: "head"; complete?: boolean; depths?: ReadingPreferences }
+  | {
+      action: "head";
+      complete?: boolean;
+      depths?: ReadingPreferences;
+      checkSnapshots?: SnapshotCheck[];
+    }
   | { action: "window-hint" }
   | { action: "prepare"; demand: Demand }
   | { action: "pull"; topic: Topic; cursor: number; until: number }
@@ -39,6 +51,12 @@ type Ack = { seq: number; id: string };
 const pageSize = 40;
 const safe = (v: number) => Number.isSafeInteger(v) && v >= 0;
 const resource = (topic: Topic) => (topic === "feed" ? "feed" : "article");
+const syncAgain = () =>
+  new FeedError(
+    "sync_again",
+    "A newer edit is waiting. Sync will resume automatically.",
+    409,
+  );
 
 export class Replica extends Records {
   readonly link: Link;
@@ -229,9 +247,28 @@ export class Replica extends Records {
   serve(message: Wire) {
     return this.link.accept(message, (op, client) => {
       if (op.action === "head") {
-        if (op.complete === true) this.catalog.arrivals.peerComplete(client);
+        const checks = op.checkSnapshots;
+        if (checks !== undefined)
+          requirePeer(
+            Array.isArray(checks) &&
+              checks.length <= 256 &&
+              checks.every(
+                (c) =>
+                  uuid(c?.id) &&
+                  (op.complete === true
+                    ? typeof c.collected === "boolean" &&
+                      c.through === undefined
+                    : c.collected === false &&
+                      typeof c.through === "number" &&
+                      safe(c.through)),
+              ),
+          );
+        if (op.complete === true) finishUpload(this, client, checks);
         return {
           head: this.head(),
+          ...(checks && {
+            completedSnapshots: completedSnapshots(this, checks),
+          }),
           ...(op.depths !== undefined && {
             depths: this.catalog.depths.exchange(this.owner, op.depths),
           }),
@@ -313,6 +350,10 @@ export class Replica extends Records {
     for (;;) {
       const { items } = this.page(topic, 0, this.head());
       if (!items.length) return;
+      // A poll can finish while the previous peer request is in flight.
+      // Leave its journal intact for the next check, before any upload
+      // can advance the very feed sequence needed to verify that poll.
+      if (snapshotChecks(this, "offline").length) throw syncAgain();
       const acks = await this.link.call<Ack[]>({
         action: "push",
         topic,
@@ -333,32 +374,49 @@ export class Replica extends Records {
   }
   // The two clocks fit in the existing authenticated handshake. They
   // converge even with an empty library, a lost reply or a restored cursor.
-  private async exchangeHead(complete = false) {
-    const { head, depths } = await this.link.call<{
+  private async exchangeHead(complete = false, check: SnapshotCheck[] = []) {
+    const {
+      head,
+      depths,
+      completedSnapshots = [],
+    } = await this.link.call<{
       head: number;
+      completedSnapshots?: string[];
       depths?: ReadingPreferences;
     }>(
       {
         action: "head",
         complete,
+        ...(check.length && { checkSnapshots: check }),
         depths: this.catalog.depths.read(this.owner),
       },
       4000,
     );
-    requirePeer(safe(head));
+    requirePeer(
+      safe(head) &&
+        Array.isArray(completedSnapshots) &&
+        completedSnapshots.length <= check.length &&
+        completedSnapshots.every((id) => check.some((c) => c.id === id)),
+    );
     if (depths !== undefined) this.catalog.depths.exchange(this.owner, depths);
-    return head;
+    return { head, completedSnapshots };
   }
   private async transfer() {
-    const head = await this.exchangeHead();
+    const offline = snapshotChecks(this, "offline");
+    const start = await this.exchangeHead(false, offline);
+    const { head } = start;
     if (topics.some((t) => (this.read<number>(t) ?? 0) > head))
       throw new FeedError(
         "restore",
         "Home history moved backwards. Check backups before reconciling.",
         409,
       );
+    resolveOffline(this, offline, start.completedSnapshots);
     for (const topic of topics) await this.push(topic);
-    const until = await this.exchangeHead(true);
+    const { head: until, completedSnapshots } = await this.exchangeHead(
+      true,
+      snapshotChecks(this, "transfer"),
+    );
     requirePeer(safe(until) && until >= head);
     for (const topic of topics) {
       let cursor = this.read<number>(topic) ?? 0;
@@ -383,11 +441,7 @@ export class Replica extends Records {
             if (
               this.db.prepare("SELECT 1 FROM replica_log WHERE id=?").get(local)
             )
-              throw new FeedError(
-                "sync_again",
-                "A newer edit is waiting. Sync will resume automatically.",
-                409,
-              );
+              throw syncAgain();
             this.apply(item);
           }
           this.write("receiving", undefined);
@@ -396,8 +450,19 @@ export class Replica extends Records {
         cursor = page.cursor;
       }
     }
-    this.catalog.arrivals.peerComplete("home");
-    this.write("updated", Date.now());
+    // A confirmed publisher snapshot still needs every page delivered.
+    // A failed transfer will ask again, even after a process restart.
+    this.catalog.transaction(() => {
+      for (const id of completedSnapshots)
+        this.catalog.arrivals.peerFeed(
+          this.local("feed", id),
+          "home",
+          false,
+          true,
+        );
+      this.catalog.arrivals.peerComplete("home");
+      this.write("updated", Date.now());
+    });
   }
   rescan() {
     // Re-read all authoritative rows without resetting pairing, removing
@@ -406,6 +471,7 @@ export class Replica extends Records {
     this.catalog.transaction(() => {
       for (const topic of topics) this.write(topic, undefined);
       this.write("updated", undefined);
+      this.db.exec("DELETE FROM legacy_snapshots");
     });
   }
   sync(): Promise<void> {
