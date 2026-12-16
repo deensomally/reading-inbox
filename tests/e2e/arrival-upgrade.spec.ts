@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Catalog } from "../../service/catalog.ts";
@@ -104,7 +105,9 @@ test.beforeAll(async () => {
   }
 });
 test.beforeEach(() => {
-  directory = test.info().outputPath("pair");
+  // The real report rejects service data under the application tree,
+  // including Playwright's default test-results directory.
+  directory = mkdtempSync(join(tmpdir(), "reading-box-pr18-"));
   blockSecondPage = false;
   finishPoll = undefined;
   revisedTitle = false;
