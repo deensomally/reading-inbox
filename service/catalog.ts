@@ -1,8 +1,8 @@
+import { installArrivals } from "./arrival-upgrade.ts";
 import { ReadingPreferencesStore } from "./reading-preferences.ts";
 import {
   Arrivals,
   changedText,
-  installArrivals,
   finalEntries,
   weakIdentity,
   prose,
@@ -820,7 +820,10 @@ export class Catalog {
     inferenceOrigin: string,
     beforeRightsCheck: ReadonlyMap<string, string>,
   ) {
-    const snapshot = this.arrivals.pendingPoll(f.id);
+    const pending = this.arrivals.pendingPoll(f.id);
+    const candidates: number[] | undefined =
+      pending && f.active && this.arrivals.awaitingProof(f.id) ? [] : undefined;
+    const snapshot = pending && !candidates;
     const baseline = new Map<string, { body: string; carry: number }>();
     let used = this.one<{ n: number }>(
       "SELECT coalesce(sum(a.body_bytes),0) n FROM articles a JOIN feeds f ON f.id=a.feed_id WHERE f.owner=?",
@@ -971,10 +974,11 @@ export class Catalog {
           "upsert",
           carriedPage?.metadata ?? json,
         );
+        if (fresh) candidates?.push(Number(change.lastInsertRowid));
         this.arrivals.observe(
           id,
-          snapshot || ambiguous,
-          fresh ? change.lastInsertRowid : carry,
+          pending || ambiguous,
+          fresh && !pending ? change.lastInsertRowid : carry,
         );
         this.trackArticle(
           f.owner,
@@ -994,6 +998,7 @@ export class Catalog {
           id,
         );
     }
+    if (candidates) this.arrivals.deferPoll(f.id, candidates);
     for (const ref of parsed.withdrawals) this.withdrawPeer(f.id, ref);
   }
   // Both observed and replicated withdrawals use the same permanent tombstone.

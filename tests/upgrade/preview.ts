@@ -30,6 +30,19 @@ const serviceEditions = new Set<Edition>([
   "milestone8",
   "milestone9",
 ]);
+export function extractRelease(
+  previous: Edition,
+  directory: string,
+  paths: string[],
+) {
+  const archive = execFileSync("git", [
+    "archive",
+    editions[previous],
+    ...paths,
+  ]);
+  execFileSync("tar", ["-xf", "-", "-C", directory], { input: archive });
+}
+
 async function readerEditions(previous: Edition) {
   const withService = serviceEditions.has(previous);
   const multiPage = withService || previous === "milestone6";
@@ -44,9 +57,7 @@ async function readerEditions(previous: Edition) {
     });
   try {
     await mkdir(legacy);
-    const archive = execFileSync("git", [
-      "archive",
-      editions[previous],
+    extractRelease(previous, legacy, [
       ...(previous !== "phase1" ? ["shared"] : []),
       ...(multiPage ? ["api"] : []),
       ...(withService ? ["service"] : []),
@@ -56,7 +67,6 @@ async function readerEditions(previous: Edition) {
       "index.html",
       "vite.config.ts",
     ]);
-    execFileSync("tar", ["-xf", "-", "-C", legacy], { input: archive });
     // Released multi-page configurations resolve HTML entry points from cwd.
     if (multiPage)
       execFileSync(

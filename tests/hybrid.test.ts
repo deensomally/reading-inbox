@@ -502,6 +502,28 @@ it("rejects the wrong user, local peer calls, replayed pairing and revoked crede
     ).statusCode,
   ).toBe(401);
 }, 30000);
+it("bounds snapshot confirmations to active subscriptions of the paired owner", async () => {
+  const own = (await home.poller.subscribe(owner, example)).subscription.id;
+  const other = (await home.poller.subscribe("other", example)).subscription.id;
+  await pair();
+  await sync();
+  expect(packets.join("")).not.toContain("checkSnapshots");
+  const check = (ids: string[]) =>
+    laptop.rep.link.call({
+      action: "head",
+      complete: true,
+      checkSnapshots: ids.map((id) => ({ id, collected: false })),
+    });
+  expect(await check([own, other])).toMatchObject({
+    completedSnapshots: [own],
+  });
+  await expect(check(["invalid"])).rejects.toThrow("Refused 409");
+  await expect(
+    check(Array.from({ length: 257 }, () => randomUUID())),
+  ).rejects.toThrow("Refused 409");
+  home.db.unsubscribe(owner, own);
+  expect(await check([own])).toMatchObject({ completedSnapshots: [] });
+}, 30000);
 it("does not allow a populated catalog to be silently made a laptop", async () => {
   const existing = new Catalog(":memory:");
   const ordinary = feedApp(existing, {

@@ -7,37 +7,6 @@ import { digest, type Entry } from "./types.ts";
 // the qualifying event separately from the current job and its lease.
 export type Origin = { initial: boolean; fresh: boolean };
 
-// Old releases lack explicit provenance. Use the earliest recorded change
-// (never a later metadata refresh), excluding the first observed cohort
-// and the first cohort following the recorded subscription gap. The same
-// query serves the older database in the read-only diagnostic.
-export const legacyOrigins = `
-  SELECT id article_id,initial,CASE WHEN initial THEN 0 ELSE
-    coalesce((SELECT min(seq) FROM changes WHERE article_id=legacy.id),0) END fresh_seq
-  FROM (
-    SELECT a.id,(a.first_seen=min(a.first_seen) OVER (PARTITION BY a.feed_id)
-      OR a.first_seen IS min(a.first_seen) FILTER(WHERE a.first_seen>f.gap_since) OVER (PARTITION BY a.feed_id)) initial
-    FROM articles a JOIN feeds f ON f.id=a.feed_id
-  ) legacy`;
-
-export function installArrivals(db: DatabaseSync) {
-  if (
-    db.prepare("SELECT 1 FROM sqlite_schema WHERE name='article_origins'").get()
-  )
-    return;
-  db.exec(`
-    CREATE TABLE article_origins(
-      article_id TEXT PRIMARY KEY REFERENCES articles(id), initial INTEGER NOT NULL, fresh_seq INTEGER NOT NULL
-    );
-    CREATE TABLE pending_snapshots(
-      feed_id TEXT PRIMARY KEY REFERENCES feeds(id), peer TEXT, ready INTEGER NOT NULL
-    );
-    INSERT INTO article_origins ${legacyOrigins};
-    INSERT INTO pending_snapshots
-      SELECT id,NULL,0 FROM feeds WHERE active=1 AND (last_success IS NULL OR gap_since=last_success);
-  `);
-}
-
 // Only used transiently, never persisted or transmitted. Ignore presentation
 // changes, image descriptions and ordinary whitespace for scheduling only.
 // The canonical edition and all permission checks still use the full source.
@@ -107,6 +76,10 @@ export class Arrivals {
   private readonly start;
   private readonly finish;
   private readonly finishTransfer;
+  private readonly cleanTransfer;
+  private readonly checking;
+  private readonly defer;
+  private readonly reset;
   private readonly anonymous;
   private readonly retire;
   constructor(db: DatabaseSync) {
@@ -127,6 +100,16 @@ export class Arrivals {
       "INSERT OR REPLACE INTO pending_snapshots VALUES(?,?,?)",
     );
     this.finish = db.prepare("DELETE FROM pending_snapshots WHERE feed_id=?");
+    this.checking = db.prepare(
+      "SELECT 1 FROM legacy_snapshots WHERE feed_id=? AND through_seq IS NOT NULL AND candidates IS NULL",
+    );
+    this.defer = db.prepare(
+      "UPDATE legacy_snapshots SET candidates=? WHERE feed_id=?",
+    );
+    this.reset = db.prepare("DELETE FROM legacy_snapshots WHERE feed_id=?");
+    this.cleanTransfer = db.prepare(
+      "DELETE FROM legacy_snapshots WHERE candidates IS NULL AND feed_id NOT IN (SELECT feed_id FROM pending_snapshots)",
+    );
     this.finishTransfer = db.prepare(
       "DELETE FROM pending_snapshots WHERE peer=? AND ready=1",
     );
@@ -169,22 +152,35 @@ export class Arrivals {
     // Do not resume abandoned work from a previous subscription period.
     // Accepted readings, origin cohorts and usage records are independent.
     this.retire.run(feed);
+    this.reset.run(feed);
     this.start.run(feed, null, 0);
   }
   pendingPoll(feed: string) {
     return !!this.pending.get(feed);
   }
+  // Until home corroborates the previous subscription, store only local
+  // change numbers. Candidates never enter either automatic queue here.
+  awaitingProof(feed: string) {
+    return !!this.checking.get(feed);
+  }
+  deferPoll(feed: string, candidates: number[]) {
+    if (candidates.length) this.defer.run(JSON.stringify(candidates), feed);
+    else this.reset.run(feed);
+  }
   complete(feed: string) {
-    this.finish.run(feed);
+    if (this.finish.run(feed).changes) this.cleanTransfer.run();
   }
   // Feed metadata and article pages travel separately. A first poll that
   // wins the race against an interrupted transfer is itself a snapshot.
   peerFeed(feed: string, peer: string, activating: boolean, ready: boolean) {
-    if (activating) this.retire.run(feed);
+    if (activating) {
+      this.retire.run(feed);
+      this.reset.run(feed);
+    }
     if (activating || this.pending.get(feed)?.peer === peer)
       this.start.run(feed, peer, Number(ready));
   }
   peerComplete(peer: string) {
-    this.finishTransfer.run(peer);
+    if (this.finishTransfer.run(peer).changes) this.cleanTransfer.run();
   }
 }
