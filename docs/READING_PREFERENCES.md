@@ -11,6 +11,8 @@ In your paired subscriptions reader, go to **Menu → Application settings → R
 
 A short announcement can open at Essence in any configuration. **More detail** can request the next enabled depth, including a depth beyond the recommendation, where supporting evidence permits. Every request starts from the same permitted edition. Understanding never needs a Brief. Limited evidence can lead to a shorter path, an attributed passage or a publisher handoff. The article date still opens the actions including direct Original.
 
+The [article reader](READER_CLARITY.md) groups the available controls on the left. When this edition cannot support any summary, open its permitted text or publisher link directly. A short preview tells us little about the length of the full article. Keep previously accepted, still valid readings accessible through cache-only links. Offline status, preparation in progress and temporary errors leave the source assessment intact.
+
 [See the four paths](reading-first/README.md#reading-depths) · [Try the fictional reader](READING_FIRST.md#try-the-reader) · [Windows and Pixel acceptance](READING_FIRST_WINDOWS.md#physical-acceptance-checklist)
 
 ## What happens to a hidden reading?

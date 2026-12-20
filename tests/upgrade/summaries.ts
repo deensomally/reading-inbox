@@ -56,7 +56,7 @@ export async function verifySummaryUpgrade(
     page.getByRole("button", { name: "Saved", exact: true }),
   ).toBeVisible();
   expect(requests).toEqual([]);
-  await page.getByRole("button", { name: "1 Essence", exact: true }).click();
+  await page.getByRole("button", { name: "Essence", exact: true }).click();
   const summary = page.locator(".summary-text > p");
   await expect(summary).toHaveText([
     "The canal reopened after the spring survey, but high water may interrupt the first week.",
@@ -77,7 +77,7 @@ export async function verifySummaryUpgrade(
   try {
     await page.reload();
     await expect(summary).toHaveCount(3);
-    await page.getByRole("button", { name: "1 Essence", exact: true }).click();
+    await page.getByRole("button", { name: "Essence", exact: true }).click();
     await expect(summary).toHaveText([
       "The canal reopened after the spring survey, but high water may interrupt the first week.",
     ]);

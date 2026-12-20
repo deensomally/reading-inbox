@@ -46,7 +46,7 @@ test("laptop uses loopback Qwen with no internet, then returns a cached depth to
     );
     expect(m.laptopModel.calls).toEqual([]);
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     await expect(page.locator(".summary-text")).toContainText(
       draft.explanation.text,

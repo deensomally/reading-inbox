@@ -97,7 +97,7 @@ export async function verifyPrivateBeta(
       "Two gauges at the inlet",
     );
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     await expect(
       page.getByRole("status").filter({ hasText: "Preparing Understanding" }),
@@ -111,7 +111,7 @@ export async function verifyPrivateBeta(
       "harbour office",
     );
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     finishDraft();
     await expect(page.locator(".summary-text")).toContainText(
@@ -155,7 +155,7 @@ export async function verifyPrivateBeta(
     await expect(brief).toContainText("AI summary · Personal beta");
     await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     await expect(page.locator(".summary-text")).toContainText(
       "Wind may help explain",
@@ -179,7 +179,7 @@ export async function verifyPrivateBeta(
     const depths = page
       .getByRole("navigation", { name: "Reading depth" })
       .getByRole("button");
-    await expect(depths).toHaveText(["1Essence", "2Original"]);
+    await expect(depths).toHaveText(["Essence", "Original"]);
     await expect(page).toHaveURL(/\/essence$/);
     const more = page.getByRole("button", { name: "More detail", exact: true });
     await more.click();
@@ -208,7 +208,7 @@ export async function verifyPrivateBeta(
       .locator(".row-link")
       .filter({ hasText: debianReview.title })
       .click();
-    await expect(depths).toHaveText(["1Essence", "2Original"]);
+    await expect(depths).toHaveText(["Essence", "Original"]);
     expect(stub.wires).toHaveLength(6);
     // Recreate a reviewed pre-refinement depth in this disposable paired profile.
     await page.evaluate(

@@ -8,8 +8,7 @@ import {
   type Depth,
   type DepthIntent,
 } from "../../shared/summary";
-import { depthExplanation } from "../../shared/reading-depth";
-import { useLiveQuery } from "dexie-react-hooks";
+import type { ReaderPath } from "../data/reader-path";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
@@ -19,12 +18,12 @@ import {
   BookOpen,
   Bookmark,
   ChevronLeft,
+  ChevronRight,
   Copy,
   Feather,
   Layers2,
   RotateCcw,
   Share2,
-  Sparkles,
 } from "lucide-react";
 import {
   bodyText,
@@ -46,17 +45,15 @@ import {
 import { debianNotice, debianReview } from "../../shared/reviewed-article";
 import { ArticleBody, Discussion, PublisherLink } from "./ArticleBody";
 import { ManualCopy } from "./Dialogs";
-import {
-  displayableSummary,
-  editionLabel,
-  readableEdition,
-} from "../../shared/edition";
+import { editionLabel, readableEdition } from "../../shared/edition";
 import { publisherPassagesOnly, verbatimPassage } from "../data/verbatim";
 
 interface Props {
   depths: ReadingPreferences;
   a: Article;
-  limitDepth?: Depth;
+  path: ReaderPath;
+  adaptive: boolean;
+  older?: Depth[];
   sharedReadings?: boolean;
   intent?: DepthIntent;
   liveSummary?: (
@@ -103,7 +100,9 @@ export function Reader({
   a: current,
   depths,
   sharedReadings,
-  limitDepth,
+  path,
+  adaptive,
+  older,
   intent: routeIntent,
   liveSummary,
   offline,
@@ -127,8 +126,8 @@ export function Reader({
     current.reason === edition.reason &&
     current.pageUrl === edition.pageUrl &&
     !!current.document === !!edition.document &&
-    current.permissions.display &&
-    edition.permissions.display &&
+    readableEdition(current) &&
+    readableEdition(edition) &&
     current.permissions.copy === edition.permissions.copy;
   if (!hold && edition.bodyHash !== current.bodyHash) setEdition(current);
   const a = hold ? edition : current,
@@ -200,7 +199,7 @@ export function Reader({
   ]);
   const ready = original || !allowed || publisherMode || !!result;
   const coverageLabel = editionLabel(a);
-  const preparing = !!limitDepth && !!stage && !original && !result;
+  const preparing = adaptive && !!stage && !original && !result;
   const passage =
     live &&
     allowed &&
@@ -208,90 +207,86 @@ export function Reader({
     (publisherMode || preparing || (result && "error" in result))
       ? verbatimPassage(a)
       : undefined;
-  const available = stages.filter((s) => depthEnabled(depths, s));
-  const readingOptions: readonly Stage[] = publisherMode
-    ? ["brief", "original"]
-    : limitDepth
-      ? available.filter(
+  const available = stages.filter(
+    (s) =>
+      s === "original" ||
+      (depthEnabled(depths, s) && (path.supported.includes(s) || s === stage)),
+  );
+  // The path belongs to the newest edition. Do not offer its readings
+  // alongside a previous edition still held open for reading.
+  const readingOptions: readonly Stage[] = hold
+    ? ["original"]
+    : publisherMode && allowed
+      ? ["brief", "original"]
+      : available.filter(
           (s) =>
-            s === "original" ||
-            summaryDepths.indexOf(s) <= summaryDepths.indexOf(limitDepth) ||
-            s === stage,
-        )
-      : available;
-  // A fresh laptop does not know about cached depths beyond this edition's
-  // recommended path. The cache-only intent cannot dispatch generation.
+            s === "original" || path.recommended.includes(s) || s === stage,
+        );
+  // A fresh laptop may have accepted readings outside the recommended
+  // path. Never probe a restricted source or ask the service to infer here.
   useEffect(() => {
     if (
       !stage ||
-      !sharedReadings ||
+      hold ||
       offline ||
       !liveSummary ||
       !allowed ||
       !a.permissions.summarise ||
-      !limitDepth ||
+      !adaptive ||
       a.needsInferenceCheck
     )
       return;
-    for (const d of summaryDepths.slice(
-      summaryDepths.indexOf(limitDepth) + 1,
-    )) {
-      if (d !== stage && depthEnabled(depths, d))
+    for (const d of summaryDepths) {
+      if (
+        d !== stage &&
+        (sharedReadings || !path.supported.includes(d)) &&
+        !path.recommended.includes(d) &&
+        depthEnabled(depths, d)
+      )
         void liveSummary(a, d, false, "cached").catch(() => {
           /* No prior reading for this depth. */
         });
     }
   }, [
     sharedReadings,
+    hold,
     liveSummary,
     a,
-    limitDepth,
+    adaptive,
+    path,
     stage,
     offline,
     allowed,
     depths,
   ]);
-  const olderDepths = useLiveQuery(async () => {
-    if (
-      !stage ||
-      !allowed ||
-      !a.permissions.summarise ||
-      !limitDepth ||
-      limitDepth === "understanding"
-    )
-      return [];
-    const entries = await db.summaries
-      .where("articleId")
-      .equals(a.id)
-      .toArray();
-    return summaryDepths.filter(
-      (d) =>
-        summaryDepths.indexOf(d) > summaryDepths.indexOf(limitDepth) &&
-        entries.some((row) =>
-          displayableSummary(
-            row.summary,
-            a.bodyHash,
-            a.coverage,
-            d,
-            a.blocks.length,
-          ),
-        ),
-    );
-  }, [db, a, limitDepth, allowed, stage]);
-  const older = olderDepths?.filter((d) => depthEnabled(depths, d));
   const activeOption = publisherMode && !original ? "brief" : stage;
   const optionName = (s: Stage) =>
     publisherMode && s !== "original" ? "Passage" : stageInfo[s][0];
   const index = stage ? readingOptions.indexOf(stage) : -1;
   const next = stage && available[available.indexOf(stage) + 1];
   const extra =
-    !!limitDepth &&
-    !!next &&
-    next !== "original" &&
-    summaryDepths.indexOf(next) > summaryDepths.indexOf(limitDepth);
-  const paragraphs =
-    !publisherMode && result && "paragraphs" in result
-      ? result.paragraphs
+    !!next && next !== "original" && !path.recommended.includes(next);
+  const handoff =
+    original &&
+    !!a.publisher &&
+    (!allowed ||
+      (live && (a.coverage !== "complete" || (!hold && !!path.limitation))));
+  const summary =
+    !publisherMode && result && "paragraphs" in result ? result : undefined;
+  const paragraphs = summary?.paragraphs;
+  const sourceNote = !allowed
+    ? a.subscriberOnly
+      ? undefined
+      : a.reason
+    : !live && a.coverage === "excerpt"
+      ? a.reason
+      : !hold && !older?.length
+        ? path.limitation
+        : undefined;
+  const limitations = a.document?.limitations.length
+    ? a.document.limitations
+    : a.coverage === "unverified" && a.reason
+      ? [a.reason]
       : undefined;
   useEffect(() => {
     if (!stage) return;
@@ -518,7 +513,10 @@ export function Reader({
       <header className="desk-bar">
         {stage ? (
           <button className="plain back" onClick={onBack}>
-            <ArrowLeft /> Back to list
+            <ArrowLeft />{" "}
+            <span>
+              Back<span className="action-label"> to list</span>
+            </span>
           </button>
         ) : (
           <span className="desk-name">
@@ -530,13 +528,22 @@ export function Reader({
             className={"plain" + (state.saved ? " flagged" : "")}
             onClick={() => void toggle("saved")}
             aria-pressed={state.saved}
+            title={state.saved ? "Saved" : "Save"}
           >
             <Bookmark fill={state.saved ? "currentColor" : "none"} />
-            {state.saved ? "Saved" : "Save"}
+            <span className="action-label">
+              {state.saved ? "Saved" : "Save"}
+            </span>
           </button>
-          <button className="plain" onClick={() => void toggle("archived")}>
+          <button
+            className="plain"
+            title={state.archived ? "Restore" : "Archive"}
+            onClick={() => void toggle("archived")}
+          >
             {state.archived ? <ArchiveRestore /> : <Archive />}
-            {state.archived ? "Restore" : "Archive"}
+            <span className="action-label">
+              {state.archived ? "Restore" : "Archive"}
+            </span>
           </button>
         </div>
       </header>
@@ -571,7 +578,13 @@ export function Reader({
             <h1
               ref={heading}
               tabIndex={-1}
-              aria-describedby={stage ? "stage-name stage-source" : undefined}
+              aria-describedby={
+                stage
+                  ? paragraphs
+                    ? "stage-name stage-source"
+                    : "stage-name"
+                  : undefined
+              }
             >
               {a.title}
             </h1>
@@ -653,100 +666,54 @@ export function Reader({
             )
           ) : (
             <>
-              <nav
-                className="depth-nav"
-                aria-label={
-                  publisherMode ? "Publisher reading options" : "Reading depth"
-                }
-              >
-                {readingOptions.map((s, i) => (
-                  <button
-                    key={s}
-                    aria-current={s === activeOption ? "step" : undefined}
-                    onClick={() => {
-                      if (s !== activeOption) onStage(s);
-                    }}
-                  >
-                    <span className="step-dot">{i + 1}</span>
-                    {optionName(s)}
-                  </button>
-                ))}
-              </nav>
-              {limitDepth &&
-                limitDepth !== "understanding" &&
-                (limitDepth === "essence"
-                  ? available.length > 2
-                  : depths.understanding.enabled) && (
-                  <div className="depth-note">
-                    <p>
-                      {limitDepth === "brief" && !depths.brief.enabled
-                        ? "This edition has limited supporting detail. A deeper reading may have little to add."
-                        : depthExplanation[limitDepth]}
-                    </p>
-                    {!!older?.length && (
-                      <details>
-                        <summary>Previously cached depths</summary>
-                        {older.map((d) => (
-                          <button
-                            key={d}
-                            className="text-action"
-                            onClick={() => onStage(d, "cached")}
-                          >
-                            Read cached {stageInfo[d][0]}
-                          </button>
-                        ))}
-                      </details>
-                    )}
-                  </div>
-                )}
+              {readingOptions.length > 1 && (
+                <nav
+                  className="depth-nav"
+                  aria-label={
+                    publisherMode
+                      ? "Publisher reading options"
+                      : "Reading depth"
+                  }
+                >
+                  {readingOptions.map((s) => (
+                    <button
+                      key={s}
+                      aria-current={s === activeOption ? "step" : undefined}
+                      onClick={() => {
+                        if (s !== activeOption) onStage(s);
+                      }}
+                    >
+                      {optionName(s)}
+                    </button>
+                  ))}
+                </nav>
+              )}
               <section
                 className={
                   "stage-content" + (original ? " source-content" : "")
                 }
                 aria-label={optionName(stage)}
               >
-                <div className="stage-heading">
-                  <h2 id="stage-name">
-                    {original && live
-                      ? coverageLabel
-                      : original
-                        ? a.coverage === "excerpt"
-                          ? "Original excerpt"
-                          : "Original"
+                <h2
+                  id="stage-name"
+                  className={original ? "source-heading" : "sr-only"}
+                >
+                  {original && live
+                    ? coverageLabel
+                    : !allowed
+                      ? "Article text unavailable"
+                      : original && a.coverage === "excerpt"
+                        ? "Original excerpt"
                         : optionName(stage)}
-                  </h2>
-                  <span
-                    id="stage-source"
-                    className={
-                      "source-label" + (original ? " author-label" : "")
-                    }
-                  >
-                    {original || (live && !paragraphs) ? (
-                      <Feather />
-                    ) : (
-                      <Sparkles />
-                    )}
-                    {live
-                      ? original || !paragraphs
-                        ? "Publisher edition"
-                        : result &&
-                            "engine" in result &&
-                            result.engine?.startsWith("ollama/qwen35-4b/")
-                          ? "AI summary · Local Qwen"
-                          : result &&
-                              "engine" in result &&
-                              result.engine?.startsWith("simulation/")
-                            ? "AI summary · Simulated"
-                            : result &&
-                                "engine" in result &&
-                                result.engine === betaEngine
-                              ? "AI summary · Personal beta"
-                              : "AI summary"
-                      : original
-                        ? "Publisher text"
-                        : "AI summary · Demo"}
-                  </span>
-                </div>
+                </h2>
+                {original && sourceNote && (
+                  <span className="source-note">{sourceNote}</span>
+                )}
+                {original && current.checkPage && offline && (
+                  <p className="page-status">
+                    Reconnect to check the publisher page.
+                  </p>
+                )}
                 {original && current.checkPage && !offline && pageCheck && (
                   <div className="page-status">
                     <span role="status">
@@ -775,52 +742,46 @@ export function Reader({
                     )}
                   </div>
                 )}
-                {a.coverage === "excerpt" && (
-                  <p className="notice">
-                    <strong>Excerpt only.</strong> {a.reason}
-                  </p>
+                {!original && paragraphs && (
+                  <div className="reading-credit">
+                    <span id="stage-source">
+                      {!live
+                        ? "AI summary · Demo"
+                        : summary?.engine?.startsWith("simulation/")
+                          ? "AI summary · Simulated"
+                          : summary?.engine === betaEngine
+                            ? "AI summary · Personal beta"
+                            : "AI summary"}
+                    </span>
+                    <span className="edition-label">
+                      {a.subscriberOnly
+                        ? "Summary of the public preview. Subscriber-only article."
+                        : a.coverage === "excerpt"
+                          ? "Summary of the available excerpt."
+                          : a.coverage === "unverified"
+                            ? "Source completeness is unverified."
+                            : live
+                              ? coverageLabel
+                              : null}
+                    </span>
+                  </div>
                 )}
-                {live &&
-                  !original &&
-                  allowed &&
-                  a.coverage !== "complete" &&
-                  paragraphs && (
-                    <p className="notice">
-                      {a.coverage === "excerpt"
-                        ? "Summary of the available excerpt."
-                        : "Summary of available text. Source completeness is unverified."}
-                    </p>
-                  )}
-                {live &&
-                  !original &&
-                  allowed &&
-                  (!paragraphs || a.coverage === "complete") && (
-                    <p className="edition-label">{coverageLabel}</p>
-                  )}
-                {!allowed ? (
+                {!original && live && !paragraphs && (
+                  <p className="edition-label">{coverageLabel}</p>
+                )}
+                {!allowed ? null : original ? (
                   <>
-                    <div className="notice">
-                      <strong>Article text unavailable</strong>
-                      {live && a.checkPage && offline && (
-                        <p>Reconnect to check the eligible publisher page.</p>
-                      )}
-                      {live && a.coverage === "unverified" && (
-                        <p>Completeness unverified.</p>
-                      )}
-                      <p>{a.reason}</p>
-                    </div>
-                    <PublisherLink a={a} />
-                  </>
-                ) : original ? (
-                  <>
-                    {live && a.coverage === "unverified" && (
-                      <p className="notice">{a.reason}</p>
-                    )}
                     <ArticleBody a={a} />
-                    {live && a.license && (
+                    {live && (a.license || limitations || a.pageUrl) && (
                       <details className="discussion">
-                        <summary>Source and licence</summary>
+                        <summary>
+                          <ChevronRight />
+                          {a.license ? "Source and licence" : "Source details"}
+                        </summary>
                         <div>
+                          {limitations?.map((note) => (
+                            <p key={note}>{note}</p>
+                          ))}
                           {a.pageUrl && (
                             <p>
                               Publisher page checked{" "}
@@ -844,9 +805,15 @@ export function Reader({
                               )}
                             </p>
                           )}
-                          <a href={a.license} target="_blank" rel="noreferrer">
-                            Publisher licence
-                          </a>
+                          {a.license && (
+                            <a
+                              href={a.license}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Publisher licence
+                            </a>
+                          )}
                         </div>
                       </details>
                     )}
@@ -854,16 +821,7 @@ export function Reader({
                   </>
                 ) : paragraphs ? (
                   <div className="summary-text" aria-live="polite">
-                    {live &&
-                      result &&
-                      "engine" in result &&
-                      result.engine?.startsWith("ollama/qwen35-4b/") && (
-                        <p className="notice">
-                          Qwen checked its own summary. Compare it with the
-                          supporting passages.
-                        </p>
-                      )}
-                    {result && "advisory" in result && result.advisory && (
+                    {summary?.advisory && (
                       <p className="notice">
                         Source review was uncertain. Compare this answer with
                         the supporting passages.
@@ -873,43 +831,47 @@ export function Reader({
                       <p key={i}>{p}</p>
                     ))}
                     {live &&
-                      result &&
-                      "evidence" in result &&
-                      result.evidence && (
-                        <details className="discussion">
-                          <summary>Supporting passages</summary>
-                          <div>
-                            {result.evidence.map((ids, index) => (
-                              <div key={index}>
-                                {paragraphs.length > 1 && (
-                                  <strong>Paragraph {index + 1}</strong>
-                                )}
-                                {[...new Set(ids)].map((id) => (
-                                  <p key={id}>
-                                    <strong>Passage {id}</strong>{" "}
-                                    {bodyText(a.blocks.slice(id - 1, id))}
-                                  </p>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
-                        </details>
+                      summary?.engine?.startsWith("ollama/qwen35-4b/") && (
+                        <div className="review-note">
+                          Local Qwen checked its own summary.
+                        </div>
                       )}
+                    {live && summary?.evidence && (
+                      <details className="discussion">
+                        <summary>
+                          <ChevronRight />
+                          Supporting passages
+                        </summary>
+                        <div>
+                          {summary.evidence.map((ids, index) => (
+                            <div key={index}>
+                              {paragraphs.length > 1 && (
+                                <strong>Paragraph {index + 1}</strong>
+                              )}
+                              {[...new Set(ids)].map((id) => (
+                                <p key={id}>
+                                  <strong>Passage {id}</strong>{" "}
+                                  {bodyText(a.blocks.slice(id - 1, id))}
+                                </p>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
                   </div>
                 ) : publisherMode ||
                   preparing ||
                   (result && "error" in result) ? (
                   <div
-                    className={publisherMode ? "publisher-passage" : "notice"}
+                    className="publisher-passage"
                     role={publisherMode || preparing ? undefined : "status"}
                   >
                     {preparing && (
                       <p role="status" className="loading">
                         {intent === "cached"
                           ? "Opening the cached summary…"
-                          : "Preparing " +
-                            optionName(stage) +
-                            " and checking its supporting passages…"}
+                          : "Preparing " + optionName(stage) + "…"}
                       </p>
                     )}
                     {!publisherMode && result && "error" in result && (
@@ -982,8 +944,11 @@ export function Reader({
                         "invalid_usage",
                         "depth_covered",
                         "depth_repeats",
+                        "ineligible",
+                        "insufficient_evidence",
+                        "source_limit",
                       ].includes(result.code ?? "") &&
-                      a.coverage === "complete" && (
+                      (live ? !offline : a.coverage === "complete") && (
                         <button
                           className="text-action"
                           onClick={() => {
@@ -1004,6 +969,7 @@ export function Reader({
                 )}
               </section>
               <div className="reading-actions">
+                {handoff && <PublisherLink a={a} primary />}
                 {!original &&
                   !publisherMode &&
                   next &&
@@ -1012,7 +978,7 @@ export function Reader({
                       className={extra ? "secondary" : "primary"}
                       title={"Read " + optionName(next)}
                       onClick={() =>
-                        onStage(next, limitDepth ? "detail" : undefined)
+                        onStage(next, adaptive ? "detail" : undefined)
                       }
                     >
                       More detail <ArrowRight />
@@ -1039,12 +1005,28 @@ export function Reader({
                     <ChevronLeft /> Less detail
                   </button>
                 )}
-                {!publisherMode && index > 0 && (
+                {!publisherMode && index > (live ? 1 : 0) && (
                   <button className="plain" onClick={() => onStage("essence")}>
                     <RotateCcw /> Start again
                   </button>
                 )}
               </div>
+              {!hold && !!older?.some((d) => d !== stage) && (
+                <details className="depth-note">
+                  <summary>Previously cached depths</summary>
+                  {older
+                    .filter((d) => d !== stage)
+                    .map((d) => (
+                      <button
+                        key={d}
+                        className="text-action"
+                        onClick={() => onStage(d, "cached")}
+                      >
+                        Read cached {stageInfo[d][0]}
+                      </button>
+                    ))}
+                </details>
+              )}
               <div className="utility-actions">
                 {paragraphs && (!live || a.permissions.copy) && (
                   <button
@@ -1080,7 +1062,7 @@ export function Reader({
                     <Share2 /> Share link
                   </button>
                 )}
-                {allowed && <PublisherLink a={a} />}
+                {allowed && !handoff && <PublisherLink a={a} />}
               </div>
             </>
           )}

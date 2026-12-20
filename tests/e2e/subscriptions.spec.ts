@@ -58,10 +58,9 @@ test("collects with the reader closed, survives a service restart, and acknowled
       .locator(".row-link")
       .filter({ hasText: "First dispatch" })
       .click();
-    await expect(page.getByText("Article text unavailable")).toBeVisible();
-    await page
-      .getByRole("button", { name: "Read original", exact: true })
-      .click();
+    await expect(page).toHaveURL(/\/original$/);
+    await expect(page.locator(".depth-nav")).toHaveCount(0);
+    await expect(page.locator(".summary-text")).toHaveCount(0);
     await expect(
       page.getByRole("heading", { name: "Publisher only" }),
     ).toBeVisible();
@@ -93,11 +92,9 @@ test("collects with the reader closed, survives a service restart, and acknowled
       back.getByRole("button", { name: "Restore", exact: true }),
     ).toBeVisible();
     await expect(
-      back.getByRole("region", { name: "Brief", exact: true }),
+      back.getByRole("region", { name: "Original", exact: true }),
     ).toBeVisible();
-    await back
-      .getByRole("button", { name: "Read original", exact: true })
-      .click();
+    await expect(back.locator(".depth-nav")).toHaveCount(0);
     await expect(
       back.getByRole("heading", { name: "Publisher only" }),
     ).toBeVisible();

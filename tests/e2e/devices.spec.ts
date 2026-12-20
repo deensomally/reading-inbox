@@ -149,7 +149,7 @@ test("two paired browsers share the personal AI beta and sync offline edits over
     await site.stop();
     offline = true;
     await second.setOffline(true);
-    await laptop.getByRole("button", { name: "1 Essence" }).click();
+    await laptop.getByRole("button", { name: "Essence", exact: true }).click();
     await expect(laptop.locator(".summary-text")).toContainText(
       draft.point.text,
     );

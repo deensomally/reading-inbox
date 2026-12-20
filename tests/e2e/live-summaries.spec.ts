@@ -23,7 +23,7 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
   try {
     site.publisher.routes.set("/journal", { body: rss("") });
     const edition = rss(
-      "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings.</description></item>",
+      "<item><guid>excerpt</guid><link>https://publisher.example.org/tide</link><title>Tide report</title><description>The evening tide is forecast to arrive late. The harbour recorded two tide readings; both were near midnight.</description></item>",
     );
     const calls: string[] = [];
     page.on("request", (r) => {
@@ -42,14 +42,25 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
     expect(calls).toEqual([]);
     await page.locator(".row-link").click();
     await expect(page.locator(".summary-text > p")).toHaveText([
-      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings; both were near midnight.",
     ]);
     await expect(
       page.getByText("Summary of the available excerpt."),
     ).toBeVisible();
     expect(new Set(calls)).toEqual(new Set(["brief"]));
+    // The excerpt supports Understanding. A temporary provider failure
+    // must keep the attributed fallback and the action to retry.
+    await page.route("**/api/articles/*/summary", (route) =>
+      route.fulfill({
+        status: 503,
+        json: {
+          error: "provider_unavailable",
+          message: "Temporarily unavailable.",
+        },
+      }),
+    );
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     await expect(
       page.getByText("Summary unavailable", { exact: true }),
@@ -58,23 +69,27 @@ test("prepares an excerpt Essence in the inbox and opens Brief without preparing
       page.getByText("From the original · Verbatim passage"),
     ).toBeVisible();
     await expect(page.locator(".verbatim blockquote")).toHaveText(
-      "The evening tide is forecast to arrive late. The harbour recorded two tide readings.",
+      "The evening tide is forecast to arrive late. The harbour recorded two tide readings; both were near midnight.",
     );
     await expect(page.locator(".verbatim a")).toHaveAttribute(
       "href",
       "https://publisher.example.org/tide",
     );
-    await expect(page.locator("#stage-source")).toHaveText("Publisher edition");
+    await expect(page.locator(".edition-label")).toHaveText(
+      "Publisher excerpt",
+    );
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.locator(".summary-text")).toHaveCount(0);
     await page.context().setOffline(true);
     await page
       .getByRole("button", { name: "Read original", exact: true })
       .click();
     await expect(page.locator(".original-body")).toContainText("evening tide");
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     await expect(page.locator(".verbatim blockquote")).toContainText(
-      "The harbour recorded two tide readings.",
+      "The harbour recorded two tide readings; both were near midnight.",
     );
     await expect(page.locator(".edition-label")).toHaveText(
       "Publisher excerpt",
@@ -164,13 +179,9 @@ test("measures first and cached reading-depth opens on the paired local service"
             exact: true,
           })
           .click();
-        for (const [index, depth] of [
-          "Essence",
-          "Brief",
-          "Understanding",
-        ].entries()) {
+        for (const depth of ["Essence", "Brief", "Understanding"]) {
           const button = page.getByRole("button", {
-            name: index + 1 + " " + depth,
+            name: depth,
             exact: true,
           });
           const start = performance.now();

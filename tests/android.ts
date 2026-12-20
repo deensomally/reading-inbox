@@ -1,3 +1,4 @@
+import { checkPublisherPreview } from "./reading/reader.ts";
 import { verifyPixel } from "./owner/hybrid.ts";
 import { verifyPrivateBeta } from "./upgrade/private-beta.ts";
 import {
@@ -71,7 +72,7 @@ try {
   await expect(
     page.getByRole("region", { name: "Brief", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "1 Essence", exact: true }).tap();
+  await page.getByRole("button", { name: "Essence", exact: true }).tap();
   for (const [stage, paragraphs] of [
     ["Essence", 1],
     ["Brief", 1],
@@ -207,6 +208,8 @@ try {
   try {
     await checkReadingControls(controls, true, forward);
     await checkReadingDepths(controls, true, forward);
+    await checkPublisherPreview(controls, true, forward);
+    console.log("Android publisher preview and offline handoff passed");
     console.log(
       "Android four reading-depth configurations, cached readings and Original passed",
     );

@@ -19,7 +19,7 @@ Open **Menu → Application settings → Reading depths**. These settings apply 
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | ![Application settings with Brief on and Understanding off](application-settings.png) | ![The same Reading depths switches in light mode](depths-light.png) |
 
-The same fictional river article at 412 × 915 CSS pixels shows each reading path. Only enabled options are numbered. The next action from Brief is **Read original** by default.
+The same fictional river article at 412 × 915 CSS pixels shows each reading path. These Milestone 10 captures show the original numbering. The [current reader](../READER_CLARITY.md#visual-comparison) groups the available labels on the left without numbers. The next action from Brief is **Read original** by default.
 
 | Default, Brief enabled                                           | Both optional depths off                           |
 | ---------------------------------------------------------------- | -------------------------------------------------- |

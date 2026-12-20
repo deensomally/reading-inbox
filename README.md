@@ -6,7 +6,7 @@ A local-first reading PWA for Android and Windows. Phase 1 includes eight fictio
 
 Choose **Menu → Application settings → Reading depths** to show or hide Brief and Understanding. **Brief starts on and Understanding starts off.** The choices sync with paired readers. Turning a depth off keeps accepted readings and positions. The first batch from each subscription counts as history, even after reactivation.
 
-[Reading paths and sync](docs/READING_PREFERENCES.md) · [Before and after](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
+[Reading paths and sync](docs/READING_PREFERENCES.md) · [Article reader comparison](docs/READER_CLARITY.md#visual-comparison) · [Inbox comparison](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
 
 To try the real interface with fictional subscriptions, use Node 24 in a separate checkout, run `npm ci` and `npm run preview:reading`, then use the printed localhost address and one-time code in a fresh Guest profile. Scroll past 40 items, open the first Brief or choose its date for actions. This temporary library uses handwritten fixtures and never calls a model. Press Ctrl+C and close the Guest window when finished.
 

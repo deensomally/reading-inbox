@@ -120,7 +120,7 @@ test("an uncached excerpt can open Understanding directly without preparing Brie
     await first(page).click();
     await expect(page.locator(".summary-text")).toContainText(draft.point.text);
     await expect(page.locator(".depth-nav")).not.toContainText("Brief");
-    await expect(button(page, "2 Understanding")).toBeVisible();
+    await expect(button(page, "Understanding")).toBeVisible();
     await button(page, "More detail").click();
     await expect(page.locator(".summary-text")).toContainText(
       draft.explanation.text,
@@ -137,7 +137,7 @@ test("an uncached excerpt can open Understanding directly without preparing Brie
     await setReadingDepths(page, false, false);
     await setReadingDepths(page, false, true);
     await first(page).click();
-    await button(page, "2 Understanding").click();
+    await button(page, "Understanding").click();
     await expect(page.locator(".summary-text")).toContainText(
       draft.explanation.text,
     );
@@ -185,7 +185,7 @@ test("a failed first offline install recovers on reconnect with the chosen depth
     await context.unroute(asset);
     await setReadingDepths(page, false, true);
     await first(page).click();
-    await button(page, "2 Understanding").click();
+    await button(page, "Understanding").click();
     await expect(page.locator(".summary-text")).toContainText("swifts");
     await context.setOffline(true);
     await page.waitForFunction(() => !navigator.onLine);
@@ -197,7 +197,7 @@ test("a failed first offline install recovers on reconnect with the chosen depth
     await expect(active(page)).toHaveText("Understanding");
     await expect(page.locator(".summary-text")).toContainText("swifts");
     await expect(page.locator(".depth-nav")).not.toContainText("Brief");
-    await expect(button(page, "3 Original")).toBeVisible();
+    await expect(button(page, "Original")).toBeVisible();
   } finally {
     await context.setOffline(false);
     await site.close();
@@ -329,7 +329,7 @@ test("switching Brief off and on while an older publisher edition is checked can
     await setReadingDepths(other, false, false);
     await expect(page.locator(".summary-text")).toContainText("buried");
     await setReadingDepths(other, true, false);
-    await expect(button(page, "2 Brief")).toBeVisible();
+    await expect(button(page, "Brief")).toBeVisible();
     const delivered = page.waitForResponse((r) =>
       r.url().includes("/api/reading-depths"),
     );
@@ -512,7 +512,7 @@ test("switching off a paid reading offline preserves the original credit, suppor
     await expect(page.locator(".depth-nav")).not.toContainText("Understanding");
     await form.understanding.click();
     await expect(form.understanding).toBeChecked();
-    await button(page, "2 Understanding").click();
+    await button(page, "Understanding").click();
     await expect(credit).toHaveText("AI summary · Personal beta");
     await expect.poll(() => paper.evaluate((el) => el.scrollTop)).toBe(330);
     await page.getByText("Supporting passages", { exact: true }).click();

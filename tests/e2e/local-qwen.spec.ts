@@ -49,16 +49,16 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     );
     expect(fixture.calls).toEqual(["essence", "review"]);
     await page.locator(".row-link").click();
-    await expect(page.getByText(/Qwen checked its own summary/)).toBeVisible();
-    await expect(page.locator("#stage-source")).toHaveText(
-      "AI summary · Local Qwen",
-    );
+    await expect(
+      page.getByText(/Local Qwen checked its own summary/),
+    ).toBeVisible();
+    await expect(page.locator("#stage-source")).toHaveText("AI summary");
     await expect(page.locator(".summary-text")).toContainText(
       draft.meaning.text,
     );
     expect(fixture.calls).toEqual(["essence", "review", "brief", "review"]);
     await page
-      .getByRole("button", { name: "3 Understanding", exact: true })
+      .getByRole("button", { name: "Understanding", exact: true })
       .click();
     const deeper = page.getByRole("region", {
       name: "Understanding",
@@ -96,14 +96,15 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     for (const line of source)
       await expect(deeper.locator("details[open]")).toContainText(line);
     for (const [name, line] of [
-      ["2 Brief", draft.meaning.text],
-      ["1 Essence", draft.point.text],
+      ["Brief", draft.meaning.text],
+      ["Essence", draft.point.text],
     ]) {
       await page.getByRole("button", { name, exact: true }).click();
       await expect(page.locator(".summary-text")).toContainText(line);
-      await expect(page.locator("#stage-source")).toHaveText(
-        "AI summary · Local Qwen",
-      );
+      await expect(
+        page.getByText("Local Qwen checked its own summary."),
+      ).toBeVisible();
+      await expect(page.locator("#stage-source")).toHaveText("AI summary");
     }
     expect(fixture.calls).toEqual([
       "essence",

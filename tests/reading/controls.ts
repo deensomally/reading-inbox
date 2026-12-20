@@ -129,9 +129,7 @@ export async function checkReadingDepths(
       );
       await activate(button("Close dialog"));
       await activate(rows.first().locator(".row-link"));
-      await expect(depths.getByRole("button")).toHaveText(
-        names.map((name, i) => String(i + 1) + name),
-      );
+      await expect(depths.getByRole("button")).toHaveText([...names]);
       await expect(page.locator("#stage-name")).toHaveText(
         b ? "Brief" : "Essence",
       );
