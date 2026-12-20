@@ -6,12 +6,18 @@ function useHandoff(a: Article) {
   const db = useLibrary();
   return () => void db.markRead(a.id, "publisherOpened");
 }
-export function PublisherLink({ a }: { a: Article }) {
+export function PublisherLink({
+  a,
+  primary,
+}: {
+  a: Article;
+  primary?: boolean;
+}) {
   const handoff = useHandoff(a);
   return (
     a.publisher && (
       <a
-        className="text-action"
+        className={primary ? "primary" : "text-action"}
         href={a.publisher}
         target="_blank"
         rel="noreferrer"

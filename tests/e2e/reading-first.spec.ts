@@ -128,7 +128,7 @@ test("minimal live inbox, actions, retained Essences, publication browsing and k
     await expect(page.locator(".verbatim blockquote")).toContainText(
       "the Lark",
     );
-    await button(page, "1 Essence").click();
+    await button(page, "Essence").click();
     await expect(page.locator(".summary-text")).toContainText("the Lark");
     await page.reload();
     await button(page, "Back to list").click();

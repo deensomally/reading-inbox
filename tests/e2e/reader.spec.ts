@@ -52,7 +52,7 @@ test("chronology, all four depths, attribution, direct original and warm cache",
     await expect(page.locator("details")).toHaveCount(0);
     await region.locator(".summary-text p").first().dblclick();
     await expect(
-      page.getByRole("button", { name: i + 1 + " " + s }),
+      page.getByRole("button", { name: s, exact: true }),
     ).toHaveAttribute("aria-current", "step");
     await activate(
       page.getByRole("button", { name: "Read original", exact: true }),
@@ -60,7 +60,7 @@ test("chronology, all four depths, attribution, direct original and warm cache",
     );
     await expect(page.locator(".original-body")).toBeVisible();
     await activate(
-      page.getByRole("button", { name: i + 1 + " " + s }),
+      page.getByRole("button", { name: s, exact: true }),
       hasTouch,
     );
     await expect(region.locator(".summary-text")).toBeVisible();
@@ -206,6 +206,14 @@ test("coverage boundaries, clipboard denial and missing text", async ({
     page.getByRole("link", { name: "Open on publisher site" }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: /Copy/ })).toHaveCount(0);
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("link", { name: "Open on publisher site" }).click();
+  const destination = await popup;
+  await expect(destination.locator(".publisher-page")).toContainText(
+    "Listening for the shape of a room",
+  );
+  await expect(destination).toHaveURL(/#\/publisher\/sound$/);
+  await destination.close();
 });
 test("Back restores list position and focus, reopen restores original scroll", async ({
   page,

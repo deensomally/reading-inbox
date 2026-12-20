@@ -8,7 +8,7 @@ export async function backupJourney(page: Page, url: string, android = false) {
       .getByRole("region", { name: "Brief", exact: true })
       .locator(".summary-text"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "1 Essence", exact: true }).click();
+  await page.getByRole("button", { name: "Essence", exact: true }).click();
   await expect(page.locator(".summary-text")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByRole("button", { name: "Back to list" }).click();

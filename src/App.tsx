@@ -5,9 +5,9 @@ import {
   summaryDepths,
   type DepthIntent,
 } from "../shared/summary";
-import { readableEdition } from "../shared/edition";
+import { displayableSummary, readableEdition } from "../shared/edition";
 import { depthEnabled, fullDepths } from "../shared/reading-preferences";
-import { usefulDepth } from "../shared/reading-depth";
+import { readerPath, readingRoute } from "./data/reader-path";
 import {
   useEffect,
   useCallback,
@@ -369,47 +369,74 @@ function Workspace({
       ? { a: article, s: selected.s }
       : undefined;
   const adaptive = !!feeds?.personalBeta && !publisherPassagesOnly;
-  const limitDepth = useMemo(
-    () =>
-      adaptive &&
-      article?.id === id &&
-      article?.permissions.summarise &&
-      readableEdition(article) &&
-      article.blocks.length
-        ? usefulDepth(
-            article.blocks.flatMap((b) =>
-              b.kind === "paragraph" ? [b.text] : [],
-            ),
-          )
-        : undefined,
-    [adaptive, article, id],
-  );
   const depths = feeds?.collector.depths.choices ?? fullDepths;
-  const disabled =
-    live && !publisherPassagesOnly && !depthEnabled(depths, requested);
-  // A stale link or an active depth being turned off may display a saved
-  // Essence. It must not start a different inference as a side effect.
-  const intent = disabled ? "cached" : requestedIntent;
-  const recommended =
-    !intent &&
-    limitDepth &&
+  const path = useMemo(
+    () => article && readerPath(article, adaptive, publisherPassagesOnly),
+    [article, adaptive],
+  );
+  // Accepted readings can predate today's recommended path. Only show
+  // matching, still-permitted entries, including after an offline reload.
+  const canReadCache =
+    !!article?.library &&
+    !publisherPassagesOnly &&
+    article.permissions.summarise &&
+    readableEdition(article);
+  const priorReadings = useLiveQuery(async () => {
+    if (!canReadCache || !path) return;
+    const hidden = summaryDepths.filter((d) => !path.recommended.includes(d));
+    const entries = hidden.length
+      ? await library.summaries.where("articleId").equals(article.id).toArray()
+      : [];
+    return {
+      article,
+      depths: hidden.filter((d) =>
+        entries.some((row) =>
+          displayableSummary(
+            row.summary,
+            article.bodyHash,
+            article.coverage,
+            d,
+            article.blocks.length,
+          ),
+        ),
+      ),
+    };
+  }, [article, library, path, canReadCache]);
+  const older =
+    priorReadings?.article === article
+      ? priorReadings?.depths.filter((d) => depthEnabled(depths, d))
+      : undefined;
+  const waitingForCache =
+    requestedIntent === "cached" &&
     requested !== "original" &&
-    summaryDepths.indexOf(requested) > summaryDepths.indexOf(limitDepth)
-      ? limitDepth
-      : requested;
-  const stage =
-    disabled || (!publisherPassagesOnly && !depthEnabled(depths, recommended))
-      ? "essence"
-      : recommended;
+    canReadCache &&
+    !path?.supported.includes(requested) &&
+    !older;
+  const { stage, intent } =
+    current &&
+    path &&
+    !waitingForCache &&
+    !(live && publisherPassagesOnly && path.supported.length)
+      ? readingRoute(path, depths, requested, requestedIntent, older)
+      : { stage: requested, intent: requestedIntent };
   useEffect(() => {
-    if (id && stage !== requested)
+    if (id && !publisher && (stage !== requested || intent !== requestedIntent))
       navigate(
         readerUrl(collection, id, stage, live, intent),
         true,
         !!history.state?.fromList,
         history.state?.listContext,
       );
-  }, [collection, id, stage, requested, live, intent]);
+  }, [
+    collection,
+    id,
+    stage,
+    requested,
+    live,
+    intent,
+    requestedIntent,
+    publisher,
+  ]);
   const ready = loaded && !!page;
   const rememberFeed = useCallback(() => {
     if (!list.current || location.hash !== hash || id || !live) return;
@@ -857,11 +884,13 @@ function Workspace({
               </section>
             )}
             {(!live || id) &&
-              (current ? (
+              (current && path && !waitingForCache ? (
                 <Reader
                   key={current.a.id + "/" + (id ? stage : "preview")}
                   depths={depths}
-                  limitDepth={limitDepth}
+                  path={path}
+                  adaptive={adaptive}
+                  older={older}
                   intent={intent}
                   liveSummary={feeds?.collector.summary}
                   sharedReadings={feeds?.collector.sharing}
