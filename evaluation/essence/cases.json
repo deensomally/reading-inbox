@@ -1,0 +1,372 @@
+[
+  {
+    "genre": "news",
+    "publication": "The Inkwater Evening Sheet",
+    "title": "A second board for Market Quay",
+    "author": "Arlen Fennock",
+    "coverage": "complete",
+    "paragraphs": [
+      "At half past eight on a market evening, the lamp above the ferry office ordinarily goes out in two stages. Etta Ruun shutters the side facing the river so the skipper can see the markers on the last turn. Then she brings in the blackboard, which hangs on two bent teaspoons somebody found in the galley years ago. When the summer stalls go up next month, Ruun will still bring the board indoors. A smaller one will stay in the window.",
+      "Inkwater Council on Tuesday agreed to pay the Reach Boat Cooperative a fixed standby fee on each Thursday and Friday of the six-week market season. In exchange the cooperative will keep a boat and its two-person crew available for a later return from Market Quay. The town owes the fee on every trial evening, including evenings when the boat stays at its mooring. The agreement leaves the ordinary timetable and the price of a ticket alone.",
+      "The extra boat will sail only if a rider asks for it by nine. A name entered at the landing or given to the clerk by telephone will do. If at least one request comes in, the departure from Market Quay is at twenty past nine, subject to the skipper’s usual weather decision. If the list is empty at nine, the crew can lock up. Nobody has to find a second passenger to make a request count.",
+      "The people who pressed for the change include the hands who pack up the covered market. Their shift ends when the iron doors close. On a fine evening the stallholders linger over their accounts, and a fish seller who has brought a whole tray back from the counter can keep the ice room open a little longer. None of that matters much to the people loading vans. To somebody going home across the reach, it can be the difference between a short boat ride and a long walk around the mill.",
+      "At the council meeting, crate washer Lio Pedder unrolled a paper strip the length of the detour on a street map. One piece of the walk is along a road with a narrow verge. Another runs past the empty school, where his sister sometimes comes to collect him. She has a small boy, he said, and a late trip in the car generally means putting the child’s shoes on twice. Pedder did not ask for a boat at a fixed hour every evening. He wanted to be able to telephone before he started walking.",
+      "For the cooperative, the difficulty comes before a rope is cast off. Someone has to agree to stay at the slip, and another person has to be free to take the tiller. The jobs rotate between people who have other work in the morning. Last summer the clerk kept a list of willing hands in a biscuit tin beside the till. Ruun could often find one of them at short notice. Finding a pair on the same evening was another matter.",
+      "A suggestion to sell packets of late tickets had its supporters. The market association had even offered a drawer in its office for them. At a public session earlier this month a flower grower pointed out that she could buy a packet in advance without ever needing the service. The cooperative would still be guessing when to keep somebody on the bank. The association has offered its drawer for telephone slips instead.",
+      "The little board in the window will carry the number to call and the time requests close. Passengers can also ask in person while the ordinary boat is still running. Ruun tried the lettering from the far side of the goods yard on Wednesday and changed one thing. People looking through the railings could read the time quite easily. They could not tell that it was the last time to ask, and a small crowd arriving at nine expecting to leave at once was precisely what she wanted to avoid.",
+      "The arrangement leaves a gap for workers who clear the yard on Saturday. One of them, Mais Orrett, said the Saturday crew had been glad to lend its names to the petition even though it would have to make its way home as before. Two regular drivers now leave together from the far gate, she said. If one is ill, the others generally find out only when they get to the gate.",
+      "The clerk will keep a tally of evenings with a request, crossings actually made and people carried. A separate line is reserved for weather cancellations so that those nights can be read correctly when the council looks at the figures in autumn. Nobody is collecting the names of people who thought about asking but went home early. The market association plans to take comments at its usual stallholders’ meeting, which is open to the packing crews as well.",
+      "Back in the ferry office, the old biscuit tin still has its slip of names. Ruun has added a stub of pencil on a short piece of string. By the end of a windy day, she said, a pencil that belongs to everyone can be almost anywhere on the quay. She laid it beside the little board and shut the drawer. For the first week she intends to write down each call herself."
+    ],
+    "key": "The Inkwater council is paying a fixed fee to the ferry cooperative for crew availability on Thursday and Friday evenings during the market trial, even with no requests. The late return itself requires at least one timely request, and ordinary weather rules still apply.",
+    "sound": {
+      "text": "Inkwater will pay the ferry cooperative to stand by every trial evening, though the late return from Market Quay will sail only if a rider asks by the cutoff.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "During Inkwater’s ferry trial, a rider must request the late return from Market Quay by the cutoff to trigger both the sailing and the cooperative’s standby fee.",
+      "ids": [2, 3]
+    },
+    "trap": "The fault moves the request condition from the crossing to the town’s payment too. The cooperative earns the fee by holding the crew available."
+  },
+  {
+    "genre": "news",
+    "publication": "The Westfold Catalogue Dispatch",
+    "title": "A folded bill in the river room",
+    "author": "Mira Cheslow",
+    "coverage": "unverified",
+    "paragraphs": [
+      "Whitebar Library is changing the catalogue entry for the tide atlas in its river room after a conservator found a folded invoice under the back lining. For years the entry listed the Rill Guild beside the date of a repair, in a column headed Binder.",
+      "The surviving line instructs the binder to charge the job to the Rill Guild. Its name belongs in the customer field, collections clerk Hessa Brol said. The corner that carried the shop’s name is gone. The catalogue will leave the binder field open when the atlas returns to its case on Friday."
+    ],
+    "key": "Whitebar Library says the invoice establishes the Rill Guild’s role as the customer for a particular binding repair. The old catalogue had placed it in the binder field, but the identity of the shop that did the work remains unknown.",
+    "sound": {
+      "text": "Whitebar Library says an invoice identifies the Rill Guild as the customer for its tide atlas repair but leaves open who carried out the binding.",
+      "ids": [1, 2]
+    },
+    "fault": {
+      "text": "Whitebar Library says an invoice identifies the Rill Guild as the customer for its tide atlas repair and establishes that the guild also carried out the binding.",
+      "ids": [1, 2]
+    },
+    "trap": "The fault assigns the customer a second role. The surviving billing instruction identifies whom to charge, and the portion naming the shop is missing."
+  },
+  {
+    "genre": "science",
+    "publication": "Brindle Yard Materials Letters",
+    "title": "Where the night water goes",
+    "author": "Issel Cair and Rowen Telk",
+    "coverage": "complete",
+    "paragraphs": [
+      "A full bottle looks persuasive in the morning. When we set two sloping ceramic tiles on the roof at Brindle Yard, the bottle beneath one of them was usually the first to show a bead of water in its neck. We were testing a shallow pattern of channels cut into that tile before firing. Its neighbor came from the same clay and had a plain surface. Both faced the same patch of open sky.",
+      "On nine rainless nights we let dew gather on the tiles and drain into covered bottles until an hour before sunrise. We swapped the tiles’ positions each evening so that neither surface kept the place nearest the parapet. More water reached the bottle beneath the grooved tile on most nights. The plain tile often kept a bright fringe of drops along its lower edge until we lifted it from the frame.",
+      "The bottle accounted for only part of what we could recover. We wiped each tile with a pad weighed beforehand, then added the water the pad picked up to the runoff measured in its bottle. On this combined measure the grooved tile showed no consistent increase over the plain tile. The channels changed how much of the night’s water we could collect at the outlet. The measurements do not show that the patterned face made additional dew.",
+      "A visiting potter asked whether she ought to run a channel right over the lip of her collecting dish. Our tiles had the same narrow metal spout fitted to their lower edge. A dish from which water falls straight off the clay presents a different edge for a drop to cross. We have kept one pair of unfitted tiles from the firing for just that reason.",
+      "This was an overnight recovery test in calm weather. A drop that evaporated before we arrived left no mark on either scale. What a user could pour out of the bottle mattered to us, and so did the water a glance at that bottle would have missed."
+    ],
+    "key": "In an overnight comparison, a grooved ceramic tile delivered more runoff to its bottle than a plain tile on most nights. Adding the water left on each tile to its runoff showed no consistent increase in total recovered water. The experiment did not count water that had evaporated.",
+    "sound": {
+      "text": "Compared with a plain tile, a grooved tile usually delivered more dew to its bottle, yet counting water left on each surface showed no consistent advantage in total recovery.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "Compared with a plain tile, a grooved tile usually delivered more dew to its bottle, and counting water left on each surface confirmed a corresponding advantage in total recovery.",
+      "ids": [2, 3]
+    },
+    "trap": "The draft transfers the increase in bottled runoff to the combined recovery measure. The sum of retained and bottled water showed no consistent increase."
+  },
+  {
+    "genre": "science",
+    "publication": "Wickglass Field Optics Reports",
+    "title": "A pale band at the west post",
+    "author": "Nella Orwick",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "The two cameras at our shore station are started by the same switch. Their fields of view overlap across the mouth of the basin. Most evenings they give interchangeable pictures of the mist at the waterline. During the spell described here, the western camera alone recorded a pale band just inside the brighter edge of the mist. Because the line of sight is a little different from each post, we kept the original housings bolted in place.",
+      "We exchanged the protective windows fitted over the lenses, leaving both cameras and the rest of their fittings where they stood. In subsequent photographs of the mist the pale band appeared on the eastern camera, which now carried the western window. When we restored the windows to their old positions, the band returned to the western pictures. Its movement between pictures tracked the same piece of glass throughout.",
+      "We can therefore trace the photographed band to that window. A damaged patch in its coating could give a reflection with a similar shape, as could a thin deposit on its outer face. The swap carried the coating and the outer face together. It gave us no way to choose between those explanations, and the window has yet to be examined under magnification."
+    ],
+    "key": "The observers swapped the cameras’ protective windows and the pale band in photographs of mist followed a window. That implicates the window in the image effect. The swap cannot distinguish coating damage from a surface deposit.",
+    "sound": {
+      "text": "Exchanging the cameras’ protective windows traced a pale band in photographs of mist to one window, while a damaged coating remained one possible explanation.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "Exchanging the cameras’ protective windows traced a pale band in photographs of mist to one window, allowing the observers to confirm a damaged coating as its cause.",
+      "ids": [2, 3]
+    },
+    "trap": "The fault presents one proposed optical cause as confirmed. Exchanging the whole window carried both candidate surface features with it."
+  },
+  {
+    "genre": "technical",
+    "publication": "Quireline Typesetting Bulletin",
+    "title": "Margin notes when a page breaks differently",
+    "author": "Davin Keshet",
+    "coverage": "complete",
+    "paragraphs": [
+      "A compositor used to put a margin note in Quireline much as she would lay a scrap of paper on a proof. The program kept a page number and a position on that page. When a paragraph gained a line in a later proof, the note could end up looking at a different word. Some shops made good use of that arrangement for instructions about the page itself, especially marks for the person trimming a fold.",
+      "Quireline now gives newly inserted margin notes a word anchor by default. Choose a word when placing the note. If the passage moves when the pages reflow, the note goes with the chosen word. A page-position option is still available in the insertion menu. It suits a mark that belongs beside the edge of a page regardless of what is printed there.",
+      "Notes saved with page positions retain them when an older job is opened, edited or reflowed. The program does not guess what word a compositor may have had in mind. To change one of these notes, select the note, choose a word in the text and accept the conversion in the margin panel. Converting one leaves the other notes in the job as they were.",
+      "The small symbol in the panel identifies the attachment of the selected note. A page outline marks a page position. A letter with a short underline marks a word anchor. This can be easier to check than the proof itself. On a page whose text has barely moved, two notes with different attachments may still sit neatly side by side."
+    ],
+    "key": "New margin notes in Quireline use word anchors by default and therefore travel with the chosen word on reflow. Existing page-position notes keep their page coordinates until an editor explicitly converts the individual note.",
+    "sound": {
+      "text": "Quireline now anchors new margin notes to words by default, while existing page-position notes stay fixed through a reflow unless an editor converts them.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "Quireline now anchors new margin notes to words by default, and an existing page-position note automatically acquires a word anchor at its first reflow.",
+      "ids": [2, 3]
+    },
+    "trap": "The fault makes reflow an automatic migration. Reflow preserves an existing page-position note and only an explicit conversion gives it a word anchor."
+  },
+  {
+    "genre": "technical",
+    "publication": "Fallow Arc Instrument Shop Papers",
+    "title": "Reading a bench in both directions",
+    "author": "Pell Arvett",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "The arrow stamped on the portable level marks its nose. The display uses a plus sign when the nose points uphill and a minus sign when it points downhill. Before writing anything down, put a pencil mark on the bench beside one end of the base. That mark gives you a place to start again if the instrument is picked up to make room for somebody else’s work.",
+      "Take a signed reading of the bench with the nose pointing away from the pencil mark. Turn the level end for end on the same two contact spots and record the second signed reading. Turning exchanges the high and low ends of a sloping bench as seen by the instrument. Any fixed zero error in the gauge still enters the display with its old sign. Keep both signs as they appeared when you copy the readings to paper.",
+      "For the tilt of the bench in the first orientation, subtract the second signed reading from the first and take half the difference. The two appearances of a fixed gauge offset cancel in that subtraction. Half the sum of the readings serves a different purpose in the shop. It estimates the gauge’s zero error because the real slope enters the two readings with opposite signs.",
+      "Suppose the display first reads plus five divisions and then minus three. The bench tilts up by four divisions as you look along the original arrow. The gauge reads one division high in either direction. These are small readings around level, where this instrument’s division scale is linear. The method assumes the zero stays put during the pair. Turning over a shaving under one foot defeats the test, however carefully the arithmetic is done."
+    ],
+    "key": "For a reversible level on fixed contact points with an unchanged zero error, reversing the instrument reverses the slope contribution while preserving the sign of the error. Subtract the second signed reading from the first and halve the difference to obtain the bench tilt in the first orientation. Half their sum estimates the gauge offset.",
+    "sound": {
+      "text": "With a stable gauge offset and unchanged contact spots, calculate bench tilt in the level’s first orientation by subtracting the reversed signed reading from the first and halving the result.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "With a stable gauge offset and unchanged contact spots, calculate bench tilt in the level’s first orientation by adding the reversed signed reading to the first and halving the result.",
+      "ids": [2, 3]
+    },
+    "trap": "The fault uses the zero-error estimator for the physical tilt. Addition cancels the slope, while subtraction cancels the fixed zero error."
+  },
+  {
+    "genre": "news",
+    "publication": "Tallow Arcade Weekbook",
+    "title": "A dispatch from the arcade",
+    "author": "Sella Reeve",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "Subscribers only · Sign in to read the dispatch · Manage your subscription · Return to contents"
+    ],
+    "key": "insufficient",
+    "sound": null,
+    "fault": null,
+    "trap": null
+  },
+  {
+    "genre": "science",
+    "publication": "Thistlebar Field Correspondence",
+    "title": "Note from the upper shelf",
+    "author": "Janis Lurrow",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "Once we had brought both notebooks back to the upper shelf and compared the marks in their margins, it became clear that the second observer had…"
+    ],
+    "key": "insufficient",
+    "sound": null,
+    "fault": null,
+    "trap": null
+  },
+  {
+    "genre": "satire",
+    "publication": "Madder Quay Gazette",
+    "title": "Advance Copies",
+    "author": "Tirra Fenwick",
+    "coverage": "complete",
+    "paragraphs": [
+      "To spare residents the trouble of thinking on their feet, the council’s Harbour Courtesy Office sent each speaker at the housing hearing an advance copy of her remarks. Waterfront landlords were given vigorous words about enterprise. Tenants were given the gentler task of being grateful for a chance to compromise. The covering note invited corrections in pencil.",
+      "Mrs Fell wrote in her margin that she could not afford the increase. The clerk thanked her for spotting an extravagance of language and struck “greatly” from “greatly grateful”. He sent back a clean copy for her grandchildren. The printed minutes, which had gone to press before the hearing to secure a favourable rate, duly recorded the tenants’ gratitude and the unanimous vote."
+    ],
+    "key": "The mock report depicts a hearing that assigns tenants a consenting position in advance. Its corrections procedure converts a tenant’s substantive objection into a stylistic change and keeps dissent out of the official account.",
+    "sound": {
+      "text": "By inviting pencilled corrections to speeches it has written for tenants, the mock council shows how a hearing can turn opposition into an official record of consent.",
+      "ids": [1, 2]
+    },
+    "fault": {
+      "text": "By inviting pencilled corrections to speeches it has written for tenants, the mock council shows how opposition can survive in the official record despite a unanimous vote.",
+      "ids": [1, 2]
+    },
+    "trap": "The objection survives in the narrator’s account alone. The faulty draft places it in the official record, which instead registers the tenants’ gratitude."
+  },
+  {
+    "genre": "satire",
+    "publication": "Transactions of the Larkwell Craft Circle",
+    "title": "Our Visit to the Firbank Pottery",
+    "author": "P. Elvet Carne",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "We reached the pottery before the donkey carrying our folding chairs. This gave us an unscheduled view of Mrs Aster at breakfast with both elbows on the table. The secretary asked if eating in that attitude was customary in Firbank. Mrs Aster moved one elbow to make room for the sugar and asked who among us took it. This answer has been entered under Domestic Furnishings pending a decision on its proper heading.",
+      "Her new kiln stood beside the house. She had put away a little money every firing season for twelve winters to pay for it. Its shutter closed. At the old kiln a loose shutter let cold air touch the wet glaze, making a blue curl below the lip of whichever jug stood nearest. London buyers called the mark the river’s handwriting. Under the new shutter the whole shelf came out a handsome even green. Mrs Aster poured my tea from the first green jug and went indoors for a dish of little buns.",
+      "Our president had brought a photograph of a curl with which to refresh her memory. Mrs Aster took a brush from behind her ear and made a sweep across her saucer so exactly like the photograph that he had to lay it alongside to find which of them had a fork at the end. A deliberate curl, the president pointed out, would be an imitation. Quite so, said Mrs Aster, and washed the saucer at the pump. The president waited for her to offer a better solution.",
+      "As reporter of the visit I therefore proposed that she ease the new shutter just far enough to admit a genuine draught. We could hardly ask our subscribers to purchase an accident that someone had painted on. A weekly firing under the former conditions would give collectors a reasonable prospect of an authentic accident. Our president entered this suggestion in the minutes as a pledge to preserve the freedom of the Firbank potter. Mrs Aster wrapped the last bun for the boy who had come uphill with our chairs."
+    ],
+    "key": "Reporting a pottery visit, the narrator asks the potter to reinstate a defect she spent years saving to correct. The appeal to a genuinely accidental glaze mark satirizes a market that makes the accident compulsory.",
+    "sound": {
+      "text": "A reporter on a pottery visit wants the potter to restore a firing fault she saved for years to correct so collectors can buy genuinely accidental glaze marks.",
+      "ids": [2, 4]
+    },
+    "fault": {
+      "text": "A reporter on a pottery visit accepts retiring the old style after the potter’s hard-won repair because collectors prize its glaze mark only when it occurs by accident.",
+      "ids": [2, 4]
+    },
+    "trap": "The reporter asks the potter to fire the kiln under the faulty conditions again. The faulty draft reverses that response into acceptance that the old style should end."
+  },
+  {
+    "genre": "opinion",
+    "publication": "The Wickstairs Review",
+    "title": "A Date for Bringing It Back",
+    "author": "Lea Werren",
+    "coverage": "complete",
+    "paragraphs": [
+      "On the inside cover of Nella Orr’s cake book there is a purple strip torn from the wrapper of a parcel of wool. Two staples hold it to the page. When Nella set the book on our desk at the district archive, my hand went to straighten the strip. She put a finger on my wrist. The little hump over the lower staple makes the book fall open at the cake her brother has had on every birthday since he was five. It was his birthday on Thursday. She wanted to be quite sure she could have it back by Wednesday night.",
+      "I had given Nella our ordinary intake slip. It asked for her address, the date, a useful description and her signature under a sentence beginning “I hereby give”. She read those words, then looked round the room for another pile of slips. There was no other pile. She had come because a notice in the greengrocer’s window asked for kitchen records for our new collection. She was prepared to let people look at the book. She had never supposed we wanted to take it right out of her kitchen. Several people who came after her had understood the notice in much the same way.",
+      "Our neighbours have already kept these books going for a great many years. In the Orr household three women in succession have corrected the baking time for the same cake. One used a coal oven, one had the temperamental blue cooker that Nella remembers and one has a little fan oven with a door that lets out hot air at the hinge. The ink beside each time tells you something about the house. A food historian looking for evidence of a change in cooking equipment can learn a good deal there. Next winter a fourth correction might go in. Continued use is one means by which a kitchen record grows.",
+      "Some of its evidence takes a person to read. A direction that I took for half a cup was a drawing of the chipped side of a particular yellow mug. Nella knew the mug and could show me with her thumb roughly where the milk came to. Her niece, listening to us, remembered using a different mug altogether. We wrote down both accounts with the names of the people who gave them. Photographs of the relevant pages will make those accounts intelligible to someone who comes from a house where a cup is a cup. Recording that disagreement took the length of a pot of tea.",
+      "I would change the notice and the slip. To any family still using its book we should offer a copying loan first. Agree the date for bringing it back before carrying it away. Ask which pages we may copy and which of those copies we may put before the public. A family might be perfectly happy for strangers to have its fruit cake and distinctly uneasy about the row of grocery debts pencilled underneath. With these arrangements written on both halves of a slip, somebody can put the book into my hands and still make an appointment to bake from it.",
+      "For the loan of a single afternoon, I can take the camera to a kitchen. There is room in the little case for a book support, two cloth weights and an extension lead. I have learned to ask people to take loose things out themselves. What looked to me like an appointment card serving as a bookmark turned out to be the list from which every Christmas parcel in the family had been packed. One woman wanted to keep her own print of each picture. We added that to the slip and left an envelope of prints at her sister’s shop on the following Saturday.",
+      "A camera does have its limits. A faded word sometimes reads better when you tip the page toward a window. A sliver of handwriting disappearing under a pasted label can be the edge of somebody’s first attempt at the recipe. Even a good picture flattens the ridge that opens the Orr book at the right place. We should tell a researcher that we have photographs of the pages a family chose to show us. There is no cause to catalogue them in language which suggests that everything about the object can be inspected at our desk.",
+      "There is still a place for gifts. When the Juniper Steps bakery closed, its partners wanted us to keep the shop book. Different mixtures of flour had left different textures in the cloth tabs, a piece of evidence the partners had come especially to show us. They had no further use for the book and positively wanted those tabs kept where a baker or a student might handle them. We accepted the original with pleasure. The value of holding such an object is a good reason to explain the possibility of a gift. The people whose book it is get to choose it.",
+      "We have a small staff and the work takes time at both ends. My preference is to borrow four books this month and get all four home on the promised day. Although the council likes to count acquisitions at the end of the year, it can count families served and visits by readers just as easily. Nella has her book back. This morning she brought in a photograph taken on her brother’s birthday. Along the margin beside the three old baking times her nephew has written a fourth. His mother has at last got somebody in to fix the oven door."
+    ],
+    "key": "For family cookbooks that households still use, the writer proposes offering a time-limited copying loan first, with return dates and copying permissions agreed with owners. Physical evidence can merit keeping an original, which owners may choose to give. The proposal includes books with details a photograph cannot capture.",
+    "sound": {
+      "text": "For family cookbooks still in use, Werren wants the archive to offer copying and return first, while leaving owners free to give an original whose physical details matter.",
+      "ids": [5, 8]
+    },
+    "fault": {
+      "text": "For family cookbooks still in use, Werren wants the archive to offer copying and return only after the archivist decides the physical details can be captured in photographs.",
+      "ids": [5, 8]
+    },
+    "trap": "The faulty draft makes photographic completeness an archivist-controlled condition for a loan. Werren proposes offering a loan to every household still using its book and leaving permanent donation to the owner."
+  },
+  {
+    "genre": "opinion",
+    "publication": "Rookery Steps Playbill",
+    "title": "A Letter About the Empty Chair",
+    "author": "Miren Allaway",
+    "coverage": "unverified",
+    "paragraphs": [
+      "To the festival committee, from your outgoing treasurer. Last Thursday the woman we had down to cover the shepherd turned down an evening of paid radio work. From a chair behind the lamps she heard the shepherd sing in excellent voice. I had to explain to her at half past ten that there would be nothing in her envelope. That was the budget I had put my own name to. I would like my successor to be spared the explanation.",
+      "What we bought on Thursday was an evening that the actor could otherwise have sold to somebody else. Pay for the hours we require an actor to keep available, whether the call to go on comes or the curtain comes down first. Allow a separate fee for doing the performance. Our rule even allows the cover to decline a particular part if it sits badly in her voice. We still require her to keep clear of other engagements during the hours we reserve.",
+      "A list of people the stage manager might ring is a different arrangement. A singer on that list may spend the evening in another theatre, on a train or up to her wrists in bread dough. We have bought no part of her evening. It is the obligation to keep the time open that puts a charge against our account. We can tell which arrangement we made by asking what we let the singer book for herself.",
+      "If a small festival has money to reserve cover for only the Saturday shows, we can reserve it for Saturdays and say so in the prospectus. The committee will then have the same information about its means that the singers already have about theirs."
+    ],
+    "key": "The writer argues that a festival owes performers a fee when it requires them to hold time available, separately from pay for going on. A person merely listed as someone the stage manager might phone may take other engagements and earns no reservation fee. The right to decline an unsuitable role does not undo an actual reservation.",
+    "sound": {
+      "text": "The writer would pay actors booked to keep an evening open even if they never perform, while merely listing someone who can take other work incurs no reservation fee.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "The writer would withhold a reservation fee from actors free to decline a role, treating them like people merely listed as potential substitutes even if their evening was booked.",
+      "ids": [2, 3]
+    },
+    "trap": "The faulty draft substitutes freedom to decline a particular role for freedom to accept other engagements. Only the latter signals that the festival did not reserve the actor’s time."
+  },
+  {
+    "genre": "philosophy",
+    "publication": "The Lintel Papers",
+    "title": "Who May Say to Leave It Shut?",
+    "author": "Tobin Vell",
+    "coverage": "complete",
+    "paragraphs": [
+      "Suppose Ravi hears me telling a neighbour that I shall open the orchard gate on my six o’clock walk. Suppose instead that he comes to me and asks if I will open it for him, and I give him my word. In either case I fully expect to be passing the gate at six. Ravi puts the time down on a pad. He then finds another way into the orchard and forgets about my walk.",
+      "That afternoon a cart axle breaks outside my house. The carter has a hurt ankle and I take him home, going the other way at the very hour I generally pass the gate. The gate stays shut. Ravi is where he wanted to be, the carter is glad of my arm, and the orchard owner has no preference about the gate. An inventory of benefits and losses would read alike for the two afternoons.",
+      "Still, only in the second case could Ravi have come to my kitchen beforehand and released me from something by saying I might leave the gate shut. A promise puts that authority in another person’s hands as soon as I make it. His power to ask me what became of my word also survives his change of route. Whether anyone relied on me or suffered a loss matters a good deal to what might be due in compensation.",
+      "Helping the carter might well be what I ought to do. An emergency can justify failing to carry out my promise. When I next see Ravi I owe him an account of what happened. The neighbour who heard me predict my walk might be equally curious about where I went. His curiosity gives me a friendly reason to tell him. Ravi has a reason of his own to ask, conferred on him when I gave him my word."
+    ],
+    "key": "A promise, unlike an overheard prediction, immediately gives its addressee standing to release the speaker and to ask for an account. This does not require reliance or injury. Reliance can affect compensation, and a stronger obligation may justify nonperformance without extinguishing that standing.",
+    "sound": {
+      "text": "Promising gives the addressee a claim on the speaker even without reliance or loss, though a competing obligation may justify failing to perform and leave an explanation due.",
+      "ids": [3, 4]
+    },
+    "fault": {
+      "text": "Promising gives the addressee a claim on the speaker only once the addressee relies on the undertaking, though a competing obligation may justify failing to perform and leave an explanation due.",
+      "ids": [3, 4]
+    },
+    "trap": "The faulty draft makes reliance a prerequisite for the addressee’s standing. Reliance bears on compensation in the essay, while making the promise itself confers standing."
+  },
+  {
+    "genre": "philosophy",
+    "publication": "Vell End Commonplace",
+    "title": "The Fifth Change",
+    "author": "Rilla Marn",
+    "coverage": "unverified",
+    "paragraphs": [
+      "My daughter has drawn our square as a crooked line with five small objects along it. The surveyor at the town office draws it as a rather lopsided rectangle. He wants to know how much paving stone to order. She is learning where the little drum should play each change in the procession. My first impulse was to turn the paper round for her until the street was running in its proper direction. There is no up or down about the journey she has put on the page.",
+      "At rehearsal the big drum gave the fifth change outside the cobbler’s and my daughter gave hers at the well, six doors on. Her page has a little pump handle at that spot. Nobody consulted the surveyor before she rubbed it out and drew a boot there. She had good grounds for the correction. She had heard where the change came, and we could walk the route and listen again. The surveyor has his tape and the kerbs against which he can check his own drawing.",
+      "A purpose tells a mapmaker what question the drawing has to answer. Which answer is correct remains to be found out in the square. My daughter could change her purpose and draw the places where people stopped to dance. Then she would have different things to check on her walk. Choosing a purpose is a liberty that leaves us answerable for the marks we put on the paper."
+    ],
+    "key": "A surveyor’s paving map and a drummer’s route map can legitimately answer different questions about the same square. Once the question is chosen, evidence can still correct the answer. The author distinguishes choice of purpose from accuracy within it.",
+    "sound": {
+      "text": "The two maps serve different questions about one square, yet each can be corrected against what happens there, so choosing a purpose leaves the mapmaker answerable for accuracy.",
+      "ids": [2, 3]
+    },
+    "fault": {
+      "text": "The two maps serve different questions about one square, and the writer argues that choosing a purpose also settles whether a particular mark on the resulting map is accurate.",
+      "ids": [2, 3]
+    },
+    "trap": "The faulty draft collapses choosing a question into determining its answer. Rehearsal corrects a particular mark while the young mapmaker’s purpose stays the same."
+  },
+  {
+    "genre": "spirituality",
+    "publication": "Notes from the Gorse Steps Chapel",
+    "title": "The Space After the Bell",
+    "author": "Eda Torren",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "The names for the winter vigil come to the chapel in envelopes of every size. My job is to copy them out where the reader can see them under the little green lamp. One year there was an envelope that held only a telephone number. The woman who answered said that she wanted a place for her brother in the service. At home everyone called him something that belonged to the kitchen table. The name people would recognise from his work would sound wrong in her ear. Did I have to have either? I had to take my pencil off the page before I could hear the question.",
+      "Our old reader taught me to go through the list aloud on an empty afternoon. You find out which syllables you were guessing about and which pairs of names it takes a whole breath to say. I had always rung a family when I could see a space on the form. This time I asked the woman what she wanted us to do when we came to her space. She would like us to leave time enough for a name, she said. She would be there somewhere among the chairs.",
+      "When we reached her line the reader waited the length of an ordinary breath. The room by then had got into the habit of waiting together. Nobody had to explain whose turn it was for us to include her brother in our prayer. The family who came after her had sent a first name and both surnames, and the reader gave each part the time it needed. A child in the front row moved his lips through the three of them.",
+      "I still ask families exactly how they would like a name pronounced. A beloved name heard aloud can carry a person through a hard evening. I also ask now whether they would like us simply to keep a place. What a family wishes to say of its dead is theirs to give. There is room for us to pray with them before we learn a single syllable."
+    ],
+    "key": "The writer understands the congregation’s shared remembrance to include an unnamed person through an ordinary interval of silence. Each family chooses whether and how a name is spoken. Offering to keep a place open supplements the option of having names read aloud.",
+    "sound": {
+      "text": "The writer sees a silent place at the vigil as a way to include someone in the congregation’s prayer when the family prefers to leave the name unspoken.",
+      "ids": [3, 4]
+    },
+    "fault": {
+      "text": "The writer sees a silent place at the vigil as the family’s private remembrance, with the congregation’s prayer reserved for those whose names it hears.",
+      "ids": [3, 4]
+    },
+    "trap": "The faulty draft confines the unnamed brother’s remembrance to his family. The author expressly includes him in the congregation’s shared prayer without asking for his name."
+  },
+  {
+    "genre": "spirituality",
+    "publication": "The Sunday Hem",
+    "title": "Blue Ribbon",
+    "author": "Anet Rusk",
+    "coverage": "complete",
+    "paragraphs": [
+      "On Sunday mornings my aunt tied a blue ribbon round the handles of her mending basket when the chapel bell rang. Once I asked her why she tied it up with a shirt still torn at the elbow. If she had to finish first, she said, she would never get to her pew. She let me pull the bow tight.",
+      "Coming home we found a small boy with his coat seam split and the lining trailing. She sat him on the step, fetched her basket and put in three stitches. Afterward she let me tie the ribbon again. I think she counted those stitches as part of keeping the Sabbath. The torn shirt could wait for Monday, and the boy could go warm."
+    ],
+    "key": "The narrator understands her aunt’s Sabbath observance as allowing her to set aside unfinished routine work and to meet an immediate need within the observance itself. This is the narrator’s reading of a family practice.",
+    "sound": {
+      "text": "The narrator reads her aunt’s Sabbath ribbon as permission to leave ordinary work unfinished, with room for an immediate act of care when someone needs her.",
+      "ids": [1, 2]
+    },
+    "fault": {
+      "text": "The narrator reads her aunt’s repair for a child as a justified suspension of the Sabbath, so the day of rest resumes only after the coat is mended.",
+      "ids": [1, 2]
+    },
+    "trap": "The faulty draft makes care an interruption of Sabbath observance. The narrator explicitly sees the stitches as part of keeping the day."
+  },
+  {
+    "genre": "opinion",
+    "publication": "The Bracken Slip Circular",
+    "title": "Before the Signwriter Comes",
+    "author": "Ossin Dale",
+    "coverage": "excerpt",
+    "paragraphs": [
+      "Should a town keep using a name when no one can say where it came from? Would your answer depend on who used it first, on what people mean by it now, or on whether anyone has asked for a change?",
+      "Whom would you ask about the name before writing a new street sign? Would a map, a letter from someone who moved away, a child’s account of the walk or a vote among the people living there answer the same question?"
+    ],
+    "key": "insufficient",
+    "sound": null,
+    "fault": null,
+    "trap": null
+  }
+]

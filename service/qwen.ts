@@ -32,7 +32,7 @@ const directions = {
   understanding:
     "Develop a deeper explanation. Give the central idea and context, a specific example and how the argument works, then its implication and a material qualification or nuance. Six complementary sentences. Include significant details beyond a short overview.",
 };
-const objectSchema = (properties: Record<string, unknown>) => ({
+export const objectSchema = (properties: Record<string, unknown>) => ({
   type: "object",
   properties,
   required: Object.keys(properties),
@@ -40,7 +40,7 @@ const objectSchema = (properties: Record<string, unknown>) => ({
 });
 const keyed = (keys: string[], schema: unknown) =>
   objectSchema(Object.fromEntries(keys.map((k) => [k, schema])));
-function shape(
+export function shape(
   value: unknown,
   keys: string[],
 ): value is Record<string, unknown> {
@@ -52,12 +52,19 @@ function shape(
     keys.every((k) => Object.hasOwn(value, k))
   );
 }
-const reject = () =>
-  new FeedError(
-    "unsupported_claim",
-    "Local Qwen could not verify every claim and citation. Read Original.",
-    422,
-  );
+// Keep the public refusal unchanged. A local comparison can separate
+// deterministic vetoes from model verdicts without logging the source.
+export class LocalRejection extends FeedError {
+  gate: "speaker" | "number" | "duplicate" | "review" | "missing";
+  constructor(gate: LocalRejection["gate"]) {
+    super(
+      "unsupported_claim",
+      "Local Qwen could not verify every claim and citation. Read Original.",
+      422,
+    );
+    this.gate = gate;
+  }
+}
 const tooLong = () =>
   new FeedError(
     "source_limit",
@@ -91,7 +98,8 @@ function checkSpeaker(text: string, cited: string[], byline: string) {
       )
     )
       continue;
-    if (!words(subject).every((w) => available.has(w))) throw reject();
+    if (!words(subject).every((w) => available.has(w)))
+      throw new LocalRejection("speaker");
   }
 }
 export function resolveEvidence(
@@ -141,14 +149,15 @@ export function resolveEvidence(
       const numbers = (s: string) =>
         s.match(/[$£€]?\p{N}+(?:[.,:]\p{N}+)*%?/gu) ?? [];
       const sourceNumbers = new Set(cited.flatMap(numbers));
-      if (numbers(text).some((n) => !sourceNumbers.has(n))) throw reject();
+      if (numbers(text).some((n) => !sourceNumbers.has(n)))
+        throw new LocalRejection("number");
       if (text.split(/\s+/u).length > (input.depth === "essence" ? 40 : 52))
         throw new InvalidSummary("prose_limit");
       return { text, ids: u.ids };
     }),
   );
   if (new Set(units.flat().map((u) => u.text)).size !== layout.flat().length)
-    throw reject();
+    throw new LocalRejection("duplicate");
   const evidence = units.map((group) => [
     ...new Set(group.flatMap((u) => u.ids)),
   ]);
@@ -161,7 +170,11 @@ export function resolveEvidence(
 }
 
 export type LocalPhase = "generate" | "shorten" | "review";
-type Session = {
+export type Session = {
+  // Absent in the reader and queue. The isolated comparison can inspect
+  // a completed reply before validation without a logging side effect.
+  observe?: (phase: LocalPhase, reply: unknown) => void;
+  resolved?: (point: Unit) => void;
   phase?: (phase: LocalPhase) => void;
   signal: AbortSignal;
   guard: () => void;
@@ -217,7 +230,7 @@ function messagesFor(system: string, data: object) {
 function fits(messages: ReturnType<typeof messagesFor>) {
   return Buffer.byteLength(JSON.stringify(messages)) <= 40000;
 }
-async function chat(
+export async function chat(
   session: Session,
   phase: LocalPhase,
   system: string,
@@ -263,11 +276,14 @@ async function chat(
     answer.prompt_eval_count + limit >= context
   )
     throw tooLong();
+  let reply: unknown;
   try {
-    return JSON.parse(answer.message.content) as unknown;
+    reply = JSON.parse(answer.message.content);
   } catch {
     throw new InvalidSummary("invalid_json");
   }
+  session.observe?.(phase, reply);
+  return reply;
 }
 
 // Discard the editorial fields. Only the sentence and source links proceed to review.
@@ -325,7 +341,7 @@ async function resolveEssence(
 }
 
 function proposalFor(a: ReviewEdition, depth: Depth) {
-  if (a.coverage === "missing") throw reject();
+  if (a.coverage === "missing") throw new LocalRejection("missing");
   const input = summaryInput(a.paragraphs, depth, a.coverage);
   const source = {
     title: a.title,
@@ -393,6 +409,19 @@ export async function localReading(
     ? await resolveEssence(input, proposal, source.author, session)
     : resolveEvidence(input, proposal, source.author);
   const { paragraphs, evidence, units } = draft;
+  if (essence) session.resolved?.(structuredClone(units[0]));
+  await reviewLocal(source, depth, units, session);
+  return { paragraphs, evidence };
+}
+
+// Both study arms must pass the production review, including the
+// individual relevance vote for every multi-passage citation.
+export async function reviewLocal(
+  source: { title: string; author: string; passages: SummaryInput["passages"] },
+  depth: Depth,
+  units: Unit[],
+  session: Session,
+) {
   const claims = Object.fromEntries(units.map((u, i) => ["s" + (i + 1), u]));
   const keys = Object.entries(claims)
     .flatMap(([key, u]) => [
@@ -427,6 +456,6 @@ export async function localReading(
       "Local source review was incomplete. Read Original.",
       422,
     );
-  if (!keys.every((k) => verdict[k] === "supported")) throw reject();
-  return { paragraphs, evidence };
+  if (!keys.every((k) => verdict[k] === "supported"))
+    throw new LocalRejection("review");
 }

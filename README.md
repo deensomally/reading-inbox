@@ -89,6 +89,8 @@ The approved Phase 2 plan describes the first real-feed preview at milestone 3 a
 
 ## Verification
 
+The [isolated Essence study](docs/ESSENCE_STUDY.md) compares the released local reading path with an evidence-first candidate. It has no connection to the reader's generation queue. The offline check and the opt-in home measurement are separate commands.
+
 ```sh
 npm ci
 npm run format:check
