@@ -150,6 +150,27 @@ jobs:
           name: android-owner-preview
           path: playwright-report/owner-preview
 
+  frontend-update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Read both approved revisions without live downloads.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - name: Test the live reader update, interruption and rollback in a disposable installation
+        run: node --test tests/startup/reader-update.mjs
+
   availability:
     if: contains(github.event.pull_request.body, '[public-feed-smoke]')
     runs-on: ubuntu-latest
