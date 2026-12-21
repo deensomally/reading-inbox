@@ -12,7 +12,7 @@ import { stories } from "./stories.ts";
 
 // Extra field notes for trying the automatic page boundary in the disposable
 // preview. Keep the same ten stories in screenshots and comparison tests.
-function fieldNotes() {
+function fieldNotes(allPrepared: boolean) {
   const locations = [
     "East Bracken",
     "West Ferry",
@@ -57,7 +57,7 @@ function fieldNotes() {
         author: "Malik Bell",
         title: subject + " · " + place,
         essence:
-          (i + j) % 4
+          allPrepared || (i + j) % 4
             ? `Volunteers counted ${count} ${species} ${site} in ${place}, a first observation for next year’s comparison.`
             : undefined,
         paragraphs: [
@@ -70,11 +70,11 @@ function fieldNotes() {
 }
 export async function readingPreview(
   directory = "dist",
-  extended = false,
+  extended: boolean | "paged" = false,
   transport?: typeof fetch,
 ) {
   const library: typeof stories = extended
-    ? [...stories, ...fieldNotes()]
+    ? [...stories, ...fieldNotes(extended === "paged")]
     : stories;
   const site = await ownerPreview(false, directory, undefined, false, {
     role: "home",

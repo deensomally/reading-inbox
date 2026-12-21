@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ArrowRight, ArrowUpRight, Pause, Play } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Pause, Play, Plus } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { batchSizes, type Batch, type BatchSize } from "../../shared/manual";
 import type { BatchControl } from "../data/manual-batch";
@@ -322,14 +322,54 @@ export function BatchButton({ control }: { control: BatchControl }) {
   );
 }
 
+type PrepareProps = {
+  control: BatchControl;
+  start: (size: BatchSize) => void;
+};
+
+export function PrepareButton({ control, start }: PrepareProps) {
+  const [choosing, setChoosing] = useState(false);
+  const progress = !!(control.running || control.busy);
+  function viewProgress() {
+    setChoosing(false);
+    control.setOpen(true);
+  }
+  return (
+    <>
+      <button
+        className="prepare-button"
+        aria-haspopup="dialog"
+        aria-label={progress ? "View preparation progress" : "Prepare Essences"}
+        onClick={progress ? viewProgress : () => setChoosing(true)}
+      >
+        {!progress && <Plus aria-hidden="true" />}
+        {progress ? "Progress" : "Prepare"}
+      </button>
+      {choosing && (
+        <Dialog title="Prepare Essences" onClose={() => setChoosing(false)}>
+          <PrepareMore
+            empty={false}
+            control={control}
+            onProgress={viewProgress}
+            start={(size) => {
+              setChoosing(false);
+              start(size);
+            }}
+          />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
 export function PrepareMore({
   control,
   start,
   empty,
-}: {
-  control: BatchControl;
-  start: (size: BatchSize) => void;
+  onProgress = () => control.setOpen(true),
+}: PrepareProps & {
   empty: boolean;
+  onProgress?: () => void;
 }) {
   const [size, setSize] = useState<BatchSize>(5);
   const { status, busy, unavailable, running } = control;
@@ -349,7 +389,7 @@ export function PrepareMore({
         </>
       )}
       {running || busy ? (
-        <button className="secondary" onClick={() => control.setOpen(true)}>
+        <button className="secondary" onClick={onProgress}>
           View preparation progress
         </button>
       ) : (
@@ -374,10 +414,7 @@ export function PrepareMore({
           </div>
           <p>Each article is checked. Some may be withheld.</p>
           {b && b.selected > 0 && (
-            <button
-              className="plain batch-last"
-              onClick={() => control.setOpen(true)}
-            >
+            <button className="plain batch-last" onClick={onProgress}>
               Last batch · {b.ready} ready
             </button>
           )}

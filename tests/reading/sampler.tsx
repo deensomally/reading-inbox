@@ -18,6 +18,7 @@ import { FeedEntry } from "../../src/components/FeedEntry";
 import { Dialog } from "../../src/components/Dialogs";
 import {
   BatchButton,
+  PrepareButton,
   PrepareMore,
   WaitingRoom,
   WaitPicker,
@@ -196,7 +197,15 @@ function Preview() {
           {dark ? <Sun /> : <Moon />}
         </button>
       </div>
-      <section className="feed-screen" data-away={away ? "" : undefined}>
+      <section
+        className="feed-screen"
+        style={
+          {
+            "--feed-inset": query ? "8rem" : "clamp(3.45rem,6vw,4.25rem)",
+          } as React.CSSProperties
+        }
+        data-away={away ? "" : undefined}
+      >
         <header
           ref={header}
           className="reading-bar"
@@ -247,13 +256,35 @@ function Preview() {
             </div>
           )}
         </header>
+        <div className="feed-tools">
+          <div className="feed-modes" role="group" aria-label="Feed">
+            <button
+              aria-pressed={essences}
+              onClick={() => {
+                setEssences(true);
+                top();
+              }}
+            >
+              Essences
+            </button>
+            <button
+              aria-pressed={!essences}
+              onClick={() => {
+                setEssences(false);
+                top();
+              }}
+            >
+              All articles
+            </button>
+            <PrepareButton control={control} start={(n) => show(choice, n)} />
+          </div>
+        </div>
         <div
           ref={pane}
           role="region"
           aria-label="Fictional inbox"
           tabIndex={0}
           className="list-scroll"
-          style={{ paddingTop: query ? "8rem" : "clamp(3.45rem,6vw,4.25rem)" }}
           onScroll={(e) => {
             const y = e.currentTarget.scrollTop;
             if (y < 4 || (!query && Math.abs(y - last.current) > 6))
@@ -262,26 +293,6 @@ function Preview() {
           }}
         >
           <div className="feed-column">
-            <div className="feed-modes" role="group" aria-label="Feed">
-              <button
-                aria-pressed={essences}
-                onClick={() => {
-                  setEssences(true);
-                  top();
-                }}
-              >
-                Essences
-              </button>
-              <button
-                aria-pressed={!essences}
-                onClick={() => {
-                  setEssences(false);
-                  top();
-                }}
-              >
-                All articles
-              </button>
-            </div>
             <div
               onClick={(e) => {
                 const link = (e.target as HTMLElement).closest("a");
