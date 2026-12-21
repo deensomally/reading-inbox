@@ -247,7 +247,22 @@ export function WaitingRoom({
               </p>
             )
           )}
+          {control.unconfirmed === "start" &&
+            status?.enabled &&
+            status.remainingMs > 0 && (
+              <p role="status">
+                No new batch confirmed. Go back to reading and try again when
+                ready.
+              </p>
+            )}
+          {control.unconfirmed === "cancel" && (
+            <p role="status">
+              Cancellation not confirmed. Home still reports work in progress.
+              You can cancel again.
+            </p>
+          )}
           {b &&
+            control.unconfirmed !== "start" &&
             (b.selected > 0 ||
               (!unavailable && status?.enabled && status.remainingMs > 0)) && (
               <Progress batch={b} connected={!unavailable} />

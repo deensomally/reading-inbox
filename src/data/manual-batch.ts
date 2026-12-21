@@ -58,6 +58,7 @@ export async function prepareMatches(
   all: Candidates,
   size: BatchSize,
   previous: string | null,
+  id = crypto.randomUUID(),
 ) {
   const editions: Candidates = [];
   let unmatched = false;
@@ -83,7 +84,7 @@ export async function prepareMatches(
   }
   const result = await send(service, {
     action: "start",
-    id: crypto.randomUUID(),
+    id,
     previous,
     size,
     editions,
@@ -95,12 +96,30 @@ export function useBatch(service?: Service) {
   const [status, setStatus] = useState<BatchStatus>();
   const [busy, setBusy] = useState<"finding" | "cancelling">();
   const [unavailable, setUnavailable] = useState(false);
-  const [open, setOpen] = useState(false);
+  const [open, show] = useState(false);
+  // While the dialog is open, distinguish the requested transition from the
+  // previous batch. Losing a reply must only trigger reads, never a replay.
+  const [expected, setExpected] = useState<{
+    action: "finding" | "cancelling";
+    id: string;
+  }>();
+  function setOpen(value: boolean) {
+    if (!value) setExpected(undefined);
+    show(value);
+  }
   const sequence = useRef(0);
   const writing = useRef(false);
   const running = pending(status?.batch);
   const commit = useCallback((data: BatchStatus) => {
-    setStatus(data);
+    // Two readers may have joined the same active batch under different
+    // request IDs. Finishing it must still show the shared result.
+    if (pending(data.batch))
+      setExpected((e) => (e?.action === "finding" ? undefined : e));
+    setStatus((last) =>
+      last?.unmatched && data.batch && data.batch.id === last.batch?.id
+        ? { ...data, unmatched: true }
+        : data,
+    );
     setUnavailable(false);
   }, []);
   const check = useCallback(async () => {
@@ -124,6 +143,7 @@ export function useBatch(service?: Service) {
     }
     void poll();
     window.addEventListener("online", check);
+    window.addEventListener("offline", check);
     window.addEventListener("focus", check);
     window.addEventListener("preparationchange", check);
     document.addEventListener("visibilitychange", check);
@@ -131,6 +151,7 @@ export function useBatch(service?: Service) {
       ended = true;
       clearTimeout(timer);
       window.removeEventListener("online", check);
+      window.removeEventListener("offline", check);
       window.removeEventListener("focus", check);
       window.removeEventListener("preparationchange", check);
       document.removeEventListener("visibilitychange", check);
@@ -144,12 +165,14 @@ export function useBatch(service?: Service) {
 
   async function act(
     action: "finding" | "cancelling",
+    id: string,
     request: () => Promise<BatchStatus>,
   ) {
     if (!service || writing.current) return;
     ++sequence.current;
     writing.current = true;
     setBusy(action);
+    setExpected({ action, id });
     setOpen(true);
     try {
       commit(await request());
@@ -167,19 +190,40 @@ export function useBatch(service?: Service) {
       setOpen(true);
       return;
     }
-    const previous = status?.batch?.id ?? null;
-    void act("finding", () =>
-      prepareMatches(service, batchCandidates(view), size, previous),
-    );
+    const id = crypto.randomUUID();
+    void act("finding", id, async () => {
+      const candidates = batchCandidates(view);
+      // A tap can beat the very first status poll on a restored list.
+      const before = status ?? (await service.request<BatchStatus>(endpoint));
+      if (pending(before.batch)) return before;
+      return prepareMatches(
+        service,
+        candidates,
+        size,
+        before.batch?.id ?? null,
+        id,
+      );
+    });
   }
   function cancel() {
     if (service && batchId)
-      void act("cancelling", () =>
+      void act("cancelling", batchId, () =>
         send(service, { action: "cancel", id: batchId }),
       );
   }
+  const unconfirmed =
+    busy || unavailable || !expected
+      ? undefined
+      : expected.action === "finding"
+        ? !running && batchId !== expected.id
+          ? "start"
+          : undefined
+        : running && batchId === expected.id
+          ? "cancel"
+          : undefined;
   return {
     status,
+    unconfirmed,
     running,
     busy,
     open,

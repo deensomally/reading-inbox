@@ -31,7 +31,7 @@ This private release starts at the merged reader changes in PR #21. Keep the mod
 
 - **No more eligible articles.** Try All articles or widen the search. The queue skips current cache hits, inactive subscriptions, restricted or inadequate sources and editions already withheld. A new manual batch does not reset a failed source review.
 - **Paused or out of time.** Check the home local opt-in and daily meter. Avoid changing the automatic switches to run a manual batch. Already queued work can resume when permitted after midnight UTC. Cancel the rest if you no longer want it.
-- **Disconnected.** Keep reading retained material. Check home is awake, signed in, connected privately and running. Reconnect and check progress before making another request. A missing acknowledgement may mean home already accepted it. A stale lease can delay recovery for up to five minutes. An offline tap is never stored for future inference.
+- **Disconnected.** Keep reading retained material. Check home is awake, signed in, connected privately and running. Reconnect and check progress before making another request. A missing acknowledgement may mean home already accepted the batch. If the reader reports **No new batch confirmed**, check the latest progress before tapping again. If a cancellation remains unconfirmed and work is still active, tap **Cancel remaining work** again. The reader never automatically resends these actions. After an interruption a worker can take up to five minutes to resume.
 - **Windows.** Use the [sign-in controls and rollback procedure](RELEASE_1_WINDOWS.md#maintenance-and-rollback). Leave the original data, profiles and both private pairings intact. Never discard unsent edits to resolve a discrepancy.
 
 ## How a batch works

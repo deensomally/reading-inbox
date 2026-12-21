@@ -146,6 +146,7 @@ function Preview() {
       batch,
     },
     busy: undefined,
+    unconfirmed: undefined,
     running: pending(batch),
     open,
     setOpen,

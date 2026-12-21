@@ -371,3 +371,49 @@ test("an empty quote history falls back to progress and a new Essence arrives wi
     await fixture.close();
   }
 });
+
+test("lost starts and cancellations distinguish an uncommitted request from an accepted one without resubmitting", async ({
+  page,
+}) => {
+  test.slow();
+  const f = await batchPreview();
+  const dialog = page.getByRole("dialog");
+  let starts = 0,
+    cancellations = 0;
+  try {
+    await pairPage(page, f.site, "default");
+    await expect(rows(page)).toHaveCount(8);
+    await page.route("**/api/preparation/batch", async (route) => {
+      const r = route.request();
+      if (r.method() !== "POST") return route.continue();
+      const action = r.postDataJSON().action;
+      if (action !== "start" && action !== "cancel") return route.continue();
+      // First lose the request before the home transaction. On an
+      // explicit second tap lose only the acknowledgement after commit.
+      if ((action === "start" ? ++starts : ++cancellations) === 2)
+        await route.fetch();
+      await route.abort("failed");
+    });
+    await button(page, "Prepare more Essences").click();
+    await expect(dialog).toContainText("No new batch confirmed");
+    await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+    expect(f.model.calls).toEqual([]);
+    expect(starts).toBe(1);
+    await button(page, "Back to reading").click();
+    await button(page, "Prepare more Essences").click();
+    await expect(dialog).toContainText("Generating Essence", {
+      timeout: 15000,
+    });
+    await expect(dialog).not.toContainText("No new batch confirmed");
+    await button(page, "Cancel remaining work").click();
+    await expect(dialog).toContainText("Cancellation not confirmed");
+    expect(cancellations).toBe(1);
+    await button(page, "Cancel remaining work").click();
+    await expect(dialog).toContainText("5 cancelled");
+    await expect(dialog).not.toContainText("Cancellation not confirmed");
+    expect(f.model.calls).toEqual(["essence"]);
+    expect([starts, cancellations]).toEqual([2, 2]);
+  } finally {
+    await f.close();
+  }
+});
