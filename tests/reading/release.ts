@@ -118,6 +118,15 @@ export async function checkRelease(
       timeout: 15000,
     });
     await expect(dialog).toContainText("5 requested");
+    // This feed is empty. No scroll or article opening has saved its scope.
+    // Reload while the first edition is still held by the simulated worker.
+    await page.reload();
+    await expect(page.locator(".feed-context")).toContainText("Inlet Almanac");
+    await expect(rows).toHaveCount(0);
+    await button("View preparation progress").first().click();
+    await expect(dialog).toContainText("Generating Essence");
+    await expect(dialog).toContainText("5 requested");
+    expect(model.calls).toEqual(["essence"]);
     await expect(progress).toHaveAttribute("value", "0");
     await expect(page.getByLabel("Waiting experience")).toHaveValue("breathe");
     await expect(page.locator(".breath-orb")).toHaveCSS(

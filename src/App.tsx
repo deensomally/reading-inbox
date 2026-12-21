@@ -724,6 +724,7 @@ function Workspace({
                 terms={matches.terms}
                 page={page}
                 change={changeOptions}
+                rememberFeed={rememberFeed}
                 clear={clearOptions}
                 resize={(size, name) =>
                   name === undefined

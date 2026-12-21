@@ -50,6 +50,7 @@ export function ReadingFeed({
   page,
   resize,
   change,
+  rememberFeed,
   clear,
   actions,
   manage,
@@ -69,6 +70,7 @@ export function ReadingFeed({
   page: ReturnType<typeof resultPage>;
   resize: (size: number, name?: string) => void;
   change: (patch: Partial<SearchOptions>) => void;
+  rememberFeed: () => void;
   clear: () => void;
   actions: () => void;
   manage: () => void;
@@ -89,6 +91,11 @@ export function ReadingFeed({
   const showModes = feeds.paired && !publisherPassagesOnly;
   const manual = showModes && local;
   const batch = useBatch(manual ? collector.session : undefined);
+  // A publication with no Essences may never scroll. Persist the exact list
+  // when entering progress, before a reload can lose the scope of the next tap.
+  useLayoutEffect(() => {
+    if (batch.open) rememberFeed();
+  }, [batch.open, rememberFeed]);
   const waiting = useWaiting();
   const { action, actions: articleActions } = useArticleActions(
     library,
