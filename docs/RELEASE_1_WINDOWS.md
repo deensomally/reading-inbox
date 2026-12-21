@@ -47,6 +47,22 @@ Write-Output "Verified stopped backup at $copy"
 
 Leave the verified copy untouched. Never launch a collector against it. In the new folder use `npm.cmd run essence:report` privately before and after starting home. This opens the existing database read-only. Compare current accepted, eligible, missing reasons and any measured processing times. Missing observations are unknown. Verify that the current automatic switches, opt-in, cap and accounting match the private notes.
 
+## Choose the Windows startup host
+
+Use the same shell for installation, sign-in, the home shortcut and maintenance. Existing Windows PowerShell 5.1 installations keep that host. If its normal policy blocks scripts, leave that policy in place. Where the local policy permits PowerShell 7, use the stable system installation in Program Files. Never change execution policy, strip download protection or use a process policy override. If either policy or signature verification fails, stop and keep the working installation.
+
+Before the switch, rehearse on a disposable copy and private test shortcuts. From an ordinary Windows console check the Microsoft signature before starting the shell. These commands can be entered interactively without running a script in Windows PowerShell.
+
+```powershell
+$pwsh = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7\pwsh.exe'
+$sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $pwsh -ErrorAction Stop
+if ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'Microsoft Corporation') {
+  & $pwsh -NoLogo -NoProfile
+} else { throw 'Check the Microsoft-signed PowerShell 7 installation.' }
+```
+
+In the new console verify a stable 7.x version, inspect Get-ExecutionPolicy -List and confirm Process is Undefined. Resolve all installation variables again in that console. Run the normal commands below from the verified release folder. The installer checks the actual host and uses its absolute path for the independent Status process and both managed shortcuts. Inspect their targets and the shell entry in links.json. A failed check must leave no new startup link and must restore the original desktop shortcut. Do not start the service after a failed installation. Use Remove from the same shell to undo a successful registration. An existing registration requires controlled removal before changing hosts.
+
 ## 3 · Home
 
 Use the following from the new folder. Use the actual existing **Start Reading Box.lnk** location. Resolve the current Brave executable and exact profile directory from the original launcher or the paired browser's profile path. The profile directory is usually `Default` or `Profile 1`, independent of its display name. Keep existing user-data directory customisations. If the current launcher has a different format or a nonstandard browser command, preserve it separately and verify the correct way to open the paired profile before switching. Never overwrite an unrelated shortcut.

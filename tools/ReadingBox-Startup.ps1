@@ -42,9 +42,34 @@ function Read-ReadingBoxFile([string]$Path) {
     finally { $reader.Dispose() }
   } finally { $stream.Dispose() }
 }
-function Set-ReadingBoxLink([string]$Path, [string]$Mode) {
+function Get-ReadingBoxShell {
+  # Keep the existing Desktop route. Never discover an alternate host via PATH
+  # or switch shells after a failed policy check.
+  if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    return (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe')
+  }
+  $version = $PSVersionTable.PSVersion
+  if (!$IsWindows -or $version.Major -ne 7 -or $version.PreReleaseLabel) {
+    throw 'Use stable Microsoft PowerShell 7 on Windows.'
+  }
+  $expected = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7\pwsh.exe'
+  $exe = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+  if ($exe -ne $expected -or (Join-Path $PSHOME 'pwsh.exe') -ne $expected) {
+    throw 'Use the system PowerShell 7 installation in Program Files.'
+  }
+  $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $exe -ErrorAction Stop
+  if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or
+      $sig.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'Microsoft Corporation') {
+    throw 'Cannot verify the Microsoft signature on PowerShell 7.'
+  }
+  if ((Microsoft.PowerShell.Security\Get-ExecutionPolicy -Scope Process) -ne 'Undefined') {
+    throw 'Run PowerShell 7 under the normal account policy without a process override.'
+  }
+  return $exe
+}
+function Set-ReadingBoxLink([string]$Path, [string]$Mode, [string]$Shell) {
   $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
-  $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $shortcut.TargetPath = $Shell
   $shortcut.WorkingDirectory = $root
   $shortcut.Arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "' + $scriptFile + '" -Action ' + $Mode + ' -StateDirectory "' + $state + '"'
   $shortcut.WindowStyle = 7
@@ -81,6 +106,7 @@ foreach ($name in $hiddenNames) {
 try {
   if ($Action -eq 'Install') {
     if (!$Role -or !$HomeHost) { throw 'Supply the existing role and private hostname.' }
+    $shell = Get-ReadingBoxShell
     if (!$DataDirectory) { $DataDirectory = Join-Path $env:LOCALAPPDATA 'Reading Box\feeds' }
     if (!$ReaderProfile) { $ReaderProfile = 'local' }
     if (!$CollectorPort) { $CollectorPort = 4318 }
@@ -105,7 +131,7 @@ try {
       $settings.tailscale = (Get-Command tailscale.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     }
     $null = New-Item -ItemType Directory -Path $state
-    $links = @{ node=$node; root=$root; auto=$auto; desktop=$HomeShortcut; browser=$Browser; profile=$BrowserProfile }
+    $links = @{ node=$node; shell=$shell; root=$root; auto=$auto; desktop=$HomeShortcut; browser=$Browser; profile=$BrowserProfile }
     $created = $false
     $edited = $false
     try {
@@ -117,18 +143,19 @@ try {
         $links.oldHash = (Get-FileHash -LiteralPath $original).Hash
         if ($links.oldHash -ne (Get-FileHash -LiteralPath $HomeShortcut).Hash) { throw 'Desktop shortcut backup differs.' }
         $edited = $true
-        Set-ReadingBoxLink $HomeShortcut 'Open'
+        Set-ReadingBoxLink $HomeShortcut 'Open' $shell
         $links.newHash = (Get-FileHash -LiteralPath $HomeShortcut).Hash
       }
-      Set-ReadingBoxLink $auto 'Logon'
+      Set-ReadingBoxLink $auto 'Logon' $shell
       $created = $true
       $links.autoHash = (Get-FileHash -LiteralPath $auto).Hash
       Write-ReadingBoxFile $manifest ($links | ConvertTo-Json -Compress)
       # Verify the same account can launch the script under its normal sign-in
       # policy. Do not change execution policy or register an untested shortcut.
-      $shell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-      $null = & $shell -NoLogo -NoProfile -NonInteractive -File $scriptFile -Action Status -StateDirectory $state
-      if ($LASTEXITCODE -ne 0) { throw 'Normal PowerShell startup policy or status check failed.' }
+      $probe = & $shell -NoLogo -NoProfile -NonInteractive -File $scriptFile -Action Status -StateDirectory $state
+      if ($LASTEXITCODE -ne 0 -or ($probe -join '') -ne 'Stopped.') {
+        throw 'Normal PowerShell startup policy or status check failed.'
+      }
     } catch {
       if ($created) { Remove-Item -LiteralPath $auto }
       if ($edited) { Copy-Item -LiteralPath $original -Destination $HomeShortcut -Force }

@@ -9,6 +9,20 @@ $scriptFile = (Resolve-Path 'tools\ReadingBox-Startup.ps1').Path
 $auto = Join-Path $folder 'Reading Box private reader.lnk'
 $settings = @{StateDirectory=$state;StartupFolder=$folder}
 $hostName = 'desk.example.ts.net'
+function Assert-StartupHost([string]$Expected, [string]$Desktop) {
+  $links = Get-Content -Raw (Join-Path $state 'links.json') | ConvertFrom-Json
+  if ($links.shell -ne $Expected) { throw 'Unexpected registered shell.' }
+  foreach ($path in @($auto,$Desktop)) {
+    if (!$path) { continue }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+    $mode = if ($path -eq $auto) { 'Logon' } else { 'Open' }
+    $arguments = '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "' + $scriptFile + '" -Action ' + $mode + ' -StateDirectory "' + $state + '"'
+    if ($shortcut.TargetPath -ne $Expected -or $shortcut.Arguments -ne $arguments) {
+      throw 'The shortcut changed host, policy or arguments.'
+    }
+  }
+}
+$desktopShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 function Wait-TestReader {
   $until = [DateTime]::UtcNow.AddSeconds(55)
   do {
@@ -35,6 +49,7 @@ $env:READING_BOX_TAILNET_HOST = 'not-the-laptop.example.ts.net'
 $env:OPENAI_API_KEY = 'must-be-ignored'
 try {
   & $scriptFile -Action Install -Role laptop -HomeHost $hostName -DataDirectory $data -CollectorPort 54318 @settings
+  Assert-StartupHost $desktopShell
   if ($env:OPENAI_API_KEY -ne 'must-be-ignored') { throw 'Parent process changed.' }
   if ((Get-Content -Raw (Join-Path $state 'startup.json')).Contains('must-be-ignored')) { throw 'Unexpected inheritance.' }
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($auto)
@@ -104,6 +119,7 @@ class TestTail {
   $shortcut.Save()
   $hash = (Get-FileHash $linkFile).Hash
   & $scriptFile -Action Install -Role home -HomeHost $hostName -Login 'reader@example.test' -DataDirectory $data -HomeShortcut $linkFile @settings
+  Assert-StartupHost $desktopShell $linkFile
   if ($hash -eq (Get-FileHash $linkFile).Hash) { throw 'Unified shortcut unchanged.' }
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($linkFile)
   if (!$link.Arguments.Contains('-Action Open')) { throw 'Wrong desktop action.' }
@@ -111,6 +127,58 @@ class TestTail {
   & $scriptFile -Action Remove @settings
   if ((Test-Path $auto) -or $hash -ne (Get-FileHash $linkFile).Hash) { throw 'Desktop restore failed.' }
   Write-Output 'Home route check, desktop launcher, backup and exact restoration passed.'
+
+  # Exercise the real stable host, even though this fixture runs under 5.1.
+  # No shell on PATH (including an unrelated pwsh.exe) should be selected.
+  $pwshExe = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PowerShell\7\pwsh.exe'
+  $sig = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $pwshExe
+  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'Microsoft Corporation') {
+    throw 'Expected a signed PowerShell 7 installation.'
+  }
+  Copy-Item -LiteralPath $exe -Destination (Join-Path $work 'pwsh.exe')
+  $common = @('-NoLogo','-NoProfile','-NonInteractive','-File',$scriptFile,'-StateDirectory',$state,'-StartupFolder',$folder)
+  try {
+    & $pwshExe @common -Action Install -Role home -HomeHost $hostName -Login 'reader@example.test' -DataDirectory $data -HomeShortcut $linkFile
+    if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 install or Status failed.' }
+    Assert-StartupHost $pwshExe $linkFile
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($auto)
+    $started = Start-Process -FilePath $link.TargetPath -ArgumentList $link.Arguments -WindowStyle Hidden -PassThru
+    if (!$started.WaitForExit(30000) -or $started.ExitCode -ne 0) { throw 'PowerShell 7 sign-in failed.' }
+    $running = Wait-TestReader
+    if ($running.role -ne 'home' -or $running.connection -ne 'existing') { throw 'Unexpected private route.' }
+    & $pwshExe @common -Action Pause
+    if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 pause failed.' }
+    Assert-Idle
+  } finally {
+    if (Test-Path (Join-Path $state 'links.json')) {
+      & $pwshExe @common -Action Remove
+      if ($LASTEXITCODE -ne 0) { throw 'PowerShell 7 removal failed.' }
+    }
+  }
+  if ((Test-Path $auto) -or $hash -ne (Get-FileHash $linkFile).Hash) { throw 'PowerShell 7 restore failed.' }
+  Write-Output 'Signed PowerShell 7 logon, home shortcut, private route, pause and restoration passed.'
+
+  # Keep the installer unchanged and fail its child Status check in isolation.
+  # A nonzero result must undo both links, even after a successful preflight.
+  $scratch = (New-Item -ItemType Directory -Path (Join-Path $work 'Status fixture\tools') -Force).FullName
+  $copy = Join-Path $scratch 'ReadingBox-Startup.ps1'
+  Copy-Item -LiteralPath $scriptFile -Destination $copy
+  @'
+import { writeFileSync } from "node:fs";
+if (process.argv[2] === "idle") {
+  writeFileSync(new URL("checked", import.meta.url), "status");
+  process.exitCode = 1;
+}
+'@ | Set-Content -Encoding Ascii -LiteralPath (Join-Path $scratch 'startup.ts')
+  $failure = '-NoLogo -NoProfile -NonInteractive -File "' + $copy + '" -Action Install -Role home -HomeHost ' +
+    $hostName + ' -Login reader@example.test -DataDirectory "' + $data + '" -HomeShortcut "' + $linkFile +
+    '" -StartupFolder "' + $folder + '" -StateDirectory "' + $state + '"'
+  $failed = Start-Process -FilePath $pwshExe -ArgumentList $failure -WindowStyle Hidden -PassThru
+  if (!$failed.WaitForExit(30000) -or $failed.ExitCode -eq 0 -or !(Test-Path (Join-Path $scratch 'checked')) -or
+      (Test-Path $auto) -or (Test-Path $state) -or $hash -ne (Get-FileHash $linkFile).Hash) {
+    throw 'Failed Status did not roll back the PowerShell 7 registration.'
+  }
+  Write-Output 'Failed PowerShell 7 Status rolled back both links.'
 } finally {
   $env:Path = $oldPath
 }
