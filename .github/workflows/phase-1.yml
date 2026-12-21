@@ -72,18 +72,6 @@ jobs:
         with:
           name: reading-box-1-offline-preview
           path: playwright-report/Reading-Box-1.0.html
-      - name: Test production upgrades in Windows Brave
-        if: matrix.channel == 'chrome'
-        shell: pwsh
-        run: |
-          choco install brave --yes --no-progress
-          $bravePath = 'BraveSoftware\Brave-Browser\Application\brave.exe'
-          $env:READER_BROWSER_EXECUTABLE = Join-Path $env:LOCALAPPDATA $bravePath
-          if (!(Test-Path -LiteralPath $env:READER_BROWSER_EXECUTABLE)) {
-            $env:READER_BROWSER_EXECUTABLE = Join-Path $env:ProgramFiles $bravePath
-          }
-          (Get-Item -LiteralPath $env:READER_BROWSER_EXECUTABLE -ErrorAction Stop).VersionInfo.ProductVersion
-          npx.cmd playwright test --project=desktop --workers=1 --grep "Milestone 3 subscription checkpoint|Milestone 5 worker|Milestone 6 library|Milestone 7 library|Milestone 7B library|Milestone 8 library|publisher passages and Original|personal AI beta|PR 20 to 1.0|Essence-first release"
       - name: Sample live publishers with the local service
         if: matrix.channel == 'chrome' && contains(github.event.pull_request.body, '[public-feed-smoke]')
         continue-on-error: true # The deterministic publisher tests above are required on every PR.
@@ -102,6 +90,31 @@ jobs:
           name: reading-box-preview
           path: dist
           include-hidden-files: true
+  # The two Windows browsers can exceed a single runner's time budget.
+  # Keep the production upgrade matrix and the same per-test deadlines.
+  brave:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test production upgrades in Windows Brave
+        shell: pwsh
+        run: |
+          choco install brave --yes --no-progress
+          $bravePath = 'BraveSoftware\Brave-Browser\Application\brave.exe'
+          $env:READER_BROWSER_EXECUTABLE = Join-Path $env:LOCALAPPDATA $bravePath
+          if (!(Test-Path -LiteralPath $env:READER_BROWSER_EXECUTABLE)) {
+            $env:READER_BROWSER_EXECUTABLE = Join-Path $env:ProgramFiles $bravePath
+          }
+          (Get-Item -LiteralPath $env:READER_BROWSER_EXECUTABLE -ErrorAction Stop).VersionInfo.ProductVersion
+          npx.cmd playwright test --project=desktop --workers=1 --grep "Milestone 3 subscription checkpoint|Milestone 5 worker|Milestone 6 library|Milestone 7 library|Milestone 7B library|Milestone 8 library|publisher passages and Original|personal AI beta|PR 20 to 1.0|Essence-first release|lost starts and cancellations"
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 20
