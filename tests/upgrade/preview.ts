@@ -14,6 +14,7 @@ const milestoneFive = "2583841653c37d3549753d7e567cf0fc3ab061ac";
 const editions = {
   phase1: phaseOne,
   hybrid: "f36bfbd0ac2f887bd33a48e9ec2484bb920910d5",
+  readingFirst: "05c7f1f575a034c848b75db101c3c7c2b5e2a4ec",
   milestone3: milestoneThree,
   milestone9: "2123f3b0401baf99b18ab41b55e2ddd97389eb7f",
   milestone8: "9a62cd7debbb5be00e6e2164273ba2d0e8ee48cd",
@@ -25,6 +26,7 @@ const editions = {
 type Edition = keyof typeof editions;
 const serviceEditions = new Set<Edition>([
   "hybrid",
+  "readingFirst",
   "milestone7",
   "milestone7b",
   "milestone8",
@@ -35,11 +37,11 @@ export function extractRelease(
   directory: string,
   paths: string[],
 ) {
-  const archive = execFileSync("git", [
-    "archive",
-    editions[previous],
-    ...paths,
-  ]);
+  const archive = execFileSync(
+    "git",
+    ["archive", editions[previous], ...paths],
+    { maxBuffer: 8 * 1024 * 1024 },
+  );
   execFileSync("tar", ["-xf", "-", "-C", directory], { input: archive });
 }
 
@@ -130,6 +132,7 @@ export async function upgradePreview() {
 export async function subscriptionUpgradePreview(
   previous:
     | "hybrid"
+    | "readingFirst"
     | "milestone3"
     | "milestone5"
     | "milestone6"

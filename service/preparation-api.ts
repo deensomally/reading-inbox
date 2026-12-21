@@ -1,3 +1,4 @@
+import type { BatchCommand } from "../shared/manual.ts";
 import type { FastifyInstance } from "fastify";
 import type { Catalog } from "./catalog.ts";
 import type { Replica } from "./replica.ts";
@@ -100,6 +101,39 @@ export function preparationRoutes(
       scans.delete(req.installation);
       return prep.hint(req.installation);
     },
+  );
+  const batch = (owner: string, command: BatchCommand) => {
+    check(owner);
+    return replica?.laptop
+      ? replica.forwardBatch(command)
+      : prep.manual.command(owner, command);
+  };
+  app.get("/api/preparation/batch", async (req) =>
+    batch(req.installation, { action: "status" }),
+  );
+  const id = windowRequest.properties.view;
+  const editions = windowRequest.properties.editions;
+  app.post<{ Body: BatchCommand }>(
+    "/api/preparation/batch",
+    {
+      bodyLimit: 40 * 1024,
+      schema: {
+        body: {
+          oneOf: [
+            shape({ action: { const: "scan" }, editions }),
+            shape({
+              action: { const: "start" },
+              id,
+              previous: { anyOf: [id, { type: "null" }] },
+              size: { enum: [5, 10, 20] },
+              editions,
+            }),
+            shape({ action: { const: "cancel" }, id }),
+          ],
+        },
+      },
+    },
+    async (req) => batch(req.installation, req.body),
   );
   app.get("/api/preparation/window", async (req) => {
     check(req.installation);

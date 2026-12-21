@@ -64,6 +64,7 @@ import {
   type Row,
   type SearchOptions,
 } from "./data/search";
+import { openingEssences } from "./data/manual-batch";
 import { ReadingFeed } from "./components/ReadingFeed";
 import type { PreparationTab } from "./data/reading-window";
 import type { Feeds } from "./components/ReadingMenu";
@@ -231,7 +232,11 @@ function Workspace({
   const position = useRef(context?.position);
   const preparation = useRef<PreparationTab>({});
   const [filters, setFilters] = useState<Omit<SearchOptions, "text">>(
-    () => context?.options ?? defaults,
+    () =>
+      context?.options ?? {
+        ...defaults,
+        essence: !!feeds?.paired && !publisherPassagesOnly && openingEssences(),
+      },
   );
   const [text, setText] = useState(() => context?.options.text ?? "");
   const options = useMemo(() => ({ ...filters, text }), [filters, text]);
@@ -304,8 +309,8 @@ function Workspace({
     [loaded, library, text],
   );
   const ordered = useMemo(
-    () => catalog && orderedRows(catalog, filters.sort, filters.grouped),
-    [catalog, filters.sort, filters.grouped],
+    () => rawCatalog && orderedRows(rawCatalog, filters.sort, filters.grouped),
+    [rawCatalog, filters.sort, filters.grouped],
   );
   const page = useMemo(
     () =>
@@ -513,6 +518,9 @@ function Workspace({
     if (articleId !== id) {
       origin.current = articleId;
       if (list.current && live) {
+        // A quote may open outside an empty filtered feed, before any scroll
+        // event. Save the list entry itself for an immediate reload on Back.
+        rememberFeed();
         position.current = captureList(list.current, articleId);
       } else if (list.current)
         sessionStorage.setItem(
@@ -716,6 +724,7 @@ function Workspace({
                 terms={matches.terms}
                 page={page}
                 change={changeOptions}
+                rememberFeed={rememberFeed}
                 clear={clearOptions}
                 resize={(size, name) =>
                   name === undefined
@@ -730,43 +739,44 @@ function Workspace({
                 position={position.current}
                 openOriginal={(article) => open(article, "original")}
               >
-                {page.total === 0 && (
-                  <div className="empty">
-                    <BookOpen />
-                    <h2>
-                      {filtered(options)
-                        ? "No matching articles"
-                        : collection === "Inbox"
-                          ? "No articles in the inbox"
-                          : empty[collection][0]}
-                    </h2>
-                    <p>
-                      {filtered(options)
-                        ? "Try another search or clear your filters."
-                        : collection === "Inbox"
-                          ? feeds.paired
-                            ? "Add a publication in Subscriptions to collect its articles."
-                            : "Connect to your Reading Box service to start reading."
-                          : empty[collection][1]}
-                    </p>
-                    {filtered(options) ? (
-                      <button className="secondary" onClick={clearOptions}>
-                        Reset to Inbox
-                      </button>
-                    ) : (
-                      collection === "Inbox" && (
-                        <button
-                          className="secondary"
-                          onClick={() => setManage(true)}
-                        >
-                          {feeds.paired
-                            ? "Manage subscriptions"
-                            : "Connect browser"}
+                {page.total === 0 &&
+                  (!options.essence || !feeds.local || !catalog.rows.size) && (
+                    <div className="empty">
+                      <BookOpen />
+                      <h2>
+                        {filtered(options) && catalog.rows.size > 0
+                          ? "No matching articles"
+                          : collection === "Inbox"
+                            ? "No articles in the inbox"
+                            : empty[collection][0]}
+                      </h2>
+                      <p>
+                        {filtered(options) && catalog.rows.size > 0
+                          ? "Try another search or clear your filters."
+                          : collection === "Inbox"
+                            ? feeds.paired
+                              ? "Add a publication in Subscriptions to collect its articles."
+                              : "Connect to your Reading Box service to start reading."
+                            : empty[collection][1]}
+                      </p>
+                      {filtered(options) && catalog.rows.size > 0 ? (
+                        <button className="secondary" onClick={clearOptions}>
+                          Reset to Inbox
                         </button>
-                      )
-                    )}
-                  </div>
-                )}
+                      ) : (
+                        collection === "Inbox" && (
+                          <button
+                            className="secondary"
+                            onClick={() => setManage(true)}
+                          >
+                            {feeds.paired
+                              ? "Manage subscriptions"
+                              : "Connect browser"}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
               </ReadingFeed>
             )}
             {!live && (

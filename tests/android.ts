@@ -1,3 +1,4 @@
+import { checkRelease } from "./reading/release.ts";
 import { checkPublisherPreview } from "./reading/reader.ts";
 import { verifyPixel } from "./owner/hybrid.ts";
 import { verifyPrivateBeta } from "./upgrade/private-beta.ts";
@@ -121,10 +122,16 @@ try {
     await site.close();
   }
   const owner = await ownerPreview();
-  const forward = (port: number, open: boolean) =>
-    open
-      ? adb("reverse", "tcp:" + port, "tcp:" + port)
-      : adb("reverse", "--remove", "tcp:" + port);
+  const origins = new Set([4173]);
+  const forward = (port: number, open: boolean) => {
+    if (open) {
+      expect(origins.has(port), "Each test library needs a fresh origin").toBe(
+        false,
+      );
+      origins.add(port);
+      adb("reverse", "tcp:" + port, "tcp:" + port);
+    } else adb("reverse", "--remove", "tcp:" + port);
+  };
   try {
     forward(owner.port, true);
     const live = await context.newPage();
@@ -209,6 +216,10 @@ try {
     await checkReadingControls(controls, true, forward);
     await checkReadingDepths(controls, true, forward);
     await checkPublisherPreview(controls, true, forward);
+    await checkRelease(controls, true, forward);
+    console.log(
+      "Android v1 feed modes, verified progress, breathing and previous quotes passed",
+    );
     console.log("Android publisher preview and offline handoff passed");
     console.log(
       "Android four reading-depth configurations, cached readings and Original passed",

@@ -16,6 +16,13 @@ export function installPreparation(db: DatabaseSync) {
       change_seq INTEGER NOT NULL, expires INTEGER NOT NULL, rank INTEGER NOT NULL,
       PRIMARY KEY(owner,view,article_id));
     CREATE INDEX IF NOT EXISTS window_lookup ON preparation_window(article_id,change_seq);
+    CREATE TABLE IF NOT EXISTS manual_batch(
+      owner TEXT PRIMARY KEY, id TEXT NOT NULL, requested INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS manual_editions(
+      owner TEXT NOT NULL, rank INTEGER NOT NULL, article_id TEXT NOT NULL REFERENCES articles(id),
+      change_seq INTEGER NOT NULL, revision TEXT NOT NULL,
+      outcome TEXT CHECK(outcome IN ('ready','skipped','cancelled')),
+      PRIMARY KEY(owner,rank), UNIQUE(owner,article_id));
     CREATE TABLE IF NOT EXISTS preparation_days (
       day INTEGER PRIMARY KEY, ms INTEGER NOT NULL CHECK(ms>=0));
     CREATE TABLE IF NOT EXISTS preparation_worker (

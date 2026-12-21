@@ -1,0 +1,79 @@
+:root {
+  --linen: light-dark(#f6f5f0, #191b18);
+  --paper: light-dark(#fffefa, #262824);
+}
+.sampler {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.sampler-rail {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  background: var(--linen);
+  align-items: center;
+  text-align: center;
+  border-bottom: 1px solid var(--hair);
+  padding: 0.28rem max(1rem, calc((100vw - 70rem) / 2));
+  color: var(--ink);
+  gap: 0.5rem;
+  font-size: 0.9rem;
+}
+.sampler-rail span {
+  color: var(--muted);
+  line-height: 1.35;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+.sampler-rail div {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+.sampler-rail button {
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 500;
+  border-radius: 0.55rem;
+  padding: 0.4rem 0.65rem;
+}
+.sampler-rail button:hover {
+  background: var(--accent-soft);
+}
+.sampler .reading-search input {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--muted);
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  padding: 0.6rem;
+  margin-bottom: 0.5rem;
+}
+.sampler .sample-text {
+  font: 1.22rem/1.6 var(--serif);
+  color: var(--ink);
+}
+@media (max-width: 46rem) {
+  .sampler-rail {
+    padding: 0 0.5rem;
+    grid-template-columns: 1fr auto;
+    gap: 0;
+  }
+  .sampler-rail div {
+    grid-column: 1/-1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    font-size: 0.85rem;
+  }
+  .sampler-rail span {
+    padding-left: 2.5rem;
+  }
+  .sampler-rail button {
+    padding: 0.25rem;
+    overflow-wrap: anywhere;
+  }
+}

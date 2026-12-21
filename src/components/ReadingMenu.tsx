@@ -1,3 +1,5 @@
+import { WaitPicker, type useWaiting } from "./EssenceBatch";
+import { openingEssences } from "../data/manual-batch";
 import { optionalDepths } from "../../shared/reading-preferences";
 import { useState } from "react";
 import {
@@ -42,6 +44,8 @@ export function ReadingMenu({
   manage,
   actions,
   automatic,
+  waiting,
+  changeFeed,
   setAutomatic,
 }: {
   feeds: Feeds;
@@ -51,9 +55,12 @@ export function ReadingMenu({
   select: (collection: Collection, publication?: string) => void;
   manage: () => void;
   actions: () => void;
+  waiting: ReturnType<typeof useWaiting>;
+  changeFeed: (essence: boolean) => void;
   automatic: boolean;
   setAutomatic: (value: boolean) => void;
 }) {
+  const [essences, setEssences] = useState(openingEssences);
   const [panel, setPanel] = useState<
     "menu" | "settings" | "sync" | "publications" | "ai" | "preparation"
   >("menu");
@@ -80,6 +87,30 @@ export function ReadingMenu({
   if (panel === "settings")
     return (
       <Dialog key={panel} title="Application settings" onClose={close}>
+        {paired && !publisherPassagesOnly && (
+          <>
+            <label className="reading-choice">
+              <span>Default feed</span>
+              <select
+                value={essences ? "essences" : "all"}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  try {
+                    localStorage.setItem("reading-box.default-feed", value);
+                  } catch {
+                    /* Session only. */
+                  }
+                  setEssences(value === "essences");
+                  changeFeed(value === "essences");
+                }}
+              >
+                <option value="essences">Essences</option>
+                <option value="all">All articles</option>
+              </select>
+            </label>
+            {local && <WaitPicker waiting={waiting} />}
+          </>
+        )}
         {paired && c.depths.choices && !publisherPassagesOnly && (
           <fieldset className="depth-settings">
             <legend>Reading depths</legend>

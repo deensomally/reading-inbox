@@ -86,9 +86,9 @@ async function receive(
   );
 }
 
-// The normal feed never scans the library for summaries. On explicit filter,
-// start with current local pointers and also retrieve the service's already
-// accepted results (including those outside any loaded page). No generation.
+// In Essences, use the same current local pointer for both membership and
+// text. This avoids a frame of bare headlines, a second IDB read and a jump
+// when a batch result arrives. All articles still reads only mounted cards.
 export function useEssenceFilter(
   library: Library,
   session: BrowserSession | undefined,
@@ -112,7 +112,7 @@ export function useEssenceFilter(
         !displayableSummary(s, s.revision, s.coverage, "essence")
       )
         return [];
-      return [{ id: e.articleId, revision: s.revision, coverage: s.coverage }];
+      return [{ id: e.articleId, summary: s }];
     });
   }, [enabled, library, personal]);
   const cursor = useRef<
@@ -150,7 +150,18 @@ export function useEssenceFilter(
         }
     let cancel = false;
     let timer: ReturnType<typeof setTimeout>;
+    let fetching = false,
+      again = false;
+    const ready = () => {
+      if (fetching) {
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      void refresh();
+    };
     async function refresh() {
+      fetching = true;
       let current = true;
       try {
         if (document.visibilityState !== "visible") return;
@@ -192,34 +203,45 @@ export function useEssenceFilter(
       } catch {
         /* Offline or a service being upgraded. Keep the local filter usable. */
       } finally {
+        fetching = false;
         if (!cancel)
-          timer = setTimeout(refresh, !current ? 400 : since ? 8000 : 60000);
+          timer = setTimeout(
+            refresh,
+            again ? 0 : !current ? 400 : since ? 8000 : 60000,
+          );
+        again = false;
       }
     }
-    timer = setTimeout(refresh, 400);
+    timer = setTimeout(refresh, 120);
+    window.addEventListener("essenceavailable", ready);
+    window.addEventListener("online", ready);
     return () => {
+      window.removeEventListener("essenceavailable", ready);
+      window.removeEventListener("online", ready);
       cancel = true;
       clearTimeout(timer);
     };
   }, [sources, offline, session, library]);
   return useMemo(() => {
     if (!enabled || !catalog) return catalog;
-    const essence = new Set<string>();
+    const acceptedEssences = new Map<string, StageSummary>();
     for (const entry of pointers ?? []) {
       const a = catalog.rows.get(entry.id)?.a;
       if (
         a?.summarySource &&
-        a.summaryRevision === entry.revision &&
-        a.editionCoverage === entry.coverage
+        inMode(entry.summary, personal) &&
+        a.summaryRevision === entry.summary.revision &&
+        a.editionCoverage === entry.summary.coverage
       )
-        essence.add(entry.id);
+        acceptedEssences.set(entry.id, entry.summary);
     }
     return {
       ...catalog,
       essenceReady: pointers !== undefined,
-      status: { ...catalog.status, essence },
+      acceptedEssences,
+      status: { ...catalog.status, essence: new Set(acceptedEssences.keys()) },
     };
-  }, [enabled, catalog, pointers]);
+  }, [enabled, catalog, pointers, personal]);
 }
 
 // Only fetch completed summaries for the displayed result page. A slow service

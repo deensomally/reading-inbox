@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
-import { preview } from "vite";
+import { preview, type InlineConfig } from "vite";
 import { privateReader, type Tailnet } from "../../service/tailnet.ts";
 import { Catalog, INTERVAL } from "../../service/catalog.ts";
 import { feedApp } from "../../service/app.ts";
@@ -14,6 +14,33 @@ import { publisher, fixture, rss, item, example } from "../feeds/publisher.ts";
 import { addNotebook, riverProof } from "../originals/source.ts";
 import { debianReview } from "../../shared/reviewed-article.ts";
 import { feedProxyPath } from "../../shared/reader-launch.ts";
+
+// Chrome on the emulator keeps one profile across these disposable libraries.
+// A released TCP port can still have a paired IndexedDB and an active worker.
+// Hold each collision open until the OS gives this reader a fresh origin.
+const readerPorts = new Set<number>();
+async function isolatedReader(options: InlineConfig) {
+  const collisions = [];
+  try {
+    for (;;) {
+      const web = await preview(options);
+      const address = web.httpServer.address();
+      if (!address || typeof address === "string") {
+        await web.close();
+        throw Error("No reader port");
+      }
+      const port = address.port;
+      if (!readerPorts.has(port)) {
+        readerPorts.add(port);
+        return { web, port };
+      }
+      collisions.push(web);
+    }
+  } finally {
+    await Promise.all(collisions.map((site) => site.close()));
+  }
+}
+
 export async function ownerPreview(
   usePublicNetwork = false,
   readerDirectory = "dist",
@@ -48,8 +75,7 @@ export async function ownerPreview(
   const addr = reserve.address();
   if (!addr || typeof addr === "string") throw Error("No test port");
   const apiPort = addr.port;
-  await new Promise<void>((r) => reserve.close(() => r()));
-  const web = await preview({
+  const { web, port } = await isolatedReader({
     configFile: false,
     plugins: devices ? [privateReader(devices.tailnet)] : [],
     root: resolve("."),
@@ -66,10 +92,7 @@ export async function ownerPreview(
         },
       },
     },
-  });
-  const address = web.httpServer.address();
-  if (!address || typeof address === "string") throw Error("No reader port");
-  const port = address.port;
+  }).finally(() => new Promise<void>((r) => reserve.close(() => r())));
   let now = Date.now(),
     passagesOnly = releasedPassages,
     privateBeta: BetaOptions | undefined,

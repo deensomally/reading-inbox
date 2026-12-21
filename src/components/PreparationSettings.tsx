@@ -224,8 +224,8 @@ export function PreparationSettings({
                 )}
                 {stats.options.paused && (
                   <p>
-                    Background preparation paused. Requested readings still work
-                    when local AI is on.
+                    Background preparation paused. Manual batches and requested
+                    readings still work when local AI is on.
                   </p>
                 )}
                 {stats.options.history && !stats.inWindow && (
@@ -270,7 +270,7 @@ export function PreparationSettings({
                       checked={o.fresh}
                       onChange={(e) => update({ fresh: e.target.checked })}
                     />
-                    New articles and revisions
+                    Automatically prepare new articles and revisions
                   </label>
                   <p>
                     The first batch from a new or reactivated subscription
@@ -327,9 +327,11 @@ export function PreparationSettings({
                     set={(minutes) => update({ minutes })}
                   />
                   <p>
-                    Requested readings come first, then new deliveries.
-                    Generation and checks count against background time,
-                    including failed attempts.
+                    Readings you open come first. Use Prepare more Essences at
+                    the end of the Essences feed for one manual batch, even when
+                    automatic work is paused. Manual batches, automatic
+                    generation and checks share this daily allowance, including
+                    failed attempts.
                   </p>
                   {edit && (
                     <div className="feed-actions">

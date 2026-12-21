@@ -1,12 +1,18 @@
 # Reading Box
 
-A local-first reading PWA for Android and Windows. Phase 1 includes eight fictional articles and three deterministic summary depths. The fourth depth opens the original. Everything works without an account or an API key.
+A private, local-first reading PWA for Android and Windows. Version 1.0 brings your prepared readings together. Your Windows PCs keep independent libraries in sync. The paired Pixel can reopen retained readings offline.
 
-**Milestone 10** opens subscriptions directly into headlines and accepted Essences. Tap a story to read further. Tap its date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
+**[Everyday use and recovery](docs/RELEASE_1.md#everyday-reading) · [Coordinated Windows and Pixel upgrade](docs/RELEASE_1_WINDOWS.md)**
+
+Choose **Essences** for current accepted readings or **All articles** for every headline in the selected collection. Choose the default feed and a waiting experience in **Menu → Application settings**. At the end of Essences choose **Prepare more Essences** for up to 5, 10 or 20 eligible articles. It uses the home allowance and leaves automatic preparation settings alone. The release uses the existing pinned local model with no paid fallback.
+
+Try the inbox and all three waiting views offline. With Node 24, run `npm ci`, then `npm run preview:release` in a fresh source folder and open `playwright-report/Reading-Box-1.0.html`. This portable preview uses fictional articles and selectable batch states. No installation, pairing or model is needed to open the generated file. The separate built-in demo has eight fictional articles and three deterministic summary depths. The fourth depth opens the original.
+
+Tap a story to read further. Tap its date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
 
 Choose **Menu → Application settings → Reading depths** to show or hide Brief and Understanding. **Brief starts on and Understanding starts off.** The choices sync with paired readers. Turning a depth off keeps accepted readings and positions. The first batch from each subscription counts as history, even after reactivation.
 
-[Reading paths and sync](docs/READING_PREFERENCES.md) · [Article reader comparison](docs/READER_CLARITY.md#visual-comparison) · [Inbox comparison](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Windows upgrade, private diagnostic and Pixel acceptance](docs/READING_FIRST_WINDOWS.md)
+[Reading paths and sync](docs/READING_PREFERENCES.md) · [Article reader comparison](docs/READER_CLARITY.md#visual-comparison) · [Inbox comparison](docs/reading-first/README.md) · [Preparation, privacy and workload](docs/READING_FIRST.md) · [Earlier upgrade and private diagnostic](docs/READING_FIRST_WINDOWS.md)
 
 To try the real interface with fictional subscriptions, use Node 24 in a separate checkout, run `npm ci` and `npm run preview:reading`, then use the printed localhost address and one-time code in a fresh Guest profile. Scroll past 40 items, open the first Brief or choose its date for actions. This temporary library uses handwritten fixtures and never calls a model. Press Ctrl+C and close the Guest window when finished.
 
@@ -17,6 +23,10 @@ The real RSS owner preview runs the reader and collector on your PC. Pair the br
 **Remote browser only.** A home PC and a Windows laptop can share a private library using [Tailscale Serve and separate browser pairings](docs/PRIVATE_DEVICES.md). The PC runs the only collector, database and local model. The optional private reader synchronises reading status, bookmarks, archives and per-depth positions. No public listener is required.
 
 The normal reader (`npm run reading-box`) offers the [local Qwen personal beta](docs/LOCAL_QWEN.md). New installations start with summaries paused. With local activation, home can prepare new eligible deliveries. Older unread articles have a separate opt-in and a bounded reading window. [Upgrade rules](docs/READING_FIRST.md#upgrading-subscriptions-from-the-hybrid-release) explain how uncertain subscription history affects automatic preparation. The default daily allowance is 30 minutes of background work. Brief and Understanding stay on demand. Local mode uses only the pinned Ollama model and has no paid fallback.
+
+### Earlier modes and development history
+
+These are retained for existing records. Keep the paired 1.0 installations on the local-only launcher. No additional models or external services are required.
 
 The separate **paid personal AI beta** (`npm run reading-box:beta`) can generate real Essence, Brief and Understanding with OpenAI GPT-6.1 Terra. Simple announcements open at Essence. Articles with more supporting detail open at Brief if enabled. Choose **More detail** to request the next enabled depth. Paid generation starts off. Enabled depths with valid cached readings and Original remain available while paused. [Windows setup, costs and acceptance checklist](docs/PRIVATE_AI_BETA.md) [Inspect or replay a rejected answer privately](docs/PRIVATE_AI_BETA.md#private-rejection-diagnostics) · [Review-only recovery](docs/PRIVATE_AI_BETA.md#review-a-retained-understanding-without-generating-again)
 

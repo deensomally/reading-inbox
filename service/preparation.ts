@@ -13,6 +13,7 @@ import {
   type PreparedWindow,
 } from "../shared/preparation.ts";
 import { EssenceEditions, exclusion, otherRoute } from "./essence-edition.ts";
+import { ManualBatches } from "./manual.ts";
 import { PreparationMeter } from "./preparation-meter.ts";
 import {
   attemptLimit,
@@ -70,6 +71,7 @@ type Job = {
   lease: string;
   attempts: number;
   history: boolean;
+  batch?: string;
   minutes: number;
 };
 
@@ -79,7 +81,13 @@ export class Preparation {
   private readonly catalog: Catalog;
   private readonly ai: LocalQwen;
   private readonly now: () => number;
-  private running?: { owner: string; meter: PreparationMeter };
+  readonly manual: ManualBatches;
+  private running?: {
+    owner: string;
+    id: string;
+    batch?: string;
+    meter: PreparationMeter;
+  };
   private readonly scans = new Map<string, { owner: string }>();
   private readonly fresh;
   private readonly historical;
@@ -89,6 +97,18 @@ export class Preparation {
     this.now = now;
     const db = catalog.db;
     catalog.transaction(() => installPreparation(db));
+    this.manual = new ManualBatches(
+      catalog,
+      now,
+      (owner, id) =>
+        this.running?.owner === owner && this.running.id === id
+          ? this.running.meter.phaseName
+          : "queued",
+      (owner, batch) => {
+        if (this.running?.owner === owner && this.running.batch === batch)
+          this.running.meter.cancel();
+      },
+    );
     this.fresh = db.prepare(`SELECT j.article_id FROM essence_jobs j
       JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
       JOIN article_origins o ON o.article_id=j.article_id
@@ -151,7 +171,8 @@ export class Preparation {
     });
     for (const [key, ticket] of this.scans)
       if (ticket.owner === owner) this.scans.delete(key);
-    if (this.running?.owner === owner) this.running.meter.cancel();
+    if (this.running?.owner === owner && !this.running.batch)
+      this.running.meter.cancel();
   }
 
   async demand(owner: string, input: Demand): Promise<PreparedWindow> {
@@ -281,18 +302,24 @@ export class Preparation {
     const spent = used(db, now);
     const plans = profiles
       .map((r) => ({ owner: String(r.owner), ...plan(db, String(r.owner)) }))
-      .filter((p) => !p.options.paused && spent < p.options.minutes * 60000);
-    for (const history of [false, true])
+      .filter((p) => p.enabled && spent < p.options.minutes * 60000);
+    for (const kind of ["manual", "fresh", "history"] as const)
       for (const { owner, options, freshAfter } of plans) {
+        const history = kind === "history";
         if (
-          history
-            ? !options.history || !scheduled(options, now)
-            : !options.fresh
+          kind !== "manual" &&
+          (options.paused ||
+            (history
+              ? !options.history || !scheduled(options, now)
+              : !options.fresh))
         )
           continue;
-        const candidate = history
-          ? this.historical.get(owner, now, now)
-          : this.fresh.get(owner, freshAfter, now);
+        const candidate =
+          kind === "manual"
+            ? this.manual.next(owner, now)
+            : history
+              ? this.historical.get(owner, now, now)
+              : this.fresh.get(owner, freshAfter, now);
         if (!candidate) continue;
         const id = String(candidate.article_id),
           lease = randomUUID();
@@ -316,6 +343,7 @@ export class Preparation {
             lease,
             attempts: Number(row.attempts),
             history,
+            batch: candidate.batch ? String(candidate.batch) : undefined,
             minutes: options.minutes,
           };
         });
@@ -328,9 +356,13 @@ export class Preparation {
     const { enabled, options: o, freshAfter } = plan(db, owner);
     if (
       !enabled ||
-      o.paused ||
       o.minutes !== job.minutes ||
-      !(history ? o.history && scheduled(o, now) : o.fresh && seq > freshAfter)
+      (job.batch
+        ? !this.manual.contains(owner, job.batch, id)
+        : o.paused ||
+          !(history
+            ? o.history && scheduled(o, now)
+            : o.fresh && seq > freshAfter))
     )
       return false;
     if (
@@ -349,7 +381,15 @@ export class Preparation {
       JOIN article_origins o ON o.article_id=j.article_id
       WHERE j.owner=? AND j.article_id=? AND j.change_seq=? AND j.lease=? AND f.active=1 AND (? OR o.fresh_seq>?)`,
       )
-      .get(now, owner, id, seq, lease, Number(history), freshAfter);
+      .get(
+        now,
+        owner,
+        id,
+        seq,
+        lease,
+        Number(history || !!job.batch),
+        freshAfter,
+      );
   }
 
   async work() {
@@ -372,7 +412,7 @@ export class Preparation {
       options.minutes,
       () => this.valid(job),
     );
-    this.running = { owner, meter };
+    this.running = { owner, id, batch: job.batch, meter };
     let code = "accepted",
       summary: StageSummary | undefined;
     try {

@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { acquireInstance, confirmSupervisor } from "./instance.ts";
 import { mkdirSync } from "node:fs";
 import { Catalog } from "./catalog.ts";
 import { feedApp } from "./app.ts";
@@ -52,6 +54,13 @@ if (role === "laptop")
 const config = settings();
 process.umask(0o077);
 mkdirSync(config.directory, { recursive: true, mode: 0o700 });
+const release = acquireInstance(
+  join(config.directory, "collector.lock.sqlite"),
+);
+if (!release) throw Error("This library already has a collector.");
+process.once("exit", release);
+const supervised = process.argv.includes("--supervised");
+if (supervised && !(await confirmSupervisor())) process.exit(1);
 const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
@@ -78,10 +87,11 @@ const { app, poller } = feedApp(catalog, {
 let reader: import("vite").PreviewServer | undefined;
 app.addHook("onClose", async () => {
   await reader?.close();
+  if (process.connected) process.disconnect();
 });
 try {
   await app.listen({ host: "127.0.0.1", port: config.port });
-  if (role !== "laptop") poller.start();
+
   console.log(
     "Reading Box feed service is running at http://127.0.0.1:" + config.port,
   );
@@ -125,10 +135,29 @@ try {
       "In a second terminal, run npm.cmd run feeds -- pair for a one-time browser code.",
     );
   }
-  for (const signal of ["SIGINT", "SIGTERM"] as const)
-    process.once(signal, () => {
+  let closing = false;
+  const shutdown = () => {
+    if (!closing) {
+      closing = true;
       void app.close();
+    }
+  };
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, shutdown);
+  if (supervised || process.send) {
+    // Only the parent that launched this process owns the control channel.
+    // A supervisor crash must never orphan the collector.
+    process.on("message", (message) => {
+      if (message === "stop") shutdown();
     });
+    process.once("disconnect", shutdown);
+    if (process.connected)
+      process.send?.("ready", (error: Error | null) => {
+        if (error) shutdown();
+      });
+    else shutdown();
+  }
+  if (!closing && role !== "laptop") poller.start();
 } catch (err) {
   await app.close();
   throw err;

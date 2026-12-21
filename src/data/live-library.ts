@@ -1,3 +1,4 @@
+import { archiveBatch } from "./archive";
 import { syncReadings } from "./reading-sync";
 import { type Table } from "dexie";
 import { betaEngine, qwenEngine } from "../../shared/summary";
@@ -30,6 +31,7 @@ export interface ChangeRequest {
   seq?: number;
   action: "subscribe" | "unsubscribe" | "refresh";
   value: string;
+  removal?: { operation: string; archive: boolean };
   error?: string;
 }
 // Replay older snapshots once to fill in page eligibility, topics and portable identities.
@@ -198,6 +200,8 @@ type Client = Pick<BrowserSession, "request">;
 export async function collect(library: LiveLibrary, client: Client) {
   const run = async () => {
     let feedback = "";
+    const localArchives: { source: string; operation: string; seq: number }[] =
+      [];
     for (const op of await library.outbox.toArray()) {
       if (op.error) continue;
       try {
@@ -205,12 +209,26 @@ export async function collect(library: LiveLibrary, client: Client) {
           await client.request("subscriptions", "POST", { url: op.value });
           feedback = "Subscription added.";
         } else if (op.action === "unsubscribe") {
-          await client.request(
-            "subscriptions/" + encodeURIComponent(op.value),
-            "DELETE",
-          );
-          feedback =
-            "Subscription removed. Its observed articles are still available.";
+          const path = "subscriptions/" + encodeURIComponent(op.value);
+          if (op.removal) {
+            const r = await client.request<{ sourceRef?: string }>(
+              path + "/remove",
+              "POST",
+              op.removal,
+            );
+            if (r.sourceRef && op.removal.archive) {
+              localArchives.push({
+                source: r.sourceRef,
+                operation: op.removal.operation,
+                seq: op.seq!,
+              });
+              feedback = "Subscription removed. Existing articles archived.";
+              continue;
+            }
+          } else await client.request(path, "DELETE");
+          feedback = op.removal?.archive
+            ? "Subscription removed. Existing articles archived."
+            : "Subscription removed. Its observed articles are still available.";
         } else {
           const r = await client.request<{
             status: string;
@@ -319,6 +337,31 @@ export async function collect(library: LiveLibrary, client: Client) {
         }
         throw err;
       }
+    }
+    for (const { source, operation, seq } of localArchives) {
+      await library.transaction(
+        "rw",
+        [
+          library.articles,
+          library.articleList,
+          library.states,
+          library.archiveUndo,
+          library.meta,
+          library.outbox,
+        ],
+        async () => {
+          const ids = await library.articles
+            .filter((a) => a.sourceRef === source)
+            .primaryKeys();
+          const states = await library.states.bulkGet(ids);
+          await archiveBatch(
+            library,
+            ids.filter((_, i) => !states[i]?.archived),
+            operation,
+          );
+          await library.outbox.delete(seq);
+        },
+      );
     }
     if (subscriptions.readingSync) await syncReadings(library, client);
     const syncMode = subscriptions.readingSync ? "enabled" : "off";

@@ -139,6 +139,7 @@ export function buildCatalog(
 }
 export type SearchCatalog = ReturnType<typeof buildCatalog> & {
   essenceReady?: boolean;
+  acceptedEssences?: Map<string, import("../../shared/summary").StageSummary>;
 };
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 function order(
