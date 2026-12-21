@@ -1117,3 +1117,150 @@ it("checks a changed home preference after a lost handshake for a new unsynchron
   expect(laptop.mock.calls).toEqual([]);
   expect(home.mock.calls).toEqual([]);
 }, 30000);
+
+it("routes explicit laptop batches to home, survives a lost reply and shares each verified result without laptop inference", async () => {
+  await home.poller.subscribe(owner, example);
+  await pair();
+  await sync();
+  home.enable();
+  laptop.enable();
+  const prep = home.rep.preparation!;
+  prep.configure(owner, { ...preparationDefaults, paused: true });
+  const { id, revision } = laptop.a();
+  const editions = [{ id, revision }];
+  const payload = {
+    action: "start",
+    id: randomUUID(),
+    previous: null,
+    size: 5,
+    editions,
+  };
+  const post = (body: object) =>
+    laptop.app.inject({
+      method: "POST",
+      url: "/api/preparation/batch",
+      headers: laptop.admin,
+      payload: body,
+    });
+  const status = () =>
+    laptop.app.inject({ url: "/api/preparation/batch", headers: laptop.admin });
+  expect((await post({ ...payload, size: 30 })).statusCode).toBe(400);
+  expect(
+    (await post({ ...payload, search: "Do not forward me." })).statusCode,
+  ).toBe(400);
+  expect(
+    (await home.app.inject({ url: "/api/preparation/batch" })).statusCode,
+  ).toBe(401);
+  offline = true;
+  expect((await post(payload)).statusCode).toBe(503);
+  expect(prep.manual.status(owner).batch).toBeUndefined();
+  offline = false;
+  expect((await post({ action: "scan", editions })).json().positions).toEqual([
+    0,
+  ]);
+  expect(
+    (
+      await post({
+        action: "scan",
+        editions: [{ id, revision: "0".repeat(64) }],
+      })
+    ).json().positions,
+  ).toEqual([]);
+  interrupt = (w) =>
+    w.action === "exchange" &&
+    w.op.action === "manual" &&
+    w.op.command.action === "start";
+  expect((await post(payload)).statusCode).toBe(503);
+  interrupt = undefined;
+  const initial = prep.manual.status(owner);
+  expect(initial.batch).toMatchObject({
+    id: payload.id,
+    phase: "queued",
+    requested: 5,
+    selected: 1,
+  });
+  expect((await status()).json()).toEqual(initial);
+  expect((await post(payload)).json()).toEqual(initial);
+  await laptop.rep.preparation!.work();
+  await prep.work();
+  expect((await status()).json().batch).toMatchObject({
+    id: payload.id,
+    phase: "completed",
+    ready: 1,
+    processed: 1,
+  });
+  await sync();
+  await sync();
+  expect((await laptop.req("essence", true)).statusCode).toBe(200);
+  expect((await post({ ...payload, id: randomUUID() })).json().batch.id).toBe(
+    payload.id,
+  );
+  await prep.work();
+  expect(home.mock.calls).toEqual(["essence", "review"]);
+  expect(laptop.mock.calls).toEqual([]);
+  expect(laptop.rep.preparation!.manual.status(owner).batch).toBeUndefined();
+  expect(laptop.db.db.prepare("SELECT count(*) n FROM ai_usage").get()!.n).toBe(
+    0,
+  );
+});
+it.each([true, false])(
+  "removes a publication, optionally archives and synchronises only that field, including a lost acknowledgement (archive %s)",
+  async (archive) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    laptop.enable();
+    await laptop.req("essence");
+    const a = laptop.a();
+    laptop.edit(
+      { ...stamp(), field: "saved", value: true },
+      {
+        ...stamp(),
+        field: "progress",
+        opened: true,
+        publisherOpened: false,
+        lastStage: "essence",
+        deepest: "essence",
+      },
+      {
+        ...stamp(),
+        field: "position",
+        stage: "essence",
+        revision: a.revision,
+        top: 108,
+      },
+      { ...stamp(), field: "archived", value: false },
+    );
+    await sync();
+    const payload = { operation: randomUUID(), archive };
+    const remove = () =>
+      laptop.app.inject({
+        method: "POST",
+        url: "/api/subscriptions/" + a.feedId + "/remove",
+        headers: laptop.admin,
+        payload,
+      });
+    expect((await remove()).statusCode).toBe(200);
+    await sync();
+    for (const machine of [home, laptop]) {
+      expect(machine.db.get(owner, machine.a().feedId).active).toBe(0);
+      expect(machine.a().paragraphs).toEqual(a.paragraphs);
+      expect(machine.reads()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ field: "saved", value: true }),
+          expect.objectContaining({ field: "progress", deepest: "essence" }),
+          expect.objectContaining({ field: "position", top: 108 }),
+          expect.objectContaining({ field: "archived", value: archive }),
+        ]),
+      );
+      expect((await machine.req("essence", true)).statusCode).toBe(200);
+    }
+    home.edit({ ...stamp(4), field: "archived", value: false });
+    await sync();
+    expect((await remove()).statusCode).toBe(200);
+    await sync();
+    expect(laptop.reads()).toContainEqual(
+      expect.objectContaining({ field: "archived", value: false, clock: 4 }),
+    );
+  },
+);

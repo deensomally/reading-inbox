@@ -1,3 +1,4 @@
+import { removePublication } from "./removal.ts";
 import { randomUUID } from "node:crypto";
 import { essenceIndex } from "./essence-index.ts";
 import { preparationRoutes } from "./preparation-api.ts";
@@ -596,6 +597,30 @@ export function feedApp(
       },
     },
     async (req) => poller.subscribe(req.installation, req.body.url),
+  );
+  app.post<{ Params: Id; Body: { operation: string; archive: boolean } }>(
+    "/api/subscriptions/:id/remove",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["operation", "archive"],
+          properties: {
+            operation: { type: "string", format: "uuid" },
+            archive: { type: "boolean" },
+          },
+        },
+      },
+    },
+    async (req) =>
+      removePublication(
+        catalog,
+        req.installation,
+        req.params.id,
+        req.body,
+        !!(options.tailnet || replica),
+      ),
   );
   app.delete<{ Params: Id }>("/api/subscriptions/:id", async (req, reply) => {
     catalog.unsubscribe(req.installation, req.params.id);

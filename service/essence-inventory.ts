@@ -114,6 +114,16 @@ export async function essenceInventory(
         "SELECT 1 FROM preparation_window WHERE owner=? AND article_id=? AND change_seq=? AND expires>? LIMIT 1",
       )
     : undefined;
+  const explicit = new Set(
+    tableExists(db, "manual_editions")
+      ? db
+          .prepare(
+            "SELECT m.article_id FROM manual_editions m JOIN essence_jobs j ON j.article_id=m.article_id AND j.change_seq=m.change_seq AND j.owner=m.owner WHERE m.owner=? AND m.outcome IS NULL",
+          )
+          .all(owner)
+          .map((r) => r.article_id)
+      : [],
+  );
   const editions = new EssenceEditions(db);
   const daily = new Map<
     number,
@@ -147,7 +157,7 @@ export async function essenceInventory(
       !laptop &&
       enabled &&
       row.active &&
-      ((options.fresh && fresh) || inWindow);
+      (explicit.has(id) || (options.fresh && fresh) || inWindow);
     status.total++;
     if (readableEdition(a) && a.paragraphs?.length) status.readable++;
     if (!excluded) status.eligible++;
@@ -176,15 +186,16 @@ export async function essenceInventory(
       else if (!enabled) reason = "local_ai_off";
       else if (enrolled) {
         status.queued++;
-        reason = options.paused
-          ? "paused"
-          : !status.remainingMs
-            ? "daily_allowance"
-            : row.due > now
-              ? "retry_or_sync_delay"
-              : inWindow && !status.inWindow
-                ? "outside_hours"
-                : "queued";
+        reason =
+          options.paused && !explicit.has(id)
+            ? "paused"
+            : !status.remainingMs
+              ? "daily_allowance"
+              : row.due > now
+                ? "retry_or_sync_delay"
+                : !explicit.has(id) && inWindow && !status.inWindow
+                  ? "outside_hours"
+                  : "queued";
       } else if (editions.opened(owner, id)) reason = "opened_on_demand";
       else if (otherRoute(row)) reason = "earlier_route_only";
       else if (!options.fresh && fresh) reason = "automatic_off";

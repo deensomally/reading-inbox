@@ -1418,3 +1418,276 @@ it("repairs an early M10 gap inference once without losing cached results, revis
   await resumed.ai.request(owner, ambiguous.id, ambiguous.revision, "essence");
   expect(resumed.queue.previews(owner, [ambiguous.id])).toHaveLength(1);
 });
+
+const manualRequest = (
+  editions: Demand["editions"],
+  previous: string | null = null,
+) => ({
+  action: "start" as const,
+  size: 5 as const,
+  id: randomUUID(),
+  previous,
+  editions,
+});
+it("runs only an explicit batch while automatic work stays paused, discovers eligible opened articles and never replays a stale tap", async () => {
+  const entries = deliver(12);
+  new ReadingSync(db).exchange(owner, {
+    cursor: 0,
+    updates: [
+      {
+        articleId: entries[1].id,
+        edit: {
+          field: "progress",
+          opened: true,
+          publisherOpened: false,
+          clock: 1,
+          at: now,
+          op: randomUUID(),
+        },
+      },
+    ],
+  });
+  const w = work();
+  w.enable();
+  const options = { ...preparationDefaults, paused: true };
+  w.prep.configure(owner, options);
+  const manual = w.prep.manual;
+  await w.ai.request(owner, entries[0].id, entries[0].revision, "essence");
+  const { positions } = await manual.command(owner, {
+    action: "scan",
+    editions: entries,
+  });
+  expect(positions).toEqual(entries.slice(1).map((_, i) => i + 1));
+  expect(manual.status(owner).batch).toBeUndefined();
+  const input = manualRequest(entries.slice(1, 6));
+  const second = manualRequest(entries.slice(6, 11));
+  const starts = await Promise.all(
+    [input, input, second].map((c) => manual.command(owner, c)),
+  );
+  for (const s of starts)
+    expect(s.batch).toMatchObject({
+      id: input.id,
+      requested: 5,
+      selected: 5,
+      processed: 0,
+      ready: 0,
+      phase: "queued",
+    });
+  await w.prep.demand(owner, demand([]));
+  await w.queue.tick();
+  expect(manual.status(owner).batch).toMatchObject({
+    ready: 1,
+    processed: 1,
+    phase: "queued",
+  });
+  expect(w.queue.previews(owner, [entries[1].id])).toHaveLength(1);
+  w.data.review = { overall: "uncertain" };
+  await w.queue.tick();
+  restart();
+  const next = work();
+  const resumed = next.prep.manual;
+  expect(resumed.status(owner).batch).toMatchObject({
+    id: input.id,
+    processed: 2,
+    ready: 1,
+    skipped: 1,
+  });
+  await run(next.queue, 10);
+  const done = {
+    id: input.id,
+    requested: 5,
+    processed: 5,
+    ready: 4,
+    skipped: 1,
+    cancelled: 0,
+    phase: "completed",
+  };
+  expect((await resumed.command(owner, second)).batch).toMatchObject(done);
+  expect((await resumed.command(owner, input)).batch).toMatchObject(done);
+  expect(
+    (await resumed.command(owner, { action: "scan", editions: entries }))
+      .positions,
+  ).toEqual([6, 7, 8, 9, 10, 11]);
+  expect((await inspect()).status.options).toEqual(options);
+  expect(next.calls).toEqual(
+    Array.from({ length: 3 }, () => ["essence", "review"]).flat(),
+  );
+  expect(db.db.prepare("SELECT count(*) n FROM ai_usage").get()!.n).toBe(0);
+});
+it("reports real generation and checking, never an early success, and cancels only the remaining work", async () => {
+  const entries = deliver(4);
+  const fake = localFixture();
+  const generate = Promise.withResolvers<void>(),
+    review = Promise.withResolvers<void>(),
+    resume = Promise.withResolvers<void>(),
+    finish = Promise.withResolvers<void>();
+  const w = work(async (url, init) => {
+    const result = await fake.transport(url, init);
+    if (String(url).endsWith("/chat")) {
+      now += 500;
+      if (fake.calls.length === 3) {
+        generate.resolve();
+        await resume.promise;
+      }
+      if (fake.calls.length === 4) {
+        review.resolve();
+        await finish.promise;
+      }
+    }
+    return result;
+  });
+  w.enable();
+  const batch = w.prep.manual,
+    input = manualRequest(entries);
+  await batch.command(owner, input);
+  await w.queue.tick();
+  const running = w.queue.tick();
+  await generate.promise;
+  expect(batch.status(owner).batch).toMatchObject({
+    phase: "generating",
+    ready: 1,
+    processed: 1,
+  });
+  resume.resolve();
+  await review.promise;
+  expect(batch.status(owner).batch).toMatchObject({
+    phase: "checking",
+    ready: 1,
+    processed: 1,
+  });
+  expect(
+    (await batch.command(owner, { action: "cancel", id: randomUUID() })).batch
+      ?.phase,
+  ).toBe("checking");
+  await batch.command(owner, { action: "cancel", id: input.id });
+  await running;
+  finish.resolve();
+  await run(w.queue, 5);
+  expect(used(db.db, now)).toBe(2000);
+  expect(batch.status(owner).batch).toMatchObject({
+    phase: "cancelled",
+    selected: 4,
+    ready: 1,
+    processed: 1,
+    cancelled: 3,
+  });
+  expect(
+    w.queue.previews(
+      owner,
+      entries.map((e) => e.id),
+    ),
+  ).toHaveLength(1);
+  expect(fake.calls).toHaveLength(4);
+});
+it("respects local opt-in, the daily meter and publication rights while manual work is pending", async () => {
+  const entries = deliver(4);
+  const fake = localFixture();
+  const w = work(async (url, init) => {
+    const result = await fake.transport(url, init);
+    if (String(url).endsWith("/chat")) now += 2000;
+    return result;
+  });
+  const b = w.prep.manual,
+    c = manualRequest(entries);
+  expect((await b.command(owner, c)).batch).toBeUndefined();
+  w.enable();
+  w.prep.configure(owner, { ...preparationDefaults, fresh: false });
+  db.db
+    .prepare("INSERT INTO preparation_days VALUES(?,?)")
+    .run(Math.floor(now / 86400000), 1799000);
+  await b.command(owner, c);
+  await run(w.queue, 6);
+  expect(fake.calls).toEqual(["essence"]);
+  expect(b.status(owner)).toMatchObject({
+    remainingMs: 0,
+    batch: { ready: 0, processed: 0 },
+  });
+  expect(used(db.db, now)).toBe(1800000);
+  now += 86400000;
+  w.ai.configure(owner, false, 0, qwenEngine);
+  await w.queue.tick();
+  expect(b.status(owner).enabled).toBe(false);
+  expect(fake.calls).toHaveLength(1);
+  w.enable();
+  deliver(4, 0, source, "No AI inference");
+  await run(w.queue, 4);
+  expect(b.status(owner).batch).toMatchObject({
+    phase: "completed",
+    processed: 4,
+    skipped: 4,
+    ready: 0,
+  });
+  expect(fake.calls).toHaveLength(1);
+});
+it("recovers an expired manual lease and lets a foreground reading interrupt and resume a different job", async () => {
+  const rows = deliver(3);
+  const w = work();
+  w.enable();
+  await w.prep.manual.command(owner, manualRequest(rows.slice(0, 1)));
+  db.db
+    .prepare("INSERT INTO preparation_worker VALUES(1,?,'dead',?)")
+    .run(owner, now + leaseTime);
+  db.db
+    .prepare(
+      "UPDATE essence_jobs SET due=?,lease='dead',attempts=1 WHERE article_id=?",
+    )
+    .run(now + leaseTime, rows[0].id);
+  restart();
+  const fake = localFixture(),
+    hold = Promise.withResolvers<void>(),
+    entered = Promise.withResolvers<void>();
+  const again = work(async (url, init) => {
+    const result = await fake.transport(url, init);
+    if (String(url).endsWith("/chat") && fake.calls.length === 1) {
+      entered.resolve();
+      await hold.promise;
+    }
+    return result;
+  });
+  await again.queue.tick();
+  expect(fake.calls).toEqual([]);
+  now += leaseTime;
+  const pending = again.queue.tick();
+  await entered.promise;
+  await again.ai.request(owner, rows[1].id, rows[1].revision, "brief");
+  await pending;
+  hold.resolve();
+  expect(fake.calls).toEqual(["essence", "brief", "review"]);
+  expect(again.prep.manual.status(owner).batch?.phase).toBe("queued");
+  now += 65000;
+  await run(again.queue, 4);
+  expect(again.prep.manual.status(owner).batch).toMatchObject({
+    phase: "completed",
+    ready: 1,
+  });
+  expect(fake.calls).toEqual([
+    "essence",
+    "brief",
+    "review",
+    "essence",
+    "review",
+  ]);
+});
+it.each([5, 10, 20] as const)(
+  "bounds a %i-article request, independently of the history window",
+  async (size) => {
+    const entries = deliver(22);
+    const { prep, enable } = work();
+    enable();
+    const command = { ...manualRequest(entries), size };
+    await expect(prep.manual.command(owner, command)).rejects.toMatchObject({
+      code: "invalid_batch",
+    });
+    expect(
+      (
+        await prep.manual.command(owner, {
+          ...command,
+          editions: entries.slice(0, size),
+        })
+      ).batch,
+    ).toMatchObject({ requested: size, selected: size });
+    expect(
+      db.db.prepare("SELECT count(*) n FROM preparation_window").get()!.n,
+    ).toBe(0);
+  },
+);

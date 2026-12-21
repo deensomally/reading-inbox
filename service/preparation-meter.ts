@@ -43,6 +43,10 @@ export class PreparationMeter implements BackgroundPermit {
     this.limitMs = minutes * 60000;
     this.valid = valid;
   }
+  get phaseName() {
+    if (this.start === undefined && !this.promoted) return "queued";
+    return this.current === "review" ? "checking" : "generating";
+  }
   cancel() {
     if (!this.promoted)
       this.abort.abort(new FeedError("cancelled", preparationError, 409));

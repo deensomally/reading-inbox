@@ -1,3 +1,4 @@
+import { setImmediate as yieldToReader } from "node:timers/promises";
 import {
   type SnapshotCheck,
   snapshotChecks,
@@ -11,6 +12,8 @@ import {
   type ReadingPreferences,
 } from "../shared/reading-preferences.ts";
 import { EssenceEditions, permittedLocally } from "./essence-edition.ts";
+import type { BatchCommand, BatchStatus } from "../shared/manual.ts";
+import { validateBatch } from "./manual.ts";
 import { validateDemand, type Preparation } from "./preparation.ts";
 import type {
   Demand,
@@ -33,6 +36,7 @@ export type Operation =
       depths?: ReadingPreferences;
       checkSnapshots?: SnapshotCheck[];
     }
+  | { action: "manual"; command: BatchCommand }
   | { action: "window-hint" }
   | { action: "prepare"; demand: Demand }
   | { action: "pull"; topic: Topic; cursor: number; until: number }
@@ -198,6 +202,64 @@ export class Replica extends Records {
       .run(echo, id);
     return { id, seq };
   }
+  private lastReady?: string;
+  async forwardBatch(input: BatchCommand): Promise<BatchStatus> {
+    validateBatch(input);
+    const positions: number[] = [];
+    let command = input,
+      unmatched = false;
+    if (input.action === "scan" || input.action === "start") {
+      const local = new EssenceEditions(this.db);
+      const editions = [];
+      for (const [i, { id, revision }] of input.editions.entries()) {
+        if (i && i % 8 === 0) await yieldToReader();
+        const ref = this.remote("article", id);
+        const row = local.get(this.owner, id);
+        if (
+          !row?.active ||
+          !permittedLocally(row.article) ||
+          local.saved(this.owner, row.article)
+        )
+          continue;
+        if (ref.base !== revision || row.article.revision !== revision) {
+          unmatched = true;
+          continue;
+        }
+        positions.push(i);
+        editions.push({ id: ref.id, revision });
+      }
+      command = { ...input, editions };
+    }
+    let status: BatchStatus;
+    try {
+      status = await this.link.call<BatchStatus>(
+        { action: "manual", command },
+        8000,
+      );
+    } catch {
+      throw new FeedError(
+        "home_unavailable",
+        "Home PC unavailable. Reconnect to check preparation.",
+        503,
+      );
+    }
+    if (unmatched) status.unmatched = true;
+    if (status.positions) {
+      status.positions = status.positions.map((i) => {
+        requirePeer(safe(i) && i < positions.length);
+        return positions[i];
+      });
+    }
+    // Expedite normal cache replication as each accepted result appears.
+    if (status.batch?.ready) {
+      const key = status.batch.id + "/" + status.batch.ready;
+      if (this.lastReady !== key) {
+        this.lastReady = key;
+        void this.sync();
+      }
+    }
+    return status;
+  }
   async windowHint() {
     return this.link.call<PreparationHint>({ action: "window-hint" }, 4000);
   }
@@ -273,6 +335,11 @@ export class Replica extends Records {
             depths: this.catalog.depths.exchange(this.owner, op.depths),
           }),
         };
+      }
+      if (op.action === "manual") {
+        if (!this.preparation || this.laptop)
+          throw new FeedError("unsupported", "Preparation unavailable.", 409);
+        return this.preparation.manual.command(this.owner, op.command);
       }
       if (op.action === "window-hint" || op.action === "prepare") {
         const prep = this.preparation;

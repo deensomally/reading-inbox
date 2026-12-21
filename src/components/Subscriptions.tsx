@@ -149,8 +149,18 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     },
     [session, syncAfterChanges],
   );
-  async function queue(action: ChangeRequest["action"], value: string) {
-    await library.outbox.add({ action, value });
+  async function queue(
+    action: ChangeRequest["action"],
+    value: string,
+    archive = false,
+  ) {
+    await library.outbox.add({
+      action,
+      value,
+      ...(action === "unsubscribe" && {
+        removal: { operation: crypto.randomUUID(), archive },
+      }),
+    });
     await syncAfterChanges();
   }
   const summary = useCallback(
@@ -251,6 +261,7 @@ export function Subscriptions({
     [error, setError] = useState(""),
     [working, setWorking] = useState(false);
   const [removing, setRemoving] = useState<string>();
+  const [archive, setArchive] = useState(false);
   const [changing, setChanging] = useState(false);
   const subscriptions =
     useLiveQuery(() => library.subscriptions.toArray(), [library]) ?? [];
@@ -413,14 +424,26 @@ export function Subscriptions({
                   {removing === f.id ? (
                     <div>
                       <p>
-                        Stop collecting this publication? Its observed articles
-                        stay in your library.
+                        Removing a publication stops future deliveries in
+                        Reading Box. Your subscription with the publisher is
+                        unaffected.
                       </p>
+                      <label className="group-filter">
+                        <input
+                          type="checkbox"
+                          checked={archive}
+                          onChange={(e) => setArchive(e.target.checked)}
+                        />
+                        Archive existing articles from this publication
+                      </label>
+                      <p>Articles, saved readings and your place are kept.</p>
                       <button
                         className="secondary"
                         onClick={() => {
                           setRemoving(undefined);
-                          void work(() => collector.queue("unsubscribe", f.id));
+                          void work(() =>
+                            collector.queue("unsubscribe", f.id, archive),
+                          );
                         }}
                       >
                         Confirm removal
@@ -457,7 +480,10 @@ export function Subscriptions({
                               !o.error,
                           )
                         }
-                        onClick={() => setRemoving(f.id)}
+                        onClick={() => {
+                          setArchive(false);
+                          setRemoving(f.id);
+                        }}
                       >
                         Remove
                       </button>
