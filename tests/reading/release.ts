@@ -8,15 +8,19 @@ import { ReadingSync } from "../../service/reading-sync.ts";
 import { preparationDefaults } from "../../shared/preparation.ts";
 import { pairPage } from "../owner/journey.ts";
 
-export async function batchPreview(withReadingHistory = true) {
+export async function batchPreview(withReadingHistory = true, paged = false) {
   const model = localFixture();
   const steps = Array.from({ length: 10 }, () => Promise.withResolvers<void>());
-  const site = await readingPreview("dist", false, async (url, init) => {
-    const response = await model.transport(url, init);
-    if (String(url).endsWith("/chat"))
-      await steps[model.calls.length - 1]?.promise;
-    return response;
-  });
+  const site = await readingPreview(
+    "dist",
+    paged ? "paged" : false,
+    async (url, init) => {
+      const response = await model.transport(url, init);
+      if (String(url).endsWith("/chat"))
+        await steps[model.calls.length - 1]?.promise;
+      return response;
+    },
+  );
   try {
     const db = site.catalog();
     const ids = db

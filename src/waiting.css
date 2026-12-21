@@ -6,7 +6,37 @@
   flex-wrap: wrap;
   font-size: 0.95rem;
 }
-.feed-modes button {
+.feed-tools {
+  width: 100%;
+  flex: none;
+  transform: translateY(var(--feed-inset, 3.45rem));
+  z-index: 1;
+  background: var(--feed-paper);
+}
+.feed-screen[data-away] .feed-tools {
+  transform: translateY(0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feed-tools {
+    transition: transform 0.17s ease-out;
+  }
+}
+.feed-modes .prepare-button {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--accent);
+}
+.prepare-button svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+dialog .prepare-more {
+  font-size: 1rem;
+  padding: 0.75rem 0 0;
+}
+.feed-modes > button {
   padding: 0 0.08rem;
   min-height: 44px;
   max-width: 100%;

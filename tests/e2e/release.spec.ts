@@ -417,3 +417,76 @@ test("lost starts and cancellations distinguish an uncommitted request from an a
     await f.close();
   }
 });
+
+test("manual preparation stays in reach on either feed before paging, even with 44 cached Essences", async ({
+  page,
+}, info) => {
+  test.slow();
+  const fixture = await batchPreview(false, true);
+  const touch = info.project.use.hasTouch;
+  if (touch) await page.setViewportSize({ width: 412, height: 915 });
+  const pane = page.locator(".list-scroll");
+  const prepare = button(page, "Prepare Essences");
+  const more = button(page, "Show more articles");
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Prepare more Essences" });
+  const position = () => pane.evaluate((el) => el.scrollTop);
+  const open = async () => {
+    const before = await position();
+    await expect(prepare).toBeInViewport({ ratio: 1 });
+    if (touch) await prepare.tap();
+    else await prepare.press("Enter");
+    await expect(dialog.getByLabel("Batch size")).toHaveValue("5");
+    await expect(confirm).toBeInViewport();
+    expect(await position()).toBe(before);
+  };
+  try {
+    await pairPage(page, fixture.site, "default");
+    await expect(page.locator(".inbox-essence")).toHaveCount(40);
+    await expect(more).toHaveCount(1);
+    expect(await position()).toBe(0);
+    await open();
+    await button(page, "Close dialog").click();
+    if (!touch) await expect(prepare).toBeFocused();
+    const settings = await depthSettings(page);
+    await page.getByLabel("Load more articles as I scroll").uncheck();
+    await settings.close();
+    await page.reload();
+    await expect(page.locator(".inbox-essence")).toHaveCount(40);
+    await expect(more).toHaveCount(1);
+    expect(await position()).toBe(0);
+    await open();
+    await page.keyboard.press("Escape");
+    await button(page, "All articles").click();
+    await expect(rows(page)).toHaveCount(40);
+    await pane.evaluate((el) => {
+      el.scrollTop = 1150;
+    });
+    await expect(page.locator(".reading-bar")).not.toBeInViewport();
+    await open();
+    await button(page, "Close dialog").click();
+    expect(await position()).toBe(1150);
+    await button(page, "Essences").click();
+    await expect(page.locator(".inbox-essence")).toHaveCount(40);
+    expect(fixture.model.calls).toEqual([]);
+    // Neither pagination mode needs a single tap on Show more articles.
+    await open();
+    if (touch) await confirm.tap();
+    else await confirm.click();
+    await expect(dialog).toContainText("5 requested");
+    await expect(dialog).toContainText("Generating Essence", {
+      timeout: 15000,
+    });
+    await button(page, "Back to reading").click();
+    await expect(more).toHaveCount(1);
+    await expect(rows(page)).toHaveCount(40);
+    await page
+      .locator(".feed-modes")
+      .getByRole("button", { name: "View preparation progress" })
+      .click();
+    await expect(dialog).toContainText("5 requested");
+    expect(fixture.model.calls).toEqual(["essence"]);
+  } finally {
+    await fixture.close();
+  }
+});

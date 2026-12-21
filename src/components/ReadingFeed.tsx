@@ -19,9 +19,11 @@ import {
 import { useReadingWindow, type PreparationTab } from "../data/reading-window";
 import { listUrl, navigate, type ListPosition } from "../navigation";
 import { publisherPassagesOnly } from "../data/verbatim";
+import type { BatchSize } from "../../shared/manual";
 import { useBatch } from "../data/manual-batch";
 import {
   BatchButton,
+  PrepareButton,
   PrepareMore,
   WaitingRoom,
   useWaiting,
@@ -106,6 +108,16 @@ export function ReadingFeed({
   const active =
     page.text === options.text &&
     (!options.essence || catalog.essenceReady !== false);
+  // Manual preparation follows the full filter, independently of which
+  // pages or publication groups are on screen.
+  const prepare =
+    manual && active && catalog.rows.size > 0
+      ? {
+          control: batch,
+          start: (size: BatchSize) =>
+            batch.start({ catalog, ordered, options, terms, collection }, size),
+        }
+      : undefined;
   const custom =
     acrossLibrary(options) || options.sort !== defaults.sort || options.grouped;
   useReadingWindow(
@@ -145,7 +157,10 @@ export function ReadingFeed({
     const header = bar.current!,
       el = pane.current!;
     const measure = () =>
-      el.style.setProperty("--feed-inset", header.offsetHeight + "px");
+      el.parentElement!.style.setProperty(
+        "--feed-inset",
+        header.offsetHeight + "px",
+      );
     measure();
     // Send the very next keystroke (including Undo) to the input. Waiting
     // a frame leaves focus on the toggle and can undo an article action.
@@ -286,6 +301,27 @@ export function ReadingFeed({
     setMenu(false);
     menuButton.current?.focus({ preventScroll: true });
   };
+  const modes = showModes && (
+    <div className="feed-modes" role="group" aria-label="Feed">
+      <button
+        aria-pressed={!!options.essence}
+        onClick={() => {
+          if (!options.essence) change({ essence: true });
+        }}
+      >
+        Essences
+      </button>
+      <button
+        aria-pressed={!options.essence}
+        onClick={() => {
+          if (options.essence) change({ essence: false });
+        }}
+      >
+        All articles
+      </button>
+      {prepare && <PrepareButton {...prepare} />}
+    </div>
+  );
   return (
     <section className="feed-screen" aria-label={collection + " articles"}>
       <header
@@ -372,6 +408,7 @@ export function ReadingFeed({
           </div>
         )}
       </header>
+      {manual && <div className="feed-tools">{modes}</div>}
       <div
         ref={pane}
         className="list-scroll"
@@ -381,26 +418,7 @@ export function ReadingFeed({
         aria-busy={!active}
       >
         <div className="feed-column">
-          {showModes && (
-            <div className="feed-modes" role="group" aria-label="Feed">
-              <button
-                aria-pressed={!!options.essence}
-                onClick={() => {
-                  if (!options.essence) change({ essence: true });
-                }}
-              >
-                Essences
-              </button>
-              <button
-                aria-pressed={!options.essence}
-                onClick={() => {
-                  if (options.essence) change({ essence: false });
-                }}
-              >
-                All articles
-              </button>
-            </div>
-          )}
+          {!manual && modes}
           {!search && (custom || collection !== "Inbox") && (
             <div className="feed-context">
               <button onClick={toggleSearch}>
@@ -442,22 +460,9 @@ export function ReadingFeed({
             automatic={automatic}
           />
           {children}
-          {manual &&
-            options.essence &&
-            active &&
-            catalog.rows.size > 0 &&
-            (options.grouped || page.total === page.rows.length) && (
-              <PrepareMore
-                empty={!page.total}
-                control={batch}
-                start={(size) =>
-                  batch.start(
-                    { catalog, ordered, options, terms, collection },
-                    size,
-                  )
-                }
-              />
-            )}
+          {prepare && options.essence && (
+            <PrepareMore empty={!page.total} {...prepare} />
+          )}
         </div>
       </div>
       {batch.open && (

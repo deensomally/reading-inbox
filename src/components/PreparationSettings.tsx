@@ -327,11 +327,10 @@ export function PreparationSettings({
                     set={(minutes) => update({ minutes })}
                   />
                   <p>
-                    Readings you open come first. Use Prepare more Essences at
-                    the end of the Essences feed for one manual batch, even when
-                    automatic work is paused. Manual batches, automatic
-                    generation and checks share this daily allowance, including
-                    failed attempts.
+                    Readings you open come first. Choose Prepare in either feed
+                    for one manual batch, even when automatic work is paused.
+                    Manual batches, automatic generation and checks share this
+                    daily allowance, including failed attempts.
                   </p>
                   {edit && (
                     <div className="feed-actions">

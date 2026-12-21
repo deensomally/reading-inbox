@@ -29,7 +29,7 @@ type Anchor = NonNullable<ListPosition["anchor"]>;
 function topInset(el: HTMLElement) {
   return el.parentElement?.hasAttribute("data-away")
     ? 0
-    : (el.previousElementSibling?.clientHeight ?? 0);
+    : (el.parentElement?.querySelector(".reading-bar")?.clientHeight ?? 0);
 }
 function visibleAnchors(pane: HTMLElement) {
   const anchors: Anchor[] = [];

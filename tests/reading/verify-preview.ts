@@ -31,6 +31,10 @@ try {
     await page.screenshot({ path: resolve(process.argv[3], "sample.png") });
   await press("All articles");
   await expect(page.locator(".feed-entry")).toHaveCount(13);
+  await press("Prepare Essences");
+  const chooser = page.getByRole("dialog", { name: "Prepare Essences" });
+  await expect(chooser.getByLabel("Batch size")).toHaveValue("5");
+  await press("Close dialog");
   await press("Essences");
   await press("Dark mode");
   await press("Breathing bubble");
