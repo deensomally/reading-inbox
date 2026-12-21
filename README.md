@@ -2,7 +2,7 @@
 
 A private, local-first reading PWA for Android and Windows. Version 1.0 brings your prepared readings together. Your Windows PCs keep independent libraries in sync. The paired Pixel can reopen retained readings offline.
 
-**[Everyday use and recovery](docs/RELEASE_1.md#everyday-reading) · [Coordinated Windows and Pixel upgrade](docs/RELEASE_1_WINDOWS.md)**
+**[Everyday use and recovery](docs/RELEASE_1.md#everyday-reading) · [Compatible reader-only updates](docs/FRONTEND_UPDATES.md) · [Coordinated Windows and Pixel upgrade](docs/RELEASE_1_WINDOWS.md)**
 
 The [Windows startup installer](docs/RELEASE_1_WINDOWS.md#choose-the-windows-startup-host) supports Windows PowerShell 5.1 and the stable Microsoft-signed PowerShell 7 installation under normal account policy.
 

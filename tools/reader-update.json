@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "base": "978704a4406d98a3e9a6029430ab0d42287dc74e",
+  "sequence": 1,
+  "commit": "bdcd8ea2cb95926635077bf653853ad7ddf59fc1",
+  "changes": {
+    "src/components/EssenceBatch.tsx": "40cbf73ad4e2f13aee5f238ea512cca40a5825f2aa887c5069633af81cdaa54d",
+    "src/components/FeedPages.tsx": "1ae6f0cea82b3be517347a6e03a79d2e93b904edf8c22e1424a9af29562e7356",
+    "src/components/PreparationSettings.tsx": "b9fec64d6da8f45662bf8e47516666259f626fc7a0b58ba79a56a66755fa97bb",
+    "src/components/ReadingFeed.tsx": "0948a28b8c217a80018655c19ffe75852493488caab0ec9aed2f54f6c2e047c9",
+    "src/reading.css": "cd6b5b6231524ef4a6b0403d885c08f7c704ecf5ba672a3c21a8d094487b9e26",
+    "src/waiting.css": "6eab259e6f420e443b98de27eec9a4c3ce54d29b73cf64c7d959a14dc208af00"
+  },
+  "files": {
+    "assets/index-B6Lep4oT.js": "a2793cd606415da8f1d1f8396d19a29a9f721ebc4aa47acfd7a7e0c1046830cb",
+    "assets/index-DOgAR4KL.css": "b2b28842bb73f951eceba99f7ed70eb70b6d58980d5a02285d61c8afd55ca976",
+    "index.html": "24a15727a42a7974b4ff397bec53d8646116022cef78fb12e83bcc8496cf1754",
+    "sw.js": "307d0993ef49f4f2da056b3b51dbba3b7aed9fe1bb9f08d747ae437634c24e89"
+  }
+}
