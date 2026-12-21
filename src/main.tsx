@@ -1,11 +1,4 @@
 import { createRoot } from "react-dom/client";
-import "@fontsource/dm-sans/latin-400.css";
-import "@fontsource/dm-sans/latin-500.css";
-import "@fontsource/dm-sans/latin-600.css";
-import "@fontsource/spectral/latin-400.css";
-import "@fontsource/spectral/latin-500.css";
-import "@fontsource/ibm-plex-mono/latin-500.css";
-import "./style.css";
-import "./reading.css";
+import "./reader-style";
 import App from "./App";
 createRoot(document.getElementById("root")!).render(<App />);

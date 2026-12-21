@@ -14,12 +14,18 @@ import {
   candidates,
   pageSize,
   defaults,
-  filtered,
   type resultPage,
 } from "../data/search";
 import { useReadingWindow, type PreparationTab } from "../data/reading-window";
 import { listUrl, navigate, type ListPosition } from "../navigation";
 import { publisherPassagesOnly } from "../data/verbatim";
+import { useBatch } from "../data/manual-batch";
+import {
+  BatchButton,
+  PrepareMore,
+  WaitingRoom,
+  useWaiting,
+} from "./EssenceBatch";
 import { ReadingMenu, type Feeds } from "./ReadingMenu";
 import { InboxControls, SortOrder } from "./InboxControls";
 import { useArticleActions } from "./ArticleActions";
@@ -80,6 +86,10 @@ export function ReadingFeed({
     searchButton = useRef<HTMLButtonElement>(null);
   const { library, collector, local } = feeds;
   const disconnected = offline && !collector.onLaptop;
+  const showModes = feeds.paired && !publisherPassagesOnly;
+  const manual = showModes && local;
+  const batch = useBatch(manual ? collector.session : undefined);
+  const waiting = useWaiting();
   const { action, actions: articleActions } = useArticleActions(
     library,
     catalog,
@@ -90,7 +100,7 @@ export function ReadingFeed({
     page.text === options.text &&
     (!options.essence || catalog.essenceReady !== false);
   const custom =
-    filtered(options) || options.sort !== defaults.sort || options.grouped;
+    acrossLibrary(options) || options.sort !== defaults.sort || options.grouped;
   useReadingWindow(
     preparation,
     pane,
@@ -294,10 +304,17 @@ export function ReadingFeed({
           >
             <Menu />
           </button>
-          <h1>
-            <BookOpen aria-hidden="true" />
-            Reading Box
-          </h1>
+          {batch.running || batch.busy ? (
+            <div className="active-batch">
+              <h1 className="sr-only">Reading Box</h1>
+              <BatchButton control={batch} />
+            </div>
+          ) : (
+            <h1>
+              <BookOpen aria-hidden="true" />
+              Reading Box
+            </h1>
+          )}
           <button
             ref={searchButton}
             className={"icon-btn" + (custom ? " narrowed" : "")}
@@ -308,6 +325,7 @@ export function ReadingFeed({
             {search ? <X /> : <Search />}
           </button>
         </div>
+
         {search && (
           <div className="reading-search">
             <InboxControls
@@ -356,6 +374,26 @@ export function ReadingFeed({
         aria-busy={!active}
       >
         <div className="feed-column">
+          {showModes && (
+            <div className="feed-modes" role="group" aria-label="Feed">
+              <button
+                aria-pressed={!!options.essence}
+                onClick={() => {
+                  if (!options.essence) change({ essence: true });
+                }}
+              >
+                Essences
+              </button>
+              <button
+                aria-pressed={!options.essence}
+                onClick={() => {
+                  if (options.essence) change({ essence: false });
+                }}
+              >
+                All articles
+              </button>
+            </div>
+          )}
           {!search && (custom || collection !== "Inbox") && (
             <div className="feed-context">
               <button onClick={toggleSearch}>
@@ -386,6 +424,7 @@ export function ReadingFeed({
             restore={() => restore(true)}
             session={collector.session}
             personal={feeds.personalBeta}
+            acceptedEssences={catalog.acceptedEssences}
             brief={
               publisherPassagesOnly || !!collector.depths.choices?.brief.enabled
             }
@@ -396,8 +435,32 @@ export function ReadingFeed({
             automatic={automatic}
           />
           {children}
+          {manual &&
+            options.essence &&
+            active &&
+            catalog.rows.size > 0 &&
+            (options.grouped || page.total === page.rows.length) && (
+              <PrepareMore
+                empty={!page.total}
+                control={batch}
+                start={(size) =>
+                  batch.start(
+                    { catalog, ordered, options, terms, collection },
+                    size,
+                  )
+                }
+              />
+            )}
         </div>
       </div>
+      {batch.open && (
+        <WaitingRoom
+          control={batch}
+          library={library}
+          openOriginal={openOriginal}
+          waiting={waiting}
+        />
+      )}
       {menu && (
         <ReadingMenu
           feeds={feeds}
@@ -414,10 +477,16 @@ export function ReadingFeed({
           }}
           select={(target, publication) => {
             close();
-            change({ ...defaults, publication: publication ?? "" });
+            change({
+              ...defaults,
+              essence: options.essence,
+              publication: publication ?? "",
+            });
             setSearch(false);
             if (target !== collection) navigate(listUrl(target, true));
           }}
+          waiting={waiting}
+          changeFeed={(essence) => change({ essence })}
           automatic={automatic}
           setAutomatic={(value) => {
             setAutomatic(value);

@@ -231,6 +231,7 @@ export function FeedPages({
   session,
   offline,
   personal,
+  acceptedEssences,
   brief,
   page,
   options,
@@ -246,6 +247,7 @@ export function FeedPages({
   session?: BrowserSession;
   offline: boolean;
   personal: boolean;
+  acceptedEssences?: import("../data/search").SearchCatalog["acceptedEssences"];
   brief: boolean;
   page: Page;
   options: SearchOptions;
@@ -311,13 +313,14 @@ export function FeedPages({
         : page.rows,
     [blocks, visible, virtual, page],
   );
-  const cached = useInboxEssences(
+  const mountedEssences = useInboxEssences(
     library,
     session,
-    publisherPassagesOnly ? [] : live,
+    publisherPassagesOnly || options.essence ? [] : live,
     offline || !!options.essence,
     personal,
   );
+  const cached = options.essence ? acceptedEssences : mountedEssences;
   useLayoutEffect(() => {
     const el = pane.current;
     if (!el) return;

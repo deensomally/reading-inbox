@@ -1,0 +1,357 @@
+.feed-modes {
+  border-bottom: 1px solid var(--hair);
+  display: flex;
+  align-items: stretch;
+  gap: 0 clamp(0.7rem, 5vw, 1.65rem);
+  flex-wrap: wrap;
+  font-size: 0.95rem;
+}
+.feed-modes button {
+  padding: 0 0.08rem;
+  min-height: 44px;
+  max-width: 100%;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.feed-modes [aria-pressed="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 -2px currentColor;
+}
+.feed-modes [aria-pressed]:hover {
+  color: var(--accent);
+}
+.active-batch {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+.batch-indicator {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 0.25rem;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  gap: 0.5rem;
+  color: var(--accent);
+}
+.batch-indicator progress {
+  width: clamp(1.25rem, 8vw, 3.5rem);
+  height: 0.32rem;
+}
+.reading-choice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.35rem 0.8rem;
+  flex-wrap: wrap;
+  padding: 0.55rem 0;
+  font-size: 0.95rem;
+}
+.reading-choice select,
+.batch-start select {
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0.42rem 0.58rem;
+  border-radius: 0.42rem;
+  border: 1px solid light-dark(#9a998d, #787a6e);
+}
+.reading-choice select:focus-visible,
+.batch-start select:focus-visible {
+  outline: 3px solid light-dark(#196598, #83c9fa);
+  outline-offset: 2px;
+}
+.prepare-more {
+  text-align: center;
+  padding: 2rem 0 1.75rem;
+  margin: auto;
+  max-width: 29rem;
+  overflow-wrap: anywhere;
+}
+.prepare-more p {
+  font-size: 0.91rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0.68rem auto;
+  max-width: 25rem;
+}
+.prepare-more h2 {
+  font: 500 1.88rem/1.2 var(--serif);
+  letter-spacing: -0.045em;
+}
+.prepare-more.no-essences {
+  margin-top: min(9vh, 5rem);
+}
+.no-essences .batch-start {
+  margin-top: 1.5rem;
+}
+.batch-start,
+.batch-links,
+.passage-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.batch-start button,
+.batch-start select,
+.batch-links button,
+.past-passage button,
+.batch-last {
+  min-height: 46px;
+  max-width: 100%;
+}
+.batch-start label {
+  max-width: 100%;
+}
+.batch-last {
+  font-size: 0.9rem;
+  color: var(--accent);
+}
+.waiting-room {
+  width: min(30rem, calc(100% - 1.5rem));
+  background: var(--feed-paper);
+}
+.waiting-room .dialog-head {
+  margin-bottom: 0.6rem;
+}
+.waiting-room .reading-choice {
+  font-size: 0.87rem;
+  margin-top: 1.15rem;
+  padding-top: 0.85rem;
+  padding-bottom: 0;
+  color: var(--muted);
+  border-top: 1px solid var(--hair);
+}
+.waiting-room .reading-choice select {
+  background: var(--feed-paper);
+}
+.batch-progress {
+  margin: 1.5rem 0;
+}
+.batch-phase,
+.batch-numbers {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.32rem 0.66rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+.batch-phase strong {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--ink);
+}
+.batch-progress progress {
+  display: block;
+  width: 100%;
+  height: 0.5rem;
+  margin: 0.72rem auto;
+}
+.batch-progress progress,
+.batch-indicator progress {
+  appearance: none;
+  accent-color: var(--accent);
+  border: none;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--hair);
+}
+.batch-progress progress::-webkit-progress-bar,
+.batch-indicator progress::-webkit-progress-bar {
+  background: var(--hair);
+}
+.batch-progress progress::-webkit-progress-value,
+.batch-indicator progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 1rem;
+}
+.batch-links {
+  margin-top: 1rem;
+  gap: 0.28rem 0.75rem;
+}
+.batch-links .plain {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.breath {
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  margin: 1.1rem auto 1.4rem;
+  width: min(79%, 16.5rem, 35dvh);
+  aspect-ratio: 1;
+  position: relative;
+  text-align: center;
+}
+.breath-orb {
+  position: absolute;
+  inset: 3%;
+  z-index: -1;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      ellipse at 34% 25%,
+      light-dark(#fff5dc, #835846),
+      transparent 62%
+    ),
+    radial-gradient(
+      ellipse at 68% 87%,
+      light-dark(#edaf89, #764632),
+      transparent 70%
+    ),
+    light-dark(#f6cfb7, #573326);
+  border: 1px solid light-dark(#efb294, #b07b5c);
+  box-shadow:
+    0 0 1.65rem light-dark(#dd926535, #d18b5624),
+    inset 0 0 1.1rem light-dark(#ffeed9, #ecb08024);
+  animation: breathe 11s infinite;
+}
+.breath-orb:before,
+.breath-orb:after {
+  content: "";
+  position: absolute;
+  inset: -4%;
+  border: 1px solid light-dark(#dd926562, #d18b5666);
+  border-radius: 50%;
+}
+.breath-orb:after {
+  inset: -8%;
+  border-color: light-dark(#dd926530, #d18b562f);
+}
+.breath span {
+  grid-area: 1/1;
+  max-width: 100%;
+  padding-inline: 0.3rem;
+  font: 500 clamp(1.16rem, 5.5vw, 1.45rem)/1.12 var(--serif);
+  letter-spacing: -0.035em;
+  color: light-dark(#512b1d, #fff1de);
+}
+.breath .inhale {
+  animation: inhale 11s infinite;
+}
+.breath .exhale {
+  animation: inhale 11s -5.5s infinite;
+}
+.breath .still {
+  display: none;
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(0.68);
+    animation-timing-function: ease-in-out;
+  }
+  50% {
+    transform: scale(1);
+    animation-timing-function: ease-in-out;
+  }
+}
+@keyframes inhale {
+  0%,
+  50%,
+  100% {
+    opacity: 0;
+  }
+  3%,
+  47% {
+    opacity: 1;
+  }
+  53%,
+  97% {
+    opacity: 0;
+  }
+}
+.past-passage {
+  margin: 0 auto 1.2rem;
+}
+.past-passage figure {
+  margin: 1.1rem 0 0.5rem;
+  animation: quote-in 0.6s ease-out;
+}
+.past-passage blockquote {
+  font: 400 clamp(1.27rem, 4.9vw, 1.46rem)/1.44 var(--serif);
+  letter-spacing: -0.025em;
+  white-space: pre-wrap;
+  color: var(--ink);
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: none;
+}
+.past-passage blockquote::before {
+  content: "“";
+  display: block;
+  color: var(--accent);
+  font: 500 4.1rem/0.8 var(--serif);
+  height: 0.55em;
+}
+.past-passage figcaption {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  margin-top: 1rem;
+  color: var(--muted);
+}
+.past-passage figcaption button {
+  text-align: left;
+  padding: 0.2rem 0;
+  font-weight: 500;
+  color: var(--accent);
+}
+.past-passage figcaption svg {
+  vertical-align: middle;
+}
+.passage-steps {
+  justify-content: space-between;
+  font-size: 0.88rem;
+  border-bottom: 1px solid var(--hair);
+}
+@keyframes quote-in {
+  from {
+    transform: translateY(0.3rem);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .breath .exhale,
+  .breath .inhale {
+    display: none;
+  }
+  .breath .still {
+    display: block;
+  }
+  .breath-orb,
+  .past-passage figure {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .feed-modes [aria-pressed="true"] {
+    border-bottom: 2px solid ButtonText;
+  }
+  .batch-progress progress,
+  .batch-indicator progress {
+    appearance: auto;
+  }
+}
+@container (max-width: 24em) {
+  .batch-indicator span {
+    display: none;
+  }
+}

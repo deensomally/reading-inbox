@@ -3,8 +3,18 @@ import { debianReview } from "../../shared/reviewed-article.ts";
 import { digest } from "../../service/types.ts";
 import type { ownerPreview } from "./preview.ts";
 type Site = Awaited<ReturnType<typeof ownerPreview>>;
-export async function pairPage(page: Page, site: Site) {
+export async function pairPage(
+  page: Page,
+  site: Site,
+  mode: "all" | "default" = "all",
+) {
   await page.goto(site.url + "/#/subscriptions/inbox");
+  // Existing full-library journeys exercise All articles, including unsummarised
+  // and restricted editions. Release journeys use the actual first-run default.
+  if (mode === "all")
+    await page.evaluate(() =>
+      localStorage.setItem("reading-box.default-feed", "all"),
+    );
   await page.getByRole("button", { name: "Connect browser" }).click();
   await page.getByLabel("One-time pairing code").fill(await site.code());
   await page

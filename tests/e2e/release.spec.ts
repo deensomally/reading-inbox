@@ -1,0 +1,373 @@
+import { expect, test, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { LocalQwen } from "../../service/local-qwen.ts";
+import { preparationDefaults } from "../../shared/preparation.ts";
+import { qwenEngine } from "../../shared/summary.ts";
+import { localFixture } from "../ai/qwen-fixture.ts";
+import { fixtureFeed } from "../ai/terra-fixture.ts";
+import { pairPage, menu, manage } from "../owner/journey.ts";
+import { depthSettings } from "../reading/depths.ts";
+import { readingPreview } from "../reading/fixture.ts";
+import { checkRelease, batchPreview } from "../reading/release.ts";
+import { openUpdatedInbox } from "../upgrade/journey.ts";
+import { subscriptionUpgradePreview } from "../upgrade/preview.ts";
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const rows = (page: Page) => page.locator(".feed-entry");
+test("Essence-first release opens prepared readings, uses the full filtered library and streams checked results on a paired device", async ({
+  page,
+}, info) => {
+  test.slow();
+  if (info.project.name === "phone")
+    await page.setViewportSize({ width: 412, height: 915 });
+  await checkRelease(page, !!info.project.use.hasTouch);
+});
+
+test("Essence-first release supports keyboard, reduced motion, enlarged type, light and dark waiting, and the saved default", async ({
+  page,
+}) => {
+  test.slow();
+  const fixture = await batchPreview();
+  const wait = page.getByLabel("Waiting experience");
+  try {
+    await pairPage(page, fixture.site, "default");
+    await expect(rows(page)).toHaveCount(8);
+    const form = await depthSettings(page);
+    await expect(page.getByLabel("Default feed")).toHaveValue("essences");
+    await expect(wait).toHaveValue("breathe");
+    await page.getByLabel("Default feed").selectOption("all");
+    await form.close();
+    await page.goto("about:blank");
+    await page.goto(fixture.site.url + "/#/subscriptions/inbox");
+    await expect(rows(page)).toHaveCount(18);
+    await button(page, "Essences").focus();
+    await page.keyboard.press("Enter");
+    await expect(rows(page)).toHaveCount(8);
+    await page.getByLabel("Batch size").selectOption("10");
+    await button(page, "Prepare more Essences").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("10 requested");
+    const orb = page.locator(".breath-orb");
+    await expect(orb).toBeVisible();
+    const scales = await orb.evaluate((el) => {
+      const animation = el.getAnimations()[0];
+      animation.pause();
+      return [0, 2750, 5500, 8250, 10999].map((n) => {
+        animation.currentTime = n;
+        return +new DOMMatrix(getComputedStyle(el).transform).a.toFixed(2);
+      });
+    });
+    expect(scales).toEqual([0.68, 0.84, 1, 0.84, 0.68]);
+    for (const colorScheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme });
+      for (const choice of ["simple", "quotes", "breathe"]) {
+        await wait.selectOption(choice);
+        if (choice === "quotes")
+          await expect(page.locator("blockquote")).toBeVisible();
+        const report = await new AxeBuilder({ page })
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+          .analyze();
+        expect(
+          report.violations.map((v) => [v.id, v.nodes.map((n) => n.target)]),
+          colorScheme + choice,
+        ).toEqual([]);
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 770 });
+    await page.addStyleTag({ content: ":root{font-size:200%}" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(orb).toHaveCSS("animation-name", "none");
+    await expect(page.getByText("Breathe gently")).toBeVisible();
+    for (const choice of ["breathe", "simple", "quotes"]) {
+      await wait.selectOption(choice);
+      if (choice === "quotes")
+        await expect(button(page, "Play quotes")).toBeVisible();
+      await expect
+        .poll(() => dialog.evaluate((e) => e.scrollWidth - e.clientWidth))
+        .toBeLessThanOrEqual(1);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      button(page, "View preparation progress").first(),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        page
+          .locator(".list-scroll")
+          .evaluate((e) => e.scrollWidth - e.clientWidth),
+      )
+      .toBeLessThanOrEqual(1);
+    expect(fixture.model.calls).toEqual(["essence"]);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("no further candidates, paused generation, exhausted allowance and lost home have honest recovery messages", async ({
+  page,
+}) => {
+  test.slow();
+  const site = await readingPreview();
+  const db = site.catalog();
+  const ai = new LocalQwen(db, async () => {
+    throw Error("Unexpected provider request");
+  });
+  const prepare = button(page, "Prepare more Essences");
+  const close = button(page, "Back to reading");
+  try {
+    await pairPage(page, site, "default");
+    await expect(rows(page)).toHaveCount(8);
+    await menu(page);
+    await button(page, "Publications").click();
+    await page.getByRole("button", { name: /Common Ground/ }).click();
+    await expect(rows(page)).toHaveCount(2);
+    await prepare.click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "No eligible articles remain",
+    );
+    await close.click();
+    ai.configure("local", false, 0, qwenEngine);
+    await prepare.click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "Preparation is paused",
+    );
+    await close.click();
+    ai.configure("local", true, 0, qwenEngine);
+    db.db
+      .prepare("INSERT INTO preparation_days VALUES(?,?)")
+      .run(Math.floor(Date.now() / 86400000), 1800000);
+    await prepare.click();
+    await expect(page.getByRole("dialog")).toContainText(
+      "allowance is used up",
+    );
+    await close.click();
+    await site.stop();
+    await prepare.click();
+    await expect(page.getByRole("dialog")).toContainText("Home PC unavailable");
+    await close.click();
+    await expect(page.locator(".inbox-essence")).toHaveCount(2);
+    await site.start();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.locator(".prepare-more")).toContainText(
+      "Home processing time is used up",
+    );
+  } finally {
+    await site.close();
+  }
+});
+
+test("removal preserves offline cached readings and optionally synchronises just the archive field", async ({
+  page,
+}) => {
+  test.slow();
+  const site = await readingPreview();
+  try {
+    await pairPage(page, site, "default");
+    await expect(rows(page)).toHaveCount(8);
+    await rows(page).first().locator(".row-link").click();
+    await expect(page.locator(".summary-text")).toContainText("Lark");
+    await button(page, "Save").click();
+    await expect(button(page, "Saved")).toBeVisible();
+    await button(page, "Back to list").click();
+    const panel = await manage(page);
+    const feed = panel
+      .locator(".feed-row")
+      .filter({ hasText: "Common Ground" })
+      .first();
+    await feed.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(feed).toContainText(
+      "Your subscription with the publisher is unaffected.",
+    );
+    const archive = feed.getByLabel(
+      "Archive existing articles from this publication",
+    );
+    await expect(archive).not.toBeChecked();
+    await archive.check();
+    await feed.getByRole("button", { name: "Cancel" }).click();
+    await feed.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(archive).not.toBeChecked();
+    await archive.check();
+    await feed.getByRole("button", { name: "Confirm removal" }).click();
+    await expect(feed).toHaveCount(0);
+    await button(page, "Close dialog").click();
+    await expect(rows(page)).toHaveCount(6);
+    await menu(page);
+    await page.getByRole("link", { name: "Archive", exact: true }).click();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(rows(page).first().locator(".row-link")).toHaveAccessibleName(
+      /Saved/,
+    );
+    await page.context().setOffline(true);
+    await page.reload();
+    await rows(page).first().locator(".row-link").click();
+    await expect(page.locator(".summary-text")).toContainText("Lark");
+  } finally {
+    await page.context().setOffline(false);
+    await site.close();
+  }
+});
+
+test("PR 20 to 1.0 preserves a paused, paired and populated production profile including cached depth and accounting", async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  const fixture = localFixture();
+  const site = await subscriptionUpgradePreview("readingFirst", {
+    role: "home",
+    transport: fixture.transport,
+    tailnet: { host: "desk.private-lab.ts.net", login: "owner@example.org" },
+  });
+  try {
+    const owner = "local";
+    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/inlet", { status: 503 });
+    const db = site.catalog();
+    const service = site.backend();
+    await service.poller.subscribe(owner, site.testSource);
+    const headers = { authorization: "Bearer " + db.credential(owner) };
+    const active = await service.app.inject({
+      url: "/api/ai",
+      method: "POST",
+      headers,
+      payload: { enabled: true, capCents: 0, approval: qwenEngine },
+    });
+    expect(active.statusCode).toBe(200);
+    service.replica!.preparation!.configure(owner, {
+      ...preparationDefaults,
+      paused: true,
+      history: false,
+    });
+    const { id } = db.articles(owner, 1).items[0];
+    const revision = db.article(owner, id).revision;
+    const result = await service.app.inject({
+      url: "/api/articles/" + id + "/summary",
+      method: "POST",
+      headers,
+      payload: { depth: "essence", revision },
+    });
+    expect(result.statusCode).toBe(200);
+    db.db
+      .prepare(
+        "INSERT INTO ai_usage(id,key,owner,month,state,micros) VALUES(?,?,?,?,?,?)",
+      )
+      .run(52, "fictional-reserve", owner, "2026-10", "reserved", 17001);
+    await pairPage(page, site, "default");
+    await expect(page.locator(".inbox-essence")).toHaveCount(1);
+    await page.locator(".row-link").click();
+    await expect(page.locator(".summary-text")).toContainText("inlet");
+    await button(page, "Save").click();
+    await expect(button(page, "Saved")).toBeVisible();
+    await button(page, "Back to list").click();
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    const state = () =>
+      [
+        "ai_usage",
+        "ai_cache",
+        "preparation_options",
+        "settings",
+        "browser_devices",
+      ].map((t) =>
+        site
+          .catalog()
+          .db.prepare("SELECT * FROM " + t + " ORDER BY rowid")
+          .all(),
+      );
+    const before = state();
+    await page.goto("about:blank");
+    await site.publishCurrent();
+    await openUpdatedInbox(page, site.url);
+    await expect(button(page, "Essences")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator(".inbox-essence")).toHaveCount(1);
+    await expect(page.locator(".row-link")).toHaveAccessibleName(/Saved/);
+    await menu(page);
+    await button(page, "Essence preparation").click();
+    await expect(button(page, "Resume preparation")).toBeVisible();
+    await expect(
+      page.getByLabel("Prepare older articles as I read"),
+    ).not.toBeChecked();
+    await expect(page.getByLabel("Daily minutes")).toHaveValue("30");
+    await button(page, "Close dialog").click();
+    const form = await depthSettings(page);
+    await expect(form.brief).toBeChecked();
+    await expect(form.understanding).not.toBeChecked();
+    await form.close();
+    expect(state()).toEqual(before);
+    await page.context().setOffline(true);
+    await page.reload();
+    await page.locator(".row-link").click();
+    await expect(page.locator(".summary-text")).toContainText("inlet");
+    expect(fixture.calls).toEqual(["essence", "review", "brief", "review"]);
+  } finally {
+    await page.context().setOffline(false);
+    await site.close();
+  }
+});
+
+test("an empty quote history falls back to progress and a new Essence arrives with its text without moving the reader", async ({
+  page,
+}) => {
+  test.slow();
+  const fixture = await batchPreview(false);
+  try {
+    await pairPage(page, fixture.site, "default");
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await button(page, "Prepare more Essences").click();
+    await expect(page.getByRole("dialog")).toContainText("Generating Essence");
+    await page.getByLabel("Waiting experience").selectOption("quotes");
+    await expect(
+      page.getByRole("progressbar", { name: "Articles processed" }),
+    ).toBeVisible();
+    await expect(page.locator(".past-passage")).toHaveCount(0);
+    await button(page, "Back to reading").click();
+    const anchor = page.getByRole("heading", {
+      name: "The ferry that runs on library time",
+    });
+    await expect(anchor).toBeInViewport();
+    const initial = await anchor.evaluate((h) => h.getBoundingClientRect().top);
+    const bare = page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const observer = new MutationObserver(() => {
+            const tide = Array.from(
+              document.querySelectorAll(".feed-entry"),
+            ).find((node) => node.textContent?.includes("Tide report 8"));
+            if (tide) {
+              observer.disconnect();
+              resolve(!tide.querySelector(".inbox-essence"));
+            }
+          });
+          observer.observe(document.querySelector(".feed-column")!, {
+            childList: true,
+            subtree: true,
+          });
+        }),
+    );
+    fixture.steps[0].resolve();
+    fixture.steps[1].resolve();
+    await expect(rows(page)).toHaveCount(9, { timeout: 15000 });
+    expect(await bare).toBe(false);
+    await expect
+      .poll(async () =>
+        Math.abs(
+          (await anchor.evaluate((h) => h.getBoundingClientRect().top)) -
+            initial,
+        ),
+      )
+      .toBeLessThan(2);
+    // At the end of a long list the header has retreated. Use the footer
+    // without scrolling back up or disturbing the anchor we just measured.
+    const footer = page.getByRole("region", { name: "Prepare more" });
+    await footer
+      .getByRole("button", { name: "View preparation progress" })
+      .click();
+    await expect(page.getByRole("dialog")).toContainText("1 ready");
+    await expect(page.locator(".past-passage")).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});
