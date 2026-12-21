@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { acquireInstance } from "./instance.ts";
+import { acquireInstance, confirmSupervisor } from "./instance.ts";
 import { mkdirSync } from "node:fs";
 import { Catalog } from "./catalog.ts";
 import { feedApp } from "./app.ts";
@@ -59,6 +59,8 @@ const release = acquireInstance(
 );
 if (!release) throw Error("This library already has a collector.");
 process.once("exit", release);
+const supervised = process.argv.includes("--supervised");
+if (supervised && !(await confirmSupervisor())) process.exit(1);
 const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
@@ -133,7 +135,6 @@ try {
       "In a second terminal, run npm.cmd run feeds -- pair for a one-time browser code.",
     );
   }
-  if (role !== "laptop") poller.start();
   let closing = false;
   const shutdown = () => {
     if (!closing) {
@@ -143,16 +144,20 @@ try {
   };
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.once(signal, shutdown);
-  if (process.send) {
+  if (supervised || process.send) {
     // Only the parent that launched this process owns the control channel.
     // A supervisor crash must never orphan the collector.
     process.on("message", (message) => {
       if (message === "stop") shutdown();
     });
     process.once("disconnect", shutdown);
-    if (process.connected) process.send("ready");
+    if (process.connected)
+      process.send?.("ready", (error: Error | null) => {
+        if (error) shutdown();
+      });
     else shutdown();
   }
+  if (!closing && role !== "laptop") poller.start();
 } catch (err) {
   await app.close();
   throw err;

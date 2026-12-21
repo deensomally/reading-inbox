@@ -51,16 +51,20 @@ function Set-ReadingBoxLink([string]$Path, [string]$Mode) {
   $shortcut.Description = 'Reading Box private reader'
   $shortcut.Save()
 }
-function Test-ReadingBoxIdle {
+function Test-ReadingBoxIdle([switch]$Stopping) {
   & $node --experimental-strip-types --experimental-sqlite $runner idle $state
   if ($LASTEXITCODE -eq 0) { return $true }
   if ($LASTEXITCODE -eq 3) { return $false }
+  if ($LASTEXITCODE -eq 4) {
+    if ($Stopping) { return $false }
+    throw 'A collector is still closing or was started separately. Verify it has stopped before maintenance.'
+  }
   throw 'Cannot check supervisor ownership.'
 }
 function Wait-ReadingBoxIdle {
   $until = [DateTime]::UtcNow.AddSeconds(65)
   do {
-    if (Test-ReadingBoxIdle) { return }
+    if (Test-ReadingBoxIdle -Stopping) { return }
     Start-Sleep -Milliseconds 350
   } while ([DateTime]::UtcNow -lt $until)
   throw 'A supervisor is still stopping. Check Status before maintenance.'

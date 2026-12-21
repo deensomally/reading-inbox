@@ -77,8 +77,10 @@ async function ollama() {
 
 async function stopChild(child?: ChildProcess, reader = false) {
   if (!child || !alive(child)) return;
-  if (reader && child.connected) child.send("stop", () => {});
-  else child.kill();
+  // Disconnect is observable even if the child is still importing the
+  // reader and has not yet registered its shutdown handler.
+  if (!reader) child.kill();
+  else if (child.connected) child.disconnect();
   const deadline = Date.now() + 30000;
   while (alive(child) && Date.now() < deadline) await wait(100);
   if (alive(child)) {
@@ -157,7 +159,7 @@ async function run(directory: string, c: Startup & { identity?: string }) {
       let readyAt = 0;
       reader = fork(
         join(root, "service", "main.ts"),
-        ["--reader", "--local-qwen"],
+        ["--reader", "--local-qwen", "--supervised"],
         {
           cwd: root,
           env,
@@ -166,8 +168,11 @@ async function run(directory: string, c: Startup & { identity?: string }) {
           stdio: ["ignore", "ignore", "ignore", "ipc"],
         },
       );
-      reader.on("error", () => {});
-      reader.on("message", (m) => {
+      const child = reader;
+      child.on("error", () => {});
+      child.on("message", (m) => {
+        if (m === "locked" && child.connected && !stop())
+          child.send("start", () => {});
         if (m === "ready") readyAt = Date.now();
       });
       const started = Date.now();
@@ -251,15 +256,29 @@ async function main() {
   if (!path || process.versions.node.split(".")[0] !== "24") throw Error();
   const dir = resolve(path);
   const config = join(dir, "startup.json");
-  if (action === "idle") {
-    const release = acquireInstance(join(dir, "supervisor.lock.sqlite"));
-    if (!release) process.exitCode = 3;
-    else release();
-    return;
-  }
   const settings = JSON.parse(
     readFileSync(config, "utf8").replace(/^\uFEFF/, ""),
   );
+  if (action === "idle") {
+    const release = acquireInstance(join(dir, "supervisor.lock.sqlite"));
+    if (!release) {
+      process.exitCode = 3;
+      return;
+    }
+    try {
+      // The reader may still be draining after a supervisor crash, or it
+      // may have been started manually. Never signal it or assume it is idle.
+      const lock = join(settings.data, "collector.lock.sqlite");
+      if (existsSync(lock)) {
+        const releaseReader = acquireInstance(lock);
+        if (releaseReader) releaseReader();
+        else process.exitCode = 4;
+      }
+    } finally {
+      release();
+    }
+    return;
+  }
   if (action === "install") {
     readerEnvironment(settings);
     const identity = checkIdentity(settings);

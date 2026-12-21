@@ -14,3 +14,27 @@ export function acquireInstance(path: string) {
     throw error;
   }
 }
+
+// The parent can disappear between fork() and the first line of reader
+// startup. Ask it to confirm *after* locking, before opening the library.
+// Once confirmed, an independent maintenance probe will see the held lock.
+export async function confirmSupervisor() {
+  if (!process.connected || !process.send) return false;
+  const confirmation = Promise.withResolvers<boolean>();
+  const lost = () => confirmation.resolve(false);
+  const response = (message: unknown) =>
+    confirmation.resolve(message === "start");
+  const timeout = setTimeout(lost, 10000);
+  process.once("disconnect", lost);
+  process.once("message", response);
+  try {
+    process.send("locked", (error: Error | null) => {
+      if (error) lost();
+    });
+    return await confirmation.promise;
+  } finally {
+    clearTimeout(timeout);
+    process.off("disconnect", lost);
+    process.off("message", response);
+  }
+}

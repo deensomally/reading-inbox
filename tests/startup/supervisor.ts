@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, fork, spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
@@ -156,5 +156,40 @@ else if(args==="serve --https=443 http://127.0.0.1:5173"){
     execFileSync(process.execPath, args("run"));
     assert.equal(inspect().code, "check-installation");
     assert(existsSync(file("faulted")));
+  },
+);
+
+test(
+  "a supervisor lost during startup cannot leave a writable library behind a successful stop probe",
+  { timeout: 20000 },
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reading lost parent "));
+    const data = join(dir, "private");
+    const database = join(data, "feeds.sqlite");
+    writeFileSync(join(dir, "startup.json"), JSON.stringify({ data }));
+    const probe = () =>
+      execFileSync(process.execPath, ["tools/startup.ts", "idle", dir]);
+    const child = fork("service/main.ts", ["--supervised"], {
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      env: { READING_BOX_DATA_DIR: data },
+    });
+    const exit = once(child, "exit");
+    try {
+      assert.deepEqual(await once(child, "message"), ["locked", undefined]);
+      // No supervisor process holds the launcher lock. The reader itself
+      // must still block a backup even before its library is opened.
+      assert.throws(probe, { status: 4 });
+      assert(!existsSync(database));
+      child.disconnect();
+      assert.equal((await exit)[0], 1);
+      probe();
+      assert(!existsSync(database));
+    } finally {
+      if (child.exitCode === null && !child.signalCode) {
+        child.kill();
+        await exit;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
   },
 );
