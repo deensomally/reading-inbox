@@ -4,6 +4,8 @@ A private, local-first reading PWA for Android and Windows. Version 1.0 brings y
 
 **[Everyday use and recovery](docs/RELEASE_1.md#everyday-reading) · [Coordinated Windows and Pixel upgrade](docs/RELEASE_1_WINDOWS.md)**
 
+The [Windows startup installer](docs/RELEASE_1_WINDOWS.md#choose-the-windows-startup-host) supports Windows PowerShell 5.1 and the stable Microsoft-signed PowerShell 7 installation under normal account policy.
+
 Choose **Essences** for current accepted readings or **All articles** for every headline in the selected collection. Choose the default feed and a waiting experience in **Menu → Application settings**. At the end of Essences choose **Prepare more Essences** for up to 5, 10 or 20 eligible articles. It uses the home allowance and leaves automatic preparation settings alone. The release uses the existing pinned local model with no paid fallback.
 
 Try the inbox and all three waiting views offline. With Node 24, run `npm ci`, then `npm run preview:release` in a fresh source folder and open `playwright-report/Reading-Box-1.0.html`. This portable preview uses fictional articles and selectable batch states. No installation, pairing or model is needed to open the generated file. The separate built-in demo has eight fictional articles and three deterministic summary depths. The fourth depth opens the original.
