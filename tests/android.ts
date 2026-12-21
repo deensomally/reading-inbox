@@ -122,10 +122,16 @@ try {
     await site.close();
   }
   const owner = await ownerPreview();
-  const forward = (port: number, open: boolean) =>
-    open
-      ? adb("reverse", "tcp:" + port, "tcp:" + port)
-      : adb("reverse", "--remove", "tcp:" + port);
+  const origins = new Set([4173]);
+  const forward = (port: number, open: boolean) => {
+    if (open) {
+      expect(origins.has(port), "Each test library needs a fresh origin").toBe(
+        false,
+      );
+      origins.add(port);
+      adb("reverse", "tcp:" + port, "tcp:" + port);
+    } else adb("reverse", "--remove", "tcp:" + port);
+  };
   try {
     forward(owner.port, true);
     const live = await context.newPage();
