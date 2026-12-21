@@ -5,7 +5,7 @@
 The first Reading Box build is exclusively for the owner’s private reading on paired devices. Prefer the publisher’s ordinary public syndication. Retain supplied text locally when applicable terms allow and automatically try the linked, publicly readable page for incomplete editions. A missing licence field alone does not bar private inference. External disclosure requires an applicable licence, publisher permission or documented statutory basis. Respect explicit restrictions, robots, authenticated and paid boundaries, withdrawals and applicable terms. Carry provenance and separate permissions for display, local retention, copying, backup and external processing. Offer retrospective content recovery without resetting the library. [Private content policy and acceptance](docs/PRIVATE_CONTENT.md)
 
 
-**Status:** Agreed product direction; technical implementation to be designed with Codex.  
+**Status** · 1.0 personal release candidate.
 **Target:** Open-source, cross-device reading application, initially optimised for Android and Windows PC.  
 **Product name:** Reading Box.
 **Source of requirements:** Product discussion with project owner, November 2026.
@@ -13,6 +13,14 @@ The first Reading Box build is exclusively for the owner’s private reading on 
 ## Approved personal devices
 
 Use one synchronised library across two full Windows installations and a paired Pixel browser. Home schedules feed collection and local Essence. The laptop supports independent manual refresh and on-demand Qwen plus direct private browser access to home. Synchronise permitted editions and accepted readings, subscriptions, folders, progress and independent Saved and Archive changes. Keep separate identities, service accounting and browser preferences. External inference is disabled in this mode. [Operating and recovery instructions](docs/HYBRID_PLAN.md).
+
+## Version 1.0 · Everyday reading
+
+Open a fresh subscription list in Essences. Show only accepted, current readings for permitted editions. Offer All articles and a persistent device default. Keep the existing full-library filters, list position and accessible controls. Allow a deliberate request for up to 5, 10 or 20 eligible unprepared articles in the matching chronology. Respect local activation, verification and the shared daily processing allowance. Automatic delivery and history settings stay unchanged. Home owns a single resumable batch, serving foreground reading first. The laptop can ask home for a batch and continues to use its own model on demand.
+
+Report actual verified, skipped and cancelled counts. Let the reader leave and return. Offer simple progress, a default 5.5-second in and 5.5-second out breathing visual or whole attributed passages from previously opened local articles. Use simple progress when there is no suitable passage. Keep display preferences on the reader and reading depths synchronised.
+
+Removing a publication only stops deliveries in Reading Box. Archiving existing articles is optional. Preserve originals, readings, Saved and progress. Provide reversible per-user sign-in startup, bounded recovery, explicit maintenance pauses and a private HTTPS reader on home. The existing local model, restrictions and paid pause are unchanged. [Release scope and acceptance](docs/RELEASE_1.md)
 
 ## Milestone 10 · Reading first
 
