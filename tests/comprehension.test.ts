@@ -7,6 +7,7 @@ import {
   readFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import cases from "../evaluation/comprehension/development.json";
@@ -588,8 +589,12 @@ describe("blind rereading", () => {
 });
 
 it("exercises a full development panel without any real transport", async () => {
-  const db = open(),
-    seen = new Set<string>();
+  // This checks comparisons across all editions. The restart and pending
+  // dispatch tests above exercise real durable files. Avoid hundreds of
+  // unrelated synchronous disk flushes in this one simulated panel.
+  const db = journal(folder(), () => new DatabaseSync(":memory:"));
+  dbs.add(db);
+  const seen = new Set<string>();
   const recipesToRun = recipes([
     "installed.direct.installed",
     "installed.plan.installed",

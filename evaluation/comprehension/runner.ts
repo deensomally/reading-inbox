@@ -62,12 +62,15 @@ export type Panel = { runs: Run[]; calls: number };
 
 // A second SQLite handle holds an OS-released lock for the session. The
 // journal commits the dispatch marker before handing control to Ollama.
-export function journal(dir: string) {
+export function journal(
+  dir: string,
+  connect = (file: string) => new DatabaseSync(file),
+) {
   const lock = new DatabaseSync(join(dir, "exclusive.sqlite"));
   let db: DatabaseSync;
   try {
     lock.exec("BEGIN EXCLUSIVE");
-    db = new DatabaseSync(join(dir, "study.sqlite"));
+    db = connect(join(dir, "study.sqlite"));
     db.exec(
       "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS progress (id TEXT PRIMARY KEY, payload TEXT NOT NULL, checksum TEXT NOT NULL)",
     );

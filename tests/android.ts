@@ -47,7 +47,19 @@ try {
     hasTouch: true,
   });
   const page = await context.newPage();
-  await page.goto("http://localhost:4173/");
+  const response = await page.goto("http://localhost:4173/");
+  expect(response?.ok()).toBe(true);
+  // Navigation finishes before the first IndexedDB seed and search index.
+  // Wait for a resolved library, including its failure path, before counting.
+  const inbox = page.getByRole("heading", {
+    level: 1,
+    name: "Inbox",
+    exact: true,
+  });
+  await inbox
+    .or(page.getByRole("heading", { name: "Library unavailable" }))
+    .waitFor({ timeout: 40000 });
+  await expect(inbox).toBeVisible();
   await expect(page.locator(".row-link")).toHaveCount(8);
   console.log(
     "Android",
