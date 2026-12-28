@@ -64,7 +64,7 @@ import {
   type Row,
   type SearchOptions,
 } from "./data/search";
-import { openingEssences } from "./data/manual-batch";
+import { openingFeed } from "./data/manual-batch";
 import { ReadingFeed } from "./components/ReadingFeed";
 import type { PreparationTab } from "./data/reading-window";
 import type { Feeds } from "./components/ReadingMenu";
@@ -231,13 +231,20 @@ function Workspace({
       : undefined;
   const position = useRef(context?.position);
   const preparation = useRef<PreparationTab>({});
-  const [filters, setFilters] = useState<Omit<SearchOptions, "text">>(
-    () =>
-      context?.options ?? {
-        ...defaults,
-        essence: !!feeds?.paired && !publisherPassagesOnly && openingEssences(),
-      },
-  );
+  const [defaultFeed, setDefaultFeed] = useState(openingFeed);
+  const [filters, setFilters] = useState<Omit<SearchOptions, "text">>(() => {
+    // A discarded tab can contain the old Essence-only list. Never restore
+    // that hidden filter when the browser has switched to a single feed.
+    if (context)
+      return defaultFeed === "single"
+        ? { ...context.options, essence: false }
+        : context.options;
+    return {
+      ...defaults,
+      essence:
+        !!feeds?.paired && !publisherPassagesOnly && defaultFeed === "essences",
+    };
+  });
   const [text, setText] = useState(() => context?.options.text ?? "");
   const options = useMemo(() => ({ ...filters, text }), [filters, text]);
   const actionsButton = useRef<HTMLButtonElement>(null);
@@ -747,6 +754,16 @@ function Workspace({
                 selected={id}
                 wide={!narrow}
                 feeds={feeds}
+                defaultFeed={defaultFeed}
+                changeFeed={(value) => {
+                  setDefaultFeed(value);
+                  changeOptions({ essence: value === "essences" });
+                  try {
+                    localStorage.setItem("reading-box.default-feed", value);
+                  } catch {
+                    /* Session only. */
+                  }
+                }}
                 pane={list}
                 preparation={preparation}
                 blocked={actions || manage || beside}

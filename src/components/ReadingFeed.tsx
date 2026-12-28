@@ -20,7 +20,7 @@ import { useReadingWindow, type PreparationTab } from "../data/reading-window";
 import { listUrl, navigate, type ListPosition } from "../navigation";
 import { publisherPassagesOnly } from "../data/verbatim";
 import type { BatchSize } from "../../shared/manual";
-import { useBatch } from "../data/manual-batch";
+import { useBatch, type DefaultFeed } from "../data/manual-batch";
 import {
   BatchButton,
   PrepareButton,
@@ -42,6 +42,8 @@ function automaticPages() {
 }
 export function ReadingFeed({
   feeds,
+  defaultFeed,
+  changeFeed,
   selected,
   wide,
   preparation,
@@ -64,6 +66,8 @@ export function ReadingFeed({
   children,
 }: {
   feeds: Feeds;
+  defaultFeed: DefaultFeed;
+  changeFeed: (value: DefaultFeed) => void;
   selected?: string;
   wide: boolean;
   preparation: RefObject<PreparationTab>;
@@ -94,8 +98,9 @@ export function ReadingFeed({
     searchButton = useRef<HTMLButtonElement>(null);
   const { library, collector, local } = feeds;
   const disconnected = offline && !collector.onLaptop;
-  const showModes = feeds.paired && !publisherPassagesOnly;
-  const manual = showModes && local;
+  const single = defaultFeed === "single";
+  const showModes = feeds.paired && !publisherPassagesOnly && !single;
+  const manual = feeds.paired && !publisherPassagesOnly && local;
   const batch = useBatch(manual ? collector.session : undefined);
   // A publication with no Essences may never scroll. Persist the exact list
   // when entering progress, before a reload can lose the scope of the next tap.
@@ -377,7 +382,7 @@ export function ReadingFeed({
         {search && (
           <div className="reading-search">
             <InboxControls
-              live={!publisherPassagesOnly}
+              live={!publisherPassagesOnly && !single}
               catalog={catalog}
               options={options}
               terms={terms}
@@ -405,6 +410,7 @@ export function ReadingFeed({
                   ? " across your library"
                   : " in " + collection}
               </span>
+              {single && prepare && <PrepareButton {...prepare} />}
               <div className="quick-sort">
                 <ArrowDownWideNarrow aria-hidden="true" />
                 <SortOrder sort={options.sort} change={change} />
@@ -413,7 +419,7 @@ export function ReadingFeed({
           </div>
         )}
       </header>
-      {manual && <div className="feed-tools">{modes}</div>}
+      {manual && modes && <div className="feed-tools">{modes}</div>}
       <div
         ref={pane}
         className="list-scroll"
@@ -505,7 +511,13 @@ export function ReadingFeed({
             if (target !== collection) navigate(listUrl(target, true));
           }}
           waiting={waiting}
-          changeFeed={(essence) => change({ essence })}
+          defaultFeed={defaultFeed}
+          changeFeed={changeFeed}
+          showInbox={() => {
+            setSearch(false);
+            clear();
+            close();
+          }}
           automatic={automatic}
           setAutomatic={(value) => {
             setAutomatic(value);

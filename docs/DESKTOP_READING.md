@@ -16,6 +16,20 @@ The installed reader already has a per-user sign-in supervisor and a hidden Wind
 - A health check reads Ollama metadata only. A real local AI request first tries the existing server. On a refused connection, the supervised Windows reader can ask its supervisor to start the standard per-user Ollama executable on loopback. The executable path and arguments are fixed. Only the initial model list is retried, for up to eight seconds. Normal model identity checks still apply. A custom installation should keep its own server running. Stopping the supervisor only stops an Ollama process it started itself.
 - Use **Original** beside a date for the permitted publisher text. A restricted or incomplete edition keeps its label and publisher link. Use the headline for the normal depth. Select a different story to replace the article in place. The feed and article scroll separately. Press **Escape** in the article or choose **Back to list**. Narrow windows (up to 51 rem) show one pane at a time.
 
+## One feed on the home PC
+
+In the paired local browser with local AI enabled, open **Menu → Essence preparation → Use one feed and start preparation**. This saves the home settings, switches this browser to one list and enables automatic paging. Reopen the usual local inbox bookmark. Keep the PC awake and the home service running for new arrivals, even with the tab closed.
+
+The starting target is 100 eligible unread editions, including existing Essences. Scrolling towards the end requests up to 25 more. New deliveries and revisions take priority over older articles. The daily allowance, schedule for older articles, source restrictions and verification still apply. Titles remain readable when an Essence is missing. The target is independent of how many rows are rendered at once.
+
+Use **Application settings → Default feed** to switch layouts independently of generation. Use **Essence preparation** to pause or change the limits. Use **Search and filter → Prepare** for manual batches in One feed.
+
+### Implementation and validation plan
+
+1. Reuse the React inbox, browser preferences and existing local Qwen scheduler. Keep the combined action behind an explicit choice on home. Save with the existing settings conflict check before changing the layout. No new service or storage schema is needed.
+2. Keep stale Essence-only list history from hiding headlines. Keep cached readings and manual controls accessible. Check that the bookmark renders before inference and retains the preference across reloads.
+3. Test with a fictional home library and a delayed model. Verify a mixed list, results arriving in place, retained limits and pause, and switching back. Run the existing laptop and narrow-screen checks. Real throughput depends on the home hardware and article lengths.
+
 ## Optional RAM check
 
 From the installed application directory, use the same Windows account and approved shell as the launcher. The first command shows the current private working sets. The second requests one sample period on the next normal sign-in. Run the first command again after that minute to see the result.

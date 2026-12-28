@@ -490,3 +490,104 @@ test("manual preparation stays in reach on either feed before paging, even with 
     await fixture.close();
   }
 });
+
+test("One feed opens headlines before local preparation, fills them in and respects a later pause", async ({
+  page,
+}) => {
+  test.slow();
+  const fixture = await batchPreview(false);
+  const { site, steps, model } = fixture;
+  const setup = button(page, "Use one feed and start preparation");
+  const prep = site.backend().replica!.preparation!;
+  const settings = {
+    ...preparationDefaults,
+    fresh: false,
+    paused: true,
+    minutes: 17,
+    batch: 4,
+  };
+  const prepare = async () => {
+    await menu(page);
+    await button(page, "Essence preparation").click();
+  };
+  try {
+    prep.configure("local", settings);
+    await pairPage(page, site, "default");
+    await expect(rows(page)).toHaveCount(8);
+    const form = await depthSettings(page);
+    await page.getByLabel("Load more articles as I scroll").uncheck();
+    await form.close();
+    await prepare();
+    await expect(setup).toBeEnabled();
+    // A change on another device must not be overwritten by a stale dialog.
+    prep.configure("local", { ...settings, minutes: 19 });
+    await setup.click();
+    await expect(page.getByText(/changed on another reader/)).toBeVisible();
+    await expect(rows(page)).toHaveCount(8);
+    await expect(page.getByLabel("Daily minutes")).toHaveValue("19");
+    await setup.click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(18);
+    await expect(page.locator(".feed-modes, .feed-tools")).toHaveCount(0);
+    expect(prep.hint("local")).toEqual({
+      active: true,
+      initial: 100,
+      batch: 25,
+    });
+    await expect(page.locator(".inbox-essence")).toHaveCount(8);
+    await expect(rows(page).first()).toContainText("Tide report 8");
+    await expect(rows(page).first().locator(".inbox-essence")).toHaveCount(0);
+    await expect
+      .poll(() => model.calls, { timeout: 15000 })
+      .toEqual(["essence"]);
+    steps[0].resolve();
+    steps[1].resolve();
+    await expect(rows(page).first().locator(".inbox-essence")).toBeVisible({
+      timeout: 20000,
+    });
+    await prepare();
+    await expect(
+      page.getByLabel("Automatically prepare new articles"),
+    ).toBeChecked();
+    await expect(page.getByLabel("Daily minutes")).toHaveValue("19");
+    await button(page, "Pause preparation").click();
+    await expect(button(page, "Resume preparation")).toBeEnabled();
+    await button(page, "Close dialog").click();
+    await page.goto("about:blank");
+    await page.goto(site.url + "/#/subscriptions/inbox");
+    await expect(rows(page)).toHaveCount(18);
+    await expect(page.locator(".feed-modes, .feed-tools")).toHaveCount(0);
+    await expect(rows(page).first().locator(".inbox-essence")).toBeVisible();
+    // A discarded older tab may still have the two-tab Essence filter.
+    await page.addInitScript(() => {
+      const state = history.state;
+      if (state?.listContext) {
+        state.listContext.options.essence = true;
+        history.replaceState(state, "");
+      }
+    });
+    await page.reload();
+    await expect(rows(page)).toHaveCount(18);
+    await button(page, "Search and filter").click();
+    await button(page, "Prepare Essences").click();
+    await expect(
+      page.getByRole("dialog", { name: "Prepare Essences" }),
+    ).toBeVisible();
+    await button(page, "Close dialog").click();
+    await button(page, "Close search").click();
+    const saved = await depthSettings(page);
+    await expect(page.getByLabel("Default feed")).toHaveValue("single");
+    await expect(
+      page.getByLabel("Load more articles as I scroll"),
+    ).toBeChecked();
+    await page.getByLabel("Default feed").selectOption("all");
+    await saved.close();
+    await expect(button(page, "All articles")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(prep.hint("local").active).toBe(false);
+  } finally {
+    await fixture.close();
+  }
+});

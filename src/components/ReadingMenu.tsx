@@ -1,5 +1,5 @@
 import { WaitPicker, type useWaiting } from "./EssenceBatch";
-import { openingEssences } from "../data/manual-batch";
+import type { DefaultFeed } from "../data/manual-batch";
 import { optionalDepths } from "../../shared/reading-preferences";
 import { useState } from "react";
 import {
@@ -45,7 +45,9 @@ export function ReadingMenu({
   actions,
   automatic,
   waiting,
+  defaultFeed,
   changeFeed,
+  showInbox,
   setAutomatic,
 }: {
   feeds: Feeds;
@@ -56,15 +58,18 @@ export function ReadingMenu({
   manage: () => void;
   actions: () => void;
   waiting: ReturnType<typeof useWaiting>;
-  changeFeed: (essence: boolean) => void;
+  defaultFeed: DefaultFeed;
+  changeFeed: (value: DefaultFeed) => void;
+  showInbox: () => void;
   automatic: boolean;
   setAutomatic: (value: boolean) => void;
 }) {
-  const [essences, setEssences] = useState(openingEssences);
   const [panel, setPanel] = useState<
     "menu" | "settings" | "sync" | "publications" | "ai" | "preparation"
   >("menu");
   const { collector: c, paired, library, local } = feeds;
+  const atHome =
+    paired && c.hybrid?.role === "home" && location.protocol === "http:";
   const counts = {
     Inbox: catalog.status.unarchived.size,
     Unread: catalog.inboxUnread,
@@ -72,7 +77,22 @@ export function ReadingMenu({
     Archive: catalog.status.archived.size,
   };
   if (panel === "preparation" && c.session)
-    return <PreparationSettings session={c.session} close={close} />;
+    return (
+      <PreparationSettings
+        session={c.session}
+        close={close}
+        oneFeedActive={defaultFeed === "single" && automatic}
+        onOneFeed={
+          atHome && local && !publisherPassagesOnly
+            ? () => {
+                changeFeed("single");
+                setAutomatic(true);
+                showInbox();
+              }
+            : undefined
+        }
+      />
+    );
   if (panel === "ai" && c.session)
     return (
       <Dialog key={panel} title="AI settings" onClose={close}>
@@ -92,22 +112,22 @@ export function ReadingMenu({
             <label className="reading-choice">
               <span>Default feed</span>
               <select
-                value={essences ? "essences" : "all"}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  try {
-                    localStorage.setItem("reading-box.default-feed", value);
-                  } catch {
-                    /* Session only. */
-                  }
-                  setEssences(value === "essences");
-                  changeFeed(value === "essences");
-                }}
+                value={defaultFeed}
+                onChange={(e) => changeFeed(e.target.value as DefaultFeed)}
               >
                 <option value="essences">Essences</option>
                 <option value="all">All articles</option>
+                {(atHome || defaultFeed === "single") && (
+                  <option value="single">One feed</option>
+                )}
               </select>
             </label>
+            {defaultFeed === "single" && (
+              <p>
+                Every headline in one list, with an Essence when available.
+                Change automatic preparation separately in the menu.
+              </p>
+            )}
             {local && <WaitPicker waiting={waiting} />}
           </>
         )}
