@@ -11,11 +11,14 @@ import type { BrowserSession } from "./connection";
 import type { ReadingView } from "./reading-window";
 import { candidates, orderedRows } from "./search";
 
-export function openingEssences() {
+export type DefaultFeed = "essences" | "all" | "single";
+
+export function openingFeed(): DefaultFeed {
   try {
-    return localStorage.getItem("reading-box.default-feed") !== "all";
+    const stored = localStorage.getItem("reading-box.default-feed");
+    return stored === "all" || stored === "single" ? stored : "essences";
   } catch {
-    return true;
+    return "essences";
   }
 }
 

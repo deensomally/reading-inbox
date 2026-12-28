@@ -87,9 +87,13 @@ function Amount({
 export function PreparationSettings({
   session,
   close,
+  oneFeedActive,
+  onOneFeed,
 }: {
   session: BrowserSession;
   close: () => void;
+  oneFeedActive?: boolean;
+  onOneFeed?: () => void;
 }) {
   const [stats, setStats] = useState<PreparationStatus>();
   const [edit, setEdit] = useState<PreparationOptions>();
@@ -111,7 +115,7 @@ export function PreparationSettings({
   useEffect(() => {
     void load();
   }, [load]);
-  const save = async (options: PreparationOptions) => {
+  const save = async (options: PreparationOptions, onSaved?: () => void) => {
     setBusy(true);
     request.current++;
     try {
@@ -122,7 +126,8 @@ export function PreparationSettings({
       setEdit(undefined);
       setMessage("Preparation settings saved.");
       window.dispatchEvent(new Event("preparationchange"));
-      await load();
+      if (onSaved) onSaved();
+      else await load();
     } catch (e) {
       if (e instanceof ServiceError && e.code === "preparation_changed") {
         setEdit(undefined);
@@ -141,6 +146,13 @@ export function PreparationSettings({
     setMessage("");
   };
   const home = stats?.role === "home";
+  const configured =
+    oneFeedActive &&
+    stats?.options.fresh &&
+    stats.options.history &&
+    !stats.options.paused &&
+    stats.options.initial === 100 &&
+    stats.options.batch === 25;
   return (
     <Dialog title="Essence preparation" onClose={close} className="prep-dialog">
       {!stats && !message && <p role="status">Counting permitted editions…</p>}
@@ -163,6 +175,37 @@ export function PreparationSettings({
               <RefreshCw />
             </button>
           </div>
+          {home && stats.enabled && onOneFeed && !configured && (
+            <section className="prep-time">
+              <h3>One feed</h3>
+              <p>
+                Show every headline in this browser and load more as you scroll.
+                Prepare Essences locally for new and revised articles. Start
+                with up to 100 eligible unread articles, then 25 more at a time.
+                Keep your daily limit and scheduled hours.
+              </p>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy || !!edit}
+                onClick={() =>
+                  void save(
+                    {
+                      ...stats.options,
+                      fresh: true,
+                      history: true,
+                      paused: false,
+                      initial: 100,
+                      batch: 25,
+                    },
+                    onOneFeed,
+                  )
+                }
+              >
+                Use one feed and start preparation
+              </button>
+            </section>
+          )}
           <Totals
             counts={{
               "Retained text": stats.readable,
@@ -327,10 +370,11 @@ export function PreparationSettings({
                     set={(minutes) => update({ minutes })}
                   />
                   <p>
-                    Readings you open come first. Choose Prepare in either feed
-                    for one manual batch, even when automatic work is paused.
-                    Manual batches, automatic generation and checks share this
-                    daily allowance, including failed attempts.
+                    Readings you open come first. Choose Prepare for one manual
+                    batch, even when automatic work is paused. In One feed, find
+                    it under Search and filter. Manual batches, automatic
+                    generation and checks share this daily allowance, including
+                    failed attempts.
                   </p>
                   {edit && (
                     <div className="feed-actions">

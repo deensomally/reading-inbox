@@ -18,6 +18,10 @@ Use one synchronised library across two full Windows installations and a paired 
 
 On wide screens keep the subscription inbox beside the opened article. Offer a direct Original link and keep the existing headline reading path. Show the available edition with its access label. Preserve list and article positions independently and retain single-pane reading on phones. Let the Windows shortcut start the local reader in the background, reconnect when dependencies arrive and support an optional measurement of private RAM use at sign-in. [Desktop guide](docs/DESKTOP_READING.md)
 
+## One feed on the home PC
+
+Offer one chronological feed in the paired home browser. Show each headline immediately and add an accepted Essence in place when available. Keep the choice local to this browser. Offer a single explicit action to use that layout, load more on scroll and resume local preparation for new or revised articles and nearby older unread articles. Target 100 eligible items, then up to 25 more at a time. Keep the existing allowance and scheduled hours. Reopening the bookmark must respect a later pause. [Setup and checks](docs/DESKTOP_READING.md#one-feed-on-the-home-pc)
+
 ## Version 1.0 · Everyday reading
 
 Open a fresh subscription list in Essences. Show only accepted, current readings for permitted editions. Offer All articles and a persistent device default. Keep the existing full-library filters, list position and accessible controls. Allow a deliberate request for up to 5, 10 or 20 eligible unprepared articles in the matching chronology. Respect local activation, verification and the shared daily processing allowance. Automatic delivery and history settings stay unchanged. Home owns a single resumable batch, serving foreground reading first. The laptop can ask home for a batch and continues to use its own model on demand.

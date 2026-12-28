@@ -21,6 +21,11 @@
     transition: transform 0.17s ease-out;
   }
 }
+.reading-search .prepare-button {
+  min-height: 44px;
+  padding-inline: 0.4rem;
+}
+.reading-search .prepare-button,
 .feed-modes .prepare-button {
   margin-inline-start: auto;
   display: flex;
