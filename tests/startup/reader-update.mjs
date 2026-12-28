@@ -52,7 +52,6 @@ function releasedHost(root) {
   execFileSync("tar", ["-xf", "-", "-C", root], {
     input: git("archive", "--format=tar", data.base),
   });
-  // Reuse the CI job's npm cache. Only the disposable fixture needs installing.
   const cli =
     process.platform === "win32"
       ? join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")
@@ -60,6 +59,15 @@ function releasedHost(root) {
           dirname(process.execPath),
           "../lib/node_modules/npm/bin/npm-cli.js",
         );
+  // The current lockfile no longer caches all dependencies of the 1.0 host.
+  // Prime only the disposable release from its own lockfile before the
+  // offline install. Never run lifecycle scripts during cache preparation.
+  if (process.env.GITHUB_ACTIONS === "true")
+    execFileSync(
+      process.execPath,
+      [cli, "ci", "--prefer-offline", "--ignore-scripts", "--no-audit"],
+      { cwd: root },
+    );
   execFileSync(process.execPath, [cli, "ci", "--offline", "--no-audit"], {
     cwd: root,
   });
