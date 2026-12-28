@@ -50,6 +50,28 @@ $env:OPENAI_API_KEY = 'must-be-ignored'
 try {
   & $scriptFile -Action Install -Role laptop -HomeHost $hostName -DataDirectory $data -CollectorPort 54318 @settings
   Assert-StartupHost $desktopShell
+  & {
+    # Isolate the launcher's functions and use only fictional counters.
+    $null = . $scriptFile -Action Status @settings
+    $sample = Get-ReadingBoxMemory -Rows @(
+      [pscustomobject]@{Name='ollama';IDProcess=100;WorkingSetPrivate=14MB}
+      [pscustomobject]@{Name='ollama app';IDProcess=101;WorkingSetPrivate=4MB}
+      [pscustomobject]@{Name='llama-server';CreatingProcessID=100;WorkingSetPrivate=5MB}
+      [pscustomobject]@{Name='llama-server#1';CreatingProcessID=900;WorkingSetPrivate=70MB}
+      [pscustomobject]@{Name='tailscale';WorkingSetPrivate=2MB}
+      [pscustomobject]@{Name='tailscale-ipn';WorkingSetPrivate=6MB}
+      [pscustomobject]@{Name='tailscaled';WorkingSetPrivate=7MB}
+      [pscustomobject]@{Name='tailscaled#1';WorkingSetPrivate=10MB}
+    )
+    if ($sample.OllamaMiB -ne 23 -or $sample.TailscaleMiB -ne 25 -or $sample.CombinedMiB -ne 48) {
+      throw 'Incorrect private working sets.'
+    }
+    if ((Get-ReadingBoxMemory -Rows @()).CombinedMiB -ne 0) { throw 'Unexpected idle memory.' }
+  }
+  & $scriptFile -Action MeasureNextLogon @settings
+  $once = Join-Path $state 'measure-once'
+  if (!(Test-Path -LiteralPath $once)) { throw 'Missing sign-in sampling request.' }
+  Remove-Item -LiteralPath $once
   if ($env:OPENAI_API_KEY -ne 'must-be-ignored') { throw 'Parent process changed.' }
   if ((Get-Content -Raw (Join-Path $state 'startup.json')).Contains('must-be-ignored')) { throw 'Unexpected inheritance.' }
   $link = (New-Object -ComObject WScript.Shell).CreateShortcut($auto)

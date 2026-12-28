@@ -48,7 +48,9 @@ test(
       `#!/usr/bin/env node
 const fs=require("node:fs"),args=process.argv.slice(2).join(" ");
 const write=s=>fs.appendFileSync(__dirname+"/actions",s+"\\n");
-if(args==="status --json")console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"desk.example.ts.net."}}));
+if(args==="status --json" && fs.existsSync(__dirname+"/connecting"))console.log('{"BackendState":"Starting"}');
+else if(args==="status --json" && fs.existsSync(__dirname+"/conflict"))console.log('{"BackendState":"Running","Self":{"DNSName":"another.example.ts.net."}}');
+else if(args==="status --json")console.log(JSON.stringify({BackendState:"Running",Self:{DNSName:"desk.example.ts.net."}}));
 else if(args==="serve status --json")console.log("{}");
 else if(args==="serve --https=443 http://127.0.0.1:5173"){
   fetch("http://127.0.0.1:5173/api/open.html").then(res=>write(res.ok?"ready":"failed")).catch(()=>write("early"));
@@ -107,10 +109,36 @@ else if(args==="serve --https=443 http://127.0.0.1:5173"){
       await once(busy, "close");
     }
     rmSync(file("faulted"));
+    flag("conflict");
+    assert.equal((await once(run(), "exit"))[0], 0);
+    assert.equal(inspect().code, "check-private-route");
+    assert.equal(inspect().reader, null);
+    assert.equal(actions(), "");
+    rmSync(file("conflict"));
+    rmSync(file("faulted"));
+    // Neither a slow network nor an absent Ollama should hold the local
+    // page back. A late private route is attached to this same reader.
+    flag("connecting");
+    tags.close();
+    await once(tags, "close");
     const supervisor = run();
+    await until(() => inspect().code === "running");
+    const local = inspect();
+    assert.equal(local.connection, "waiting");
+    assert.equal(local.model, false);
+    assert.equal(actions(), "");
+    const response = await fetch("http://127.0.0.1:5173/api/open.html");
+    assert.equal(response.status, 200);
+    await response.text();
+    tags.listen(11434, "127.0.0.1");
+    await once(tags, "listening");
+    await until(() => inspect().model);
+    assert.equal(actions(), "");
+    rmSync(file("connecting"));
     await until(() => actions() === "ready\n");
     assert.equal(inspect().supervisor, supervisor.pid);
     const first = inspect().reader;
+    assert.equal(first, local.reader);
     assert.equal(inspect().model, true);
     assert.equal((await once(run(), "exit"))[0], 0);
     assert.equal(inspect().reader, first);

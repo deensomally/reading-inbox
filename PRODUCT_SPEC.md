@@ -14,6 +14,10 @@ The first Reading Box build is exclusively for the owner’s private reading on 
 
 Use one synchronised library across two full Windows installations and a paired Pixel browser. Home schedules feed collection and local Essence. The laptop supports independent manual refresh and on-demand Qwen plus direct private browser access to home. Synchronise permitted editions and accepted readings, subscriptions, folders, progress and independent Saved and Archive changes. Keep separate identities, service accounting and browser preferences. External inference is disabled in this mode. [Operating and recovery instructions](docs/HYBRID_PLAN.md).
 
+## Desktop reading and startup
+
+On wide screens keep the subscription inbox beside the opened article. Offer a direct Original link and keep the existing headline reading path. Show the available edition with its access label. Preserve list and article positions independently and retain single-pane reading on phones. Let the Windows shortcut start the local reader in the background, reconnect when dependencies arrive and support an optional measurement of private RAM use at sign-in. [Desktop guide](docs/DESKTOP_READING.md)
+
 ## Version 1.0 · Everyday reading
 
 Open a fresh subscription list in Essences. Show only accepted, current readings for permitted editions. Offer All articles and a persistent device default. Keep the existing full-library filters, list position and accessible controls. Allow a deliberate request for up to 5, 10 or 20 eligible unprepared articles in the matching chronology. Respect local activation, verification and the shared daily processing allowance. Automatic delivery and history settings stay unchanged. Home owns a single resumable batch, serving foreground reading first. The laptop can ask home for a batch and continues to use its own model on demand.

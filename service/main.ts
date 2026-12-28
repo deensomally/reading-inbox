@@ -11,6 +11,7 @@ import {
 } from "./config.ts";
 
 import { operatingProviders } from "./model-providers.ts";
+import { onDemandOllama } from "./ollama.ts";
 import { privateReader, tailnetConfig } from "./tailnet.ts";
 import { readerLaunchPath } from "../shared/reader-launch.ts";
 
@@ -71,7 +72,16 @@ const { app, poller } = feedApp(catalog, {
     : undefined,
   tailnet,
   passagesOnly,
-  localQwen: localQwen ? {} : undefined,
+  localQwen: localQwen
+    ? {
+        transport:
+          supervised && role && process.platform === "win32"
+            ? onDemandOllama(() => {
+                if (process.connected) process.send?.("ollama", () => {});
+              })
+            : undefined,
+      }
+    : undefined,
   privateBeta: beta
     ? { bases: readProcessingBases(config.directory) }
     : undefined,

@@ -1,4 +1,4 @@
-/* One reading column for subscriptions. The fictional desk stays separate. */
+/* The subscription feed keeps its own scroll area beside an open article. */
 .sr-only {
   position: absolute;
   width: 1px;
@@ -22,6 +22,87 @@
 }
 .subscriptions-app .desk {
   flex: 1;
+}
+.subscriptions-app .layout.split {
+  display: grid;
+  grid-template-columns: clamp(20rem, 35%, 34rem) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.split .feed-screen {
+  --edge: clamp(1rem, 1.8vw, 1.75rem);
+  min-width: 0;
+  border-inline-end: 1px solid var(--hair);
+}
+.split .feed-entry h2 {
+  font-size: clamp(1.27rem, 1.55vw, 1.48rem);
+  text-wrap: pretty;
+}
+.split .feed-entry .inbox-essence {
+  font-size: 0.96rem;
+  line-height: 1.46;
+}
+.split .feed-entry .entry-body {
+  padding-top: 1.1rem;
+}
+.split .feed-entry .row-link {
+  padding-bottom: 1.1rem;
+}
+.split .feed-column {
+  padding-inline: 0;
+}
+.split .feed-column > :is(.feed-modes, .feed-context),
+.split .feed-column .group-heading,
+.split .feed-column .feed-entry {
+  padding-inline: var(--edge);
+}
+.split .feed-entry:has(.row-link[aria-current]) {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.split .feed-entry:has(.row-link[aria-current]) h2 {
+  color: var(--ink);
+  font-weight: 500;
+}
+.split .desk-bar {
+  padding-inline: clamp(0.75rem, 2vw, 2rem);
+}
+.split .paper-scroll {
+  padding-inline: clamp(0.8rem, 2vw, 2rem);
+}
+.split .paper {
+  padding: clamp(1.4rem, 5cqi, 3.5rem);
+  max-width: 51rem;
+}
+.feed-entry .row-top:has(.entry-original) {
+  align-items: center;
+}
+.feed-entry .entry-original {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: auto;
+  padding-block: 0.45rem;
+  margin-block: -0.45rem;
+  flex: none;
+  text-decoration: none;
+  font:
+    500 0.8rem/1.35 "DM Sans",
+    sans-serif;
+  color: var(--accent);
+}
+.entry-original svg {
+  width: 1rem;
+  height: 1rem;
+}
+.entry-original:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (forced-colors: active) {
+  .split .feed-entry:has(.row-link[aria-current]) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .subscriptions-app .desk-bar {
   padding-top: max(0.4rem, env(safe-area-inset-top));

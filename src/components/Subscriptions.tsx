@@ -56,6 +56,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     [library, sharing],
   );
   const [readingIssue, setReadingIssue] = useState(false);
+  const [reconnect, setReconnect] = useState(0);
   const active = useRef<Promise<void> | undefined>(undefined);
   const sync = useCallback(() => {
     if (!session) return Promise.resolve();
@@ -64,11 +65,17 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     const work = collect(library, session)
       .then((message) => {
         setStatus("");
+        setReconnect(0);
         setReadingIssue(false);
         if (message) setFeedback(message);
         setNeedsCode(false);
       })
       .catch((e: unknown) => {
+        setReconnect((count) =>
+          e instanceof ServiceError && e.code === "offline"
+            ? Math.min(count + 1, 6)
+            : 0,
+        );
         setStatus(
           e instanceof Error
             ? e.message
@@ -83,6 +90,18 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
     active.current = work;
     return work;
   }, [library, session]);
+  // A cached inbox can open before the sign-in process has bound localhost.
+  // Reuse normal sync and its single-flight guard. Do not replay AI requests.
+  useEffect(() => {
+    if (!reconnect || reconnect > 5 || location.protocol !== "http:") return;
+    const retry = window.setTimeout(
+      () => {
+        if (!document.hidden) void sync();
+      },
+      1000 * 2 ** (reconnect - 1),
+    );
+    return () => clearTimeout(retry);
+  }, [reconnect, sync]);
   useEffect(() => {
     if (!session) return;
     const resume = () => {

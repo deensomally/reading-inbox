@@ -285,12 +285,18 @@ function Workspace({
         : undefined,
     [loaded, library, live],
   );
+  const narrow = useSyncExternalStore(
+    subscribeLayout,
+    () => narrowLayout.matches,
+  );
+  const showFeed = !id || !narrow;
+  const beside = live && !!id && !narrow;
   const catalog = useEssenceFilter(
     library,
     feeds?.collector.session,
     rawCatalog,
     live && !publisherPassagesOnly && !!options.essence,
-    !!id || (offline && !feeds?.collector.onLaptop),
+    !showFeed || (offline && !feeds?.collector.onLaptop),
     !!feeds?.personalBeta,
   );
   useEffect(() => {
@@ -360,10 +366,6 @@ function Workspace({
       ? page.selected
       : visible.find((row) => row.a.id === id)
     : visible[0];
-  const narrow = useSyncExternalStore(
-    subscribeLayout,
-    () => narrowLayout.matches,
-  );
   const selectedId = id || (!live && !narrow) ? selected?.a.id : undefined;
   const article = useLiveQuery(
     () => (selectedId ? library.articles.get(selectedId) : undefined),
@@ -444,14 +446,16 @@ function Workspace({
   ]);
   const ready = loaded && !!page;
   const rememberFeed = useCallback(() => {
-    if (!list.current || location.hash !== hash || id || !live) return;
+    if (!list.current || location.hash !== hash || !live) return;
+    const place = captureList(list.current, id);
+    if (id) position.current = place;
     const saved: ListContext = {
       library: library.name,
       collection,
       options,
       limit,
       groupLimits,
-      position: captureList(list.current),
+      position: place,
     };
     try {
       history.replaceState({ ...history.state, listContext: saved }, "");
@@ -461,7 +465,7 @@ function Workspace({
   }, [collection, groupLimits, hash, id, library.name, limit, live, options]);
   useEffect(() => {
     const pane = list.current;
-    if (!live || id || !ready || !pane) return;
+    if (!live || !ready || !pane) return;
     // A discarded PWA may next open directly in a long filtered list.
     const write = () => rememberFeed();
     pane.addEventListener("scrollend", write);
@@ -475,7 +479,7 @@ function Workspace({
       window.removeEventListener("pagehide", write);
       document.removeEventListener("visibilitychange", hide);
     };
-  }, [collection, id, live, ready, rememberFeed]);
+  }, [collection, beside, live, ready, rememberFeed]);
   useEffect(() => {
     const pane = list.current;
     if (live || !ready || id || !pane) return;
@@ -489,7 +493,19 @@ function Workspace({
     };
   }, [collection, id, live, ready]);
   useLayoutEffect(() => {
-    if (!ready || live) return;
+    if (!ready) return;
+    if (live) {
+      // In a split view the list stays mounted. On Back, return focus to
+      // the last selection or a surviving neighbour (e.g. in Unread).
+      if (previous.current && !id && !narrow && list.current) {
+        const row = [previous.current, ...(position.current?.neighbours ?? [])]
+          .map((key) => document.getElementById("row-" + key))
+          .find(Boolean);
+        (row ?? list.current).focus({ preventScroll: true });
+      }
+      previous.current = id;
+      return;
+    }
     if (ready && list.current && !id) {
       list.current.scrollTop =
         Number(
@@ -503,7 +519,7 @@ function Workspace({
       }
     }
     previous.current = id;
-  }, [collection, id, ready, live]);
+  }, [collection, id, ready, live, narrow]);
   const pageTitle =
     (id && selected ? selected.a.title : collection) + " · Reading Box";
   useEffect(() => {
@@ -687,7 +703,21 @@ function Workspace({
           </main>
         ) : (
           <main
-            className="layout"
+            className={beside ? "layout split" : "layout"}
+            onKeyDown={(e) => {
+              if (
+                beside &&
+                e.key === "Escape" &&
+                !e.defaultPrevented &&
+                !document.querySelector("dialog[open]") &&
+                !(e.target as Element).closest(
+                  ".reading-bar, input, textarea, select, [contenteditable]",
+                )
+              ) {
+                e.preventDefault();
+                back();
+              }
+            }}
             onClick={(e) => {
               if (
                 e.ctrlKey ||
@@ -700,7 +730,7 @@ function Workspace({
               const link =
                 e.target instanceof Element
                   ? e.target.closest<HTMLAnchorElement>(
-                      "a.row-link,a.quick-original",
+                      "a.row-link,a.quick-original,a.entry-original",
                     )
                   : null;
               if (!link) return;
@@ -711,13 +741,15 @@ function Workspace({
               }
             }}
           >
-            {feeds && !id && catalog && ordered && matches && page && (
+            {feeds && showFeed && catalog && ordered && matches && page && (
               <ReadingFeed
                 key={collection}
+                selected={id}
+                wide={!narrow}
                 feeds={feeds}
                 pane={list}
                 preparation={preparation}
-                blocked={actions || manage}
+                blocked={actions || manage || beside}
                 options={options}
                 catalog={catalog}
                 ordered={ordered}

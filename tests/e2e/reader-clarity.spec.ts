@@ -206,6 +206,11 @@ test("reading controls stay grouped, visible and operable at Pixel, desktop and 
     ] as const) {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme });
+      // matchMedia can notify React after the viewport has changed. Check
+      // the intended pane count before measuring two parts of the same page.
+      await expect(page.locator(".feed-screen")).toHaveCount(
+        width === 1366 ? 1 : 0,
+      );
       const [left, right] = await options(page).evaluateAll((els) =>
         els.map((el) => el.getBoundingClientRect().toJSON()),
       );
