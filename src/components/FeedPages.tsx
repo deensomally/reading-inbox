@@ -227,6 +227,8 @@ function chunks(rows: Row[], group: number) {
 }
 export function FeedPages({
   pane,
+  selected,
+  wide,
   library,
   session,
   offline,
@@ -243,6 +245,8 @@ export function FeedPages({
   automatic,
 }: {
   pane: Pane;
+  selected?: string;
+  wide: boolean;
   library: Library;
   session?: BrowserSession;
   offline: boolean;
@@ -433,6 +437,8 @@ export function FeedPages({
             return (
               <FeedEntry
                 row={row}
+                selected={row.a.id === selected}
+                wide={wide}
                 brief={brief}
                 key={row.a.id}
                 collection={page.collection}

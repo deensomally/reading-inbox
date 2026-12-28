@@ -10,6 +10,7 @@ import { dateLabel, status, type Collection } from "../data/model";
 import type { Row } from "../data/search";
 import { readerUrl } from "../navigation";
 import { WordCount } from "./InboxRow";
+import { PanelRightOpen } from "lucide-react";
 
 export type Flag = "saved" | "archived";
 export type EntryAction = (row: Row, field?: Flag, value?: boolean) => void;
@@ -23,6 +24,8 @@ type Touch = {
 
 export const FeedEntry = memo(function FeedEntry({
   row,
+  selected,
+  wide,
   brief,
   essence,
   collection,
@@ -31,6 +34,8 @@ export const FeedEntry = memo(function FeedEntry({
   action,
 }: {
   row: Row;
+  selected?: boolean;
+  wide?: boolean;
   brief: boolean;
   essence?: StageSummary;
   collection: Collection;
@@ -58,7 +63,7 @@ export const FeedEntry = memo(function FeedEntry({
       !event.isPrimary ||
       event.clientX < 28 ||
       event.clientX > innerWidth - 28 ||
-      (event.target as Element).closest("button")
+      (event.target as Element).closest("button, .entry-original")
     )
       return;
     touch.current = {
@@ -137,6 +142,7 @@ export const FeedEntry = memo(function FeedEntry({
         <a
           id={"row-" + a.id}
           className="row-link"
+          aria-current={selected ? "true" : undefined}
           href={readerUrl(collection, a.id, brief ? "brief" : "essence", true)}
         >
           <h2>{a.title}</h2>
@@ -176,6 +182,16 @@ export const FeedEntry = memo(function FeedEntry({
         </a>
         <div className="row-top">
           <span aria-hidden="true">{a.publication}</span>
+          {wide && (
+            <a
+              className="entry-original"
+              aria-label={"Original · " + a.title}
+              href={readerUrl(collection, a.id, "original", true)}
+            >
+              <PanelRightOpen aria-hidden="true" />
+              Original
+            </a>
+          )}
           <button
             className="entry-actions"
             aria-label={date + " · Actions for " + a.title}

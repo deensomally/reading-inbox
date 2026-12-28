@@ -42,6 +42,8 @@ function automaticPages() {
 }
 export function ReadingFeed({
   feeds,
+  selected,
+  wide,
   preparation,
   blocked,
   pane,
@@ -62,6 +64,8 @@ export function ReadingFeed({
   children,
 }: {
   feeds: Feeds;
+  selected?: string;
+  wide: boolean;
   preparation: RefObject<PreparationTab>;
   blocked: boolean;
   pane: RefObject<HTMLDivElement | null>;
@@ -244,7 +248,8 @@ export function ReadingFeed({
         el.dataset.adjusted = String(el.scrollTop);
       }
     }
-    (target ?? menuButton.current)?.focus({ preventScroll: true });
+    if (!selected)
+      (target ?? menuButton.current)?.focus({ preventScroll: true });
     if (ready) initial.current = undefined;
   }
   useLayoutEffect(() => restore());
@@ -442,6 +447,8 @@ export function ReadingFeed({
               { ...options, text: options.grouped ? page.text : "" },
             ])}
             page={page}
+            selected={selected}
+            wide={wide}
             pane={pane}
             library={library}
             action={action}

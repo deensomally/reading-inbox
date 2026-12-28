@@ -2,7 +2,7 @@
 # No elevation, password, firewall, Serve reset, sleep or power changes.
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidateSet('Install','Logon','Start','Open','Stop','Pause','Resume','Status','Remove')][string]$Action,
+  [Parameter(Mandatory)][ValidateSet('Install','Logon','Start','Open','Stop','Pause','Resume','Status','Remove','Memory','MeasureNextLogon')][string]$Action,
   [ValidateSet('home','laptop')][string]$Role,
   [string]$HomeHost,
   [string]$Login,
@@ -27,6 +27,8 @@ $pause = Join-Path $state 'paused'
 $stopped = Join-Path $state 'stopped'
 $fault = Join-Path $state 'faulted'
 $original = Join-Path $state 'original.lnk'
+$measureOnce = Join-Path $state 'measure-once'
+$measurement = Join-Path $state 'last-memory.json'
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 function Write-ReadingBoxFile([string]$Path, [string]$Text) {
   [IO.File]::WriteAllText($Path,$Text,$utf8)
@@ -93,6 +95,48 @@ function Wait-ReadingBoxIdle {
     Start-Sleep -Milliseconds 350
   } while ([DateTime]::UtcNow -lt $until)
   throw 'A supervisor is still stopping. Check Status before maintenance.'
+}
+
+# Count resident private pages once. Include a separate model runner only
+# when its parent is Ollama. Never start the CLI to inspect an idle machine.
+function Get-ReadingBoxMemory {
+  param([object[]]$Rows = @(Get-CimInstance -ClassName Win32_PerfFormattedData_PerfProc_Process -Filter "Name LIKE 'ollama%' OR Name LIKE 'tailscale%' OR Name LIKE 'llama-server%'" -OperationTimeoutSec 5))
+  $parents = @($rows | Where-Object Name -Match '^ollama( app)?(#\d+)?$' | ForEach-Object { $_.IDProcess })
+  $ollamaBytes = 0L
+  $tailscaleBytes = 0L
+  foreach ($row in $rows) {
+    if ($null -eq $row.WorkingSetPrivate) { throw 'Private working set unavailable.' }
+    if ($row.Name -match '^ollama( app|_llama_server)?(#\d+)?$' -or
+        ($row.Name -match '^llama-server(#\d+)?$' -and $parents -contains $row.CreatingProcessID)) {
+      $ollamaBytes += $row.WorkingSetPrivate
+    } elseif ($row.Name -match '^tailscale(d|-ipn)?(#\d+)?$') {
+      $tailscaleBytes += $row.WorkingSetPrivate
+    }
+  }
+  [pscustomobject]@{
+    OllamaMiB = [math]::Round($ollamaBytes / 1MB, 2)
+    TailscaleMiB = [math]::Round($tailscaleBytes / 1MB, 2)
+    CombinedMiB = [math]::Round(($ollamaBytes + $tailscaleBytes) / 1MB, 2)
+  }
+}
+
+function Measure-ReadingBoxSignIn {
+  # Opt-in, single run in this sign-in process after the supervisor starts.
+  # Keep only aggregate peaks, not process names, identities or model data.
+  Remove-Item -LiteralPath $measureOnce
+  $peak = [ordered]@{ StartedUtc=[DateTime]::UtcNow.ToString('o'); Samples=0; OllamaMiB=0; TailscaleMiB=0; CombinedMiB=0 }
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  do {
+    $sample = Get-ReadingBoxMemory
+    $peak.Samples++
+    foreach ($field in @('OllamaMiB','TailscaleMiB','CombinedMiB')) {
+      if ($sample.$field -gt $peak[$field]) { $peak[$field] = $sample.$field }
+    }
+    Start-Sleep -Seconds 2
+  } while ($clock.Elapsed.TotalSeconds -lt 60)
+  # The combined peak comes from a single sample. The individual peaks
+  # may have occurred at different times.
+  Write-ReadingBoxFile $measurement ($peak | ConvertTo-Json -Compress)
 }
 
 # Remove keys only in the dedicated launcher process. A caller's settings
@@ -168,6 +212,21 @@ try {
   $links = Read-ReadingBoxFile $manifest
   if ($links.root -ne $root) { throw 'Use the installed startup script.' }
   $node = $links.node
+  if ($Action -eq 'Memory') {
+    Write-Output 'Current private working sets (MiB)'
+    Get-ReadingBoxMemory
+    if (Test-Path -LiteralPath $measureOnce) { Write-Output 'Sampling requested for the next sign-in.' }
+    if (Test-Path -LiteralPath $measurement) {
+      Write-Output 'Last sign-in sample peaks (MiB)'
+      Read-ReadingBoxFile $measurement
+    }
+    return
+  }
+  if ($Action -eq 'MeasureNextLogon') {
+    Write-ReadingBoxFile $measureOnce ''
+    Write-Output 'Sampling once at next sign-in. Use Memory after one minute.'
+    return
+  }
   if ($Action -eq 'Status') {
     $idle = Test-ReadingBoxIdle
     if (!$idle -and (Test-Path -LiteralPath $status)) {
@@ -215,13 +274,19 @@ try {
     } while ([DateTime]::UtcNow -lt $until)
     if ($supervisor.HasExited -and $supervisor.ExitCode -ne 0) { throw 'Startup check failed. Inspect Status.' }
   }
+  if ($Action -eq 'Logon' -and (Test-Path -LiteralPath $measureOnce)) {
+    try { Measure-ReadingBoxSignIn }
+    catch { Write-Warning 'Memory sampling unavailable. The reader can continue.' }
+  }
   if ($Action -eq 'Open') {
     $until = [DateTime]::UtcNow.AddSeconds(110)
     do {
       Start-Sleep -Milliseconds 500
       if ((Test-Path -LiteralPath $fault) -or (Test-Path -LiteralPath $pause)) { return }
       if ((Test-Path -LiteralPath $status) -and (Read-ReadingBoxFile $status).code -eq 'running' -and !(Test-ReadingBoxIdle)) {
-        $url = 'http://localhost:5173/api/open.html'
+        # Go straight to the cached inbox. Its normal update check runs
+        # in the background. The explicit update page remains available.
+        $url = 'http://localhost:5173/#/subscriptions/inbox'
         if ($links.browser) {
           $argsText = $url
           if ($links.profile) { $argsText = '--profile-directory="' + $links.profile + '" ' + $url }

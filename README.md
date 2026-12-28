@@ -4,13 +4,15 @@ A private, local-first reading PWA for Android and Windows. Version 1.0 brings y
 
 **[Everyday use and recovery](docs/RELEASE_1.md#everyday-reading) · [Compatible reader-only updates](docs/FRONTEND_UPDATES.md) · [Coordinated Windows and Pixel upgrade](docs/RELEASE_1_WINDOWS.md)**
 
+The [desktop reader and Windows startup guide](docs/DESKTOP_READING.md) covers the one-click launcher, background services and an optional RAM check at sign-in. This update includes changes to the host. The 1.0 reader-only updater cannot install it.
+
 The [Windows startup installer](docs/RELEASE_1_WINDOWS.md#choose-the-windows-startup-host) supports Windows PowerShell 5.1 and the stable Microsoft-signed PowerShell 7 installation under normal account policy.
 
 Choose **Essences** for current accepted readings or **All articles** for every headline in the selected collection. Choose the default feed and a waiting experience in **Menu → Application settings**. From either feed choose **+ Prepare** and then **Prepare more Essences** for up to 5, 10 or 20 eligible articles. It uses the home allowance and leaves automatic preparation settings alone. The release uses the existing pinned local model with no paid fallback.
 
 Try the inbox and all three waiting views offline. With Node 24, run `npm ci`, then `npm run preview:release` in a fresh source folder and open `playwright-report/Reading-Box-1.0.html`. This portable preview uses fictional articles and selectable batch states. No installation, pairing or model is needed to open the generated file. The separate built-in demo has eight fictional articles and three deterministic summary depths. The fourth depth opens the original.
 
-Tap a story to read further. Tap its date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
+On a wide screen, choose **Original** beside the date to read the available publisher text in a side panel. The headline keeps your preferred reading depth. Press **Escape** in the article or choose **Back to list** to close it. On a phone, tap the date for Original, Save or Archive. The menu contains collections, subscription management, sync, appearance and preparation. Find search, filters and grouping under the magnifying glass.
 
 Choose **Menu → Application settings → Reading depths** to show or hide Brief and Understanding. **Brief starts on and Understanding starts off.** The choices sync with paired readers. Turning a depth off keeps accepted readings and positions. The first batch from each subscription counts as history, even after reactivation.
 

@@ -1,4 +1,32 @@
 import { request } from "node:http";
+import { setTimeout as wait } from "node:timers/promises";
+
+// Only for the local model's preflight, never for a health check. A refused
+// connection precedes all inference. Never repeat a chat or a partial reply.
+export function onDemandOllama(
+  start: () => void,
+  transport = localTransport,
+): typeof fetch {
+  return async (input, init) => {
+    if (input !== localRoot + "/api/tags" || (init?.method ?? "GET") !== "GET")
+      return transport(input, init);
+    for (let attempt = 0; ; attempt++) {
+      init?.signal?.throwIfAborted();
+      try {
+        return await transport(input, init);
+      } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException)?.code !== "ECONNREFUSED" ||
+          attempt >= 32
+        )
+          throw error;
+        init?.signal?.throwIfAborted();
+        if (!attempt) start();
+        await wait(250, undefined, { signal: init?.signal ?? undefined });
+      }
+    }
+  };
+}
 
 // Connect to the loopback socket directly, including on machines with an HTTPS
 // proxy. Never forward a redirect, article text or an Ollama request off-device.
