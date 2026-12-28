@@ -121,6 +121,7 @@ type Place = {
 };
 type PlaceProps = {
   pane: Pane;
+  selected?: string;
   query?: string;
   recover: (id: string) => boolean;
   disclosure: RefObject<HTMLButtonElement | null>;
@@ -151,18 +152,26 @@ class KeepPlace extends Component<PlaceProps> {
       };
     const active = document.activeElement;
     const focused = active?.closest<HTMLElement>("[data-article-id]");
-    return (
-      this.waiting ?? {
-        anchors: visibleAnchors(pane),
-        focus:
-          focused && pane.contains(focused)
-            ? {
-                id: focused.dataset.articleId!,
-                button: active!.matches("button"),
-              }
-            : undefined,
-      }
-    );
+    if (this.waiting) return this.waiting;
+    const anchors = visibleAnchors(pane);
+    // In a narrower feed, a clipped top row can disappear or rewrap. Use
+    // the same visible selection in both directions through the width change.
+    // Keep the normal viewport anchor if the reader scrolled away from it.
+    if (!!previous.selected !== !!this.props.selected) {
+      const story = this.props.selected ?? previous.selected;
+      const index = anchors.findIndex((anchor) => anchor.id === story);
+      if (index > 0) anchors.unshift(...anchors.splice(index, 1));
+    }
+    return {
+      anchors,
+      focus:
+        focused && pane.contains(focused)
+          ? {
+              id: focused.dataset.articleId!,
+              button: active!.matches("button"),
+            }
+          : undefined,
+    };
   }
   componentDidUpdate(_: unknown, __: unknown, snapshot: Place | null) {
     this.waiting = undefined;
@@ -473,6 +482,7 @@ export function FeedPages({
   return (
     <KeepPlace
       pane={pane}
+      selected={selected}
       query={page.text === options.text ? page.text : undefined}
       recover={recover}
       disclosure={disclosure}
