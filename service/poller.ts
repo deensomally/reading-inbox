@@ -30,7 +30,9 @@ function freshness(headers: Headers, now: number) {
   return Number.isFinite(expires) ? Math.max(0, expires - now) : null;
 }
 type Result = { status: string; subscription: ReturnType<typeof describeFeed> };
+import type { DescriptionInbox } from "./description-inbox.ts";
 export interface PollOptions {
+  descriptions?: DescriptionInbox;
   download?: Download;
   now?: () => number;
   jitter?: () => number;
@@ -40,6 +42,7 @@ export interface PollOptions {
 import { extractPage } from "./original-page.ts";
 export class Poller {
   private catalog: Catalog;
+  private descriptions?: DescriptionInbox;
   private download: Download;
   private now: () => number;
   private jitter: () => number;
@@ -51,6 +54,7 @@ export class Poller {
   private ticking = false;
   constructor(catalog: Catalog, options: PollOptions = {}) {
     this.catalog = catalog;
+    this.descriptions = options.descriptions;
     this.now = options.now ?? Date.now;
     this.terms = options.terms ?? new Map();
     this.download =
@@ -78,7 +82,11 @@ export class Poller {
     this.pending.set(key, result);
     return result;
   }
-  private async edition(url: string, f?: Feed): Promise<Edition> {
+  private async edition(
+    url: string,
+    f?: Feed,
+    preview?: ReturnType<DescriptionInbox["begin"]>,
+  ): Promise<Edition> {
     const validators = f
       ? { url: f.validator_url, etag: f.etag, modified: f.modified }
       : undefined;
@@ -105,7 +113,18 @@ export class Poller {
         );
         aliases = [...aliases, ...response.aliases];
       }
+      const description =
+        preview &&
+        f &&
+        response.url === f.validator_url &&
+        /\bno-store\b/i.test(response.headers.get("cache-control") ?? "") &&
+        !/\b(?:noarchive|nosnippet|none|noai|no-ai)\b/i.test(
+          response.headers.get("x-robots-tag") ?? "",
+        )
+          ? preview.accept
+          : undefined;
       parsed = parseFeed(input, response.url, {
+        description,
         storeText:
           !storageRestricted(response.headers) &&
           this.terms.get(new URL(response.url).origin) !== "no-retention",
@@ -218,13 +237,21 @@ export class Poller {
     }
     let status: string;
     try {
-      const edition = await this.edition(f.url, f);
+      const description = this.descriptions?.begin(f);
+      const edition = await this.edition(f.url, f, description);
       const applied = this.catalog.commit(
         f,
         edition,
         this.now(),
         this.jitter(),
       );
+      if (applied && edition.parsed) {
+        try {
+          description?.commit();
+        } catch {
+          this.descriptions?.clear();
+        }
+      }
       status = applied
         ? edition.parsed
           ? "updated"

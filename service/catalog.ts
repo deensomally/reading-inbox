@@ -890,9 +890,27 @@ export class Catalog {
         ...content,
         withdrawn: false,
       };
-      const revision = digest(
-        JSON.stringify([metadata, e.fingerprint, fits ? digest(body) : null]),
-      );
+      const sourceRevision = () =>
+        digest(
+          JSON.stringify([metadata, e.fingerprint, fits ? digest(body) : null]),
+        );
+      let revision = sourceRevision();
+      // Bind the one-time request to the publisher version, including its
+      // description fingerprint. A later edit must not inherit permission.
+      if (
+        prior &&
+        e.descriptionRequest?.id === id &&
+        e.descriptionRequest.revision === revision &&
+        fits &&
+        !bytes &&
+        metadata.coverage === "excerpt" &&
+        !metadata.permissions.retain &&
+        !metadata.permissions.display &&
+        !metadata.subscriberOnly
+      ) {
+        metadata.descriptionOnly = true;
+        revision = sourceRevision();
+      }
       if (prior?.revision !== revision) {
         const json = JSON.stringify({ ...metadata, revision });
         // A changed byline or permalink can invalidate a weak observation

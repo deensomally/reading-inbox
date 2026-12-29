@@ -11,7 +11,7 @@ import {
 } from "./types.ts";
 
 import { originalText } from "../shared/original.ts";
-import { feedStructure } from "./structure.ts";
+import { elements, feedStructure, feedTextLimit } from "./structure.ts";
 import {
   openLicense,
   privateUses,
@@ -285,6 +285,66 @@ function readableFormat(node: Xml) {
       ))
   );
 }
+// Only a single, unambiguous occurrence in syndicated paragraph text can
+// be editorial. Keep metadata, attributes, other matches and page rules strict.
+function feedProse(
+  raw: string,
+  rule: RegExp,
+  exception: (text: string) => boolean,
+) {
+  const hit = rule.exec(raw);
+  if (!hit || rule.test(raw.slice(hit.index + hit[0].length))) return false;
+  try {
+    // A second notice can span inline tags or contain character references.
+    const prose = htmlText(raw);
+    const visible = rule.exec(prose);
+    if (!visible || rule.test(prose.slice(visible.index + visible[0].length)))
+      return false;
+    const doc = parseFragment(raw, { sourceCodeLocationInfo: true });
+    return elements(doc).some(
+      (p) =>
+        p.tagName === "p" &&
+        p.childNodes.some((child) => {
+          const location = child.sourceCodeLocation;
+          return (
+            "value" in child &&
+            !!location &&
+            location.startOffset <= hit.index &&
+            hit.index < location.endOffset &&
+            exception(child.value)
+          );
+        }),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function credentialAdvice(text: string) {
+  const notice =
+    /\bdo not store them on your (?:computer|phone|laptop|device|tablet|desktop|mobile|smartphone|iphone|pc|drive)\b[.!;]/i.exec(
+      text,
+    );
+  if (!notice) return false;
+  const before = text.slice(Math.max(0, notice.index - 200), notice.index);
+  return (
+    /\b(?:codes|passwords|credentials|secrets|passkeys|passphrases|keys|pins|tokens)\b/i.test(
+      before,
+    ) &&
+    /\b(?:recovery|backup|authentication|authenticator|security|account|private|password|encryption|master|secret|encrypted)\b/i.test(
+      before,
+    ) &&
+    !/\b(?:articles?|posts?|content|publications?|newsletter|writing|copies|text|documents?|works?|images?|rights|licen[cs]e|copyright|permission)\b/i.test(
+      text,
+    )
+  );
+}
+
+const mixedOffer = (text: string) =>
+  /(?:^|[.!?]\s*)(?:some|most|much) (?:content|writing) is free[,;]\s*(?:(?:and|but) )?(?:some|most|other|more|much) is subscriber[- ]only\b[.;,]/i.test(
+    text,
+  );
+
 function contentOf(
   full: Xml | undefined,
   summary: Xml | undefined,
@@ -303,7 +363,7 @@ function contentOf(
     : value(supplied);
   if (xhtml) base = xhtml.base;
   const embeddedStorageBan =
-    storageBan.test(raw) ||
+    (storageBan.test(raw) && !feedProse(raw, storageBan, credentialAdvice)) ||
     /<meta\b(?=[^>]*name=["'](?:robots|readingbox)["'])[^>]*(?:noarchive|nosnippet)/i.test(
       raw,
     );
@@ -316,8 +376,15 @@ function contentOf(
       pagePolicy: "The publisher prohibits storage.",
       permissions: privateUses(false, null),
     };
+  const promotion =
+    !!full &&
+    !paywallText.test(directives) &&
+    feedProse(raw, paywallText, mixedOffer) &&
+    !/<[^>]+\bcontent=["']false["'][^>]*\bitemprop=["']isAccessibleForFree["']/i.test(
+      raw,
+    );
   const subscriberOnly =
-    paywallText.test(raw) ||
+    (paywallText.test(raw) && !promotion) ||
     /itemprop=["']isAccessibleForFree["'][^>]*content=["']false/i.test(raw);
   if (subscriberOnly) {
     // Only a separately supplied public summary can survive a subscriber-only signal.
@@ -362,6 +429,28 @@ function contentOf(
   const retain =
     !!raw && supported && permittedStorage && license !== "prohibited";
   const document = retain && !plain ? feedStructure(raw, base) : undefined;
+  // Never turn a rejected long document into an unrestricted preview.
+  // Parse its separate description under the same rights and access checks.
+  if (
+    retain &&
+    full &&
+    summary &&
+    !plain &&
+    !document &&
+    raw.length > feedTextLimit &&
+    !restrictedUses(raw) &&
+    !restrictedUses(htmlText(raw))
+  ) {
+    return contentOf(
+      undefined,
+      summary,
+      license,
+      permittedStorage,
+      undefined,
+      base,
+      directives,
+    );
+  }
   const text = retain
     ? plain
       ? raw
@@ -377,6 +466,7 @@ function contentOf(
   const complete =
     !!full &&
     !preview &&
+    !promotion &&
     retain &&
     text.length <= 100000 &&
     (plain || !!document) &&
@@ -418,6 +508,13 @@ export function parseFeed(
   feedUrl: string,
   {
     storeText = true,
+    description = undefined as
+      | ((
+          source: string,
+          url: string,
+          paragraphs: string[],
+        ) => false | { id: string; revision: string })
+      | undefined,
     proofs = new Map<string, string>() as Proofs,
     headerDirectives = "",
     terms = new Map() as ReadonlyMap<string, "feed-only" | "no-retention">,
@@ -610,6 +707,44 @@ export function parseFeed(
     }
     if (content.useLimits?.localAI || content.useLimits?.copy)
       content.permissions.summarise = false;
+    let descriptionRequest: Entry["descriptionRequest"];
+    // No-store still yields metadata only. A specifically selected public RSS
+    // description may be read once by local Qwen during this delivery.
+    if (
+      !storeText &&
+      description &&
+      !atom &&
+      !full &&
+      summary &&
+      sourceId &&
+      url &&
+      license !== "prohibited" &&
+      !content.pagePolicy &&
+      !content.subscriberOnly &&
+      !content.useLimits &&
+      !feedTerms &&
+      !siteTerms &&
+      !platformRestricted &&
+      !paywallText.test(directives) &&
+      !storageBan.test(directives) &&
+      !/\b(?:none|noarchive|nosnippet|no[- ]?ai)\b/i.test(directives)
+    ) {
+      const text = htmlText(value(summary)).trim();
+      const permission = privateUses(!!text, license, directives, text);
+      if (
+        text.length <= 4096 &&
+        /[\p{L}\p{N}]/u.test(text) &&
+        !storageBan.test(text) &&
+        !restrictedUses(value(summary)) &&
+        !/\b(?:noarchive|nosnippet|no[- ]?ai)\b/i.test(value(summary)) &&
+        !paywallText.test(text) &&
+        !restrictedUses(text) &&
+        permission.copy &&
+        permission.summarise
+      )
+        descriptionRequest =
+          description(sourceId, url, paragraphs(text)) || undefined;
+    }
     const permissionSource = reviewed
       ? "entry"
       : license && license !== "prohibited"
@@ -643,6 +778,7 @@ export function parseFeed(
         ]),
       ),
       content,
+      ...(descriptionRequest ? { descriptionRequest } : {}),
     };
   });
   const ttl = Number(value(child(channel, "ttl"))) * 60000;

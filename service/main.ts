@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { descriptionScope } from "./description-inbox.ts";
 import { acquireInstance, confirmSupervisor } from "./instance.ts";
 import { mkdirSync } from "node:fs";
 import { Catalog } from "./catalog.ts";
@@ -67,6 +68,10 @@ const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const { app, poller } = feedApp(catalog, {
   proofs,
+  descriptionRequest:
+    role === "home" && localQwen
+      ? descriptionScope(config.directory)
+      : undefined,
   hybrid: role
     ? { role, host: host!, owner: process.env.READING_BOX_PROFILE ?? "local" }
     : undefined,

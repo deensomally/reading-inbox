@@ -18,13 +18,21 @@ export const InboxRow = memo(function InboxRow({
     paragraphs: readonly string[];
     engine?: string;
     advisory?: boolean;
+    descriptionOnly?: true;
+    pasted?: true;
   };
   selected: boolean;
   collection: Collection;
   showLength: boolean;
 }) {
   const { a, s } = row;
-  const label = essence?.coverage === "excerpt" ? "Excerpt" : undefined;
+  const label = essence?.pasted
+    ? "From pasted text"
+    : essence?.descriptionOnly
+      ? "From feed description"
+      : essence?.coverage === "excerpt"
+        ? "Excerpt"
+        : undefined;
   return (
     <div className={"article-row" + (selected ? " selected" : "")}>
       <a

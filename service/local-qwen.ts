@@ -1,3 +1,4 @@
+import type { DescriptionInbox } from "./description-inbox.ts";
 import type { BackgroundPermit } from "./preparation-meter.ts";
 import {
   plan,
@@ -47,7 +48,13 @@ export class LocalQwen {
       promise: Promise<StageSummary>;
     }
   >();
-  constructor(catalog: Catalog, transport?: typeof fetch) {
+  private readonly descriptions?: DescriptionInbox;
+  constructor(
+    catalog: Catalog,
+    transport?: typeof fetch,
+    descriptions?: DescriptionInbox,
+  ) {
+    this.descriptions = descriptions;
     this.catalog = catalog;
     this.transport = transport;
   }
@@ -166,9 +173,36 @@ export class LocalQwen {
     permit?: BackgroundPermit,
   ): Promise<StageSummary> {
     const access = this.catalog.depths.guard(owner, depth);
+    const description =
+      background && permit && depth === "essence"
+        ? this.descriptions?.take(owner, id, revision)
+        : undefined;
     const current = () => {
       access.check();
       const a = this.catalog.article(owner, id);
+      if (description) {
+        const p = plan(this.catalog.db, owner);
+        if (
+          !a.descriptionOnly ||
+          a.revision !== revision ||
+          a.withdrawn ||
+          a.subscriberOnly ||
+          a.coverage !== "excerpt" ||
+          a.permissions.retain ||
+          a.permissions.display ||
+          a.paragraphs.length ||
+          a.useLimits?.localAI ||
+          a.useLimits?.copy ||
+          !p.enabled ||
+          !p.options.continuous ||
+          p.options.paused
+        )
+          throw new FeedError(
+            "ineligible",
+            "This feed description is unavailable.",
+          );
+        return { ...a, paragraphs: description.text };
+      }
       checkSummarySource(
         a,
         revision,
@@ -296,13 +330,14 @@ export class LocalQwen {
     const cancel = () => cancellation.reject(interrupted());
     signal.addEventListener("abort", cancel, { once: true });
     const generate = async () => {
-      if (this.coordinate) {
+      if (!description && this.coordinate) {
         await this.coordinate(owner, id, revision, depth);
         guard();
         const delivered = this.saved(owner, id, revision, depth);
         if (delivered) return delivered;
       }
       const session = {
+        restate: description?.restate,
         guard,
         transport: this.transport,
         phase: permit ? (name: LocalPhase) => permit.phase(name) : undefined,
@@ -324,6 +359,11 @@ export class LocalQwen {
             coverage: a.coverage,
             engine,
             ...draft,
+            // Citations were checked against temporary input. Neither the
+            // source nor a link to a nonexistent stored passage belongs here.
+            ...(description
+              ? { descriptionOnly: true as const, evidence: [] }
+              : {}),
           };
           for (const earlier of summaryDepths.slice(
             0,

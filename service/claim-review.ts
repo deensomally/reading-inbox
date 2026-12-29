@@ -20,6 +20,7 @@ export const claimInstructions = (personalBeta = false) =>
 export const reviewInstructions = claimInstructions();
 
 export interface ReviewEdition extends EditionScope {
+  descriptionOnly?: true;
   license?: string | null;
   id: string;
   revision: string;

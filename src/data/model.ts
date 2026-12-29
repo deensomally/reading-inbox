@@ -58,6 +58,7 @@ export interface Article extends Omit<Fixture, "delivery" | "coverage"> {
   pageUrl?: string;
   pageCheckedAt?: number;
   subscriberOnly?: boolean;
+  descriptionOnly?: true;
   source: "rss" | "newsletter";
   sourceKey: string;
   portableId?: string;
@@ -85,6 +86,7 @@ export type ArticleListItem = Pick<
   summaryRevision?: string;
   editionCoverage?: Exclude<Article["coverage"], "missing">;
   passageRevision?: string;
+  descriptionOnly?: true;
   subscriberOnly?: boolean;
   newestFirst: number;
   topics: string[];
@@ -118,6 +120,7 @@ export function articleListItem({
   topics,
   coverage,
   subscriberOnly,
+  descriptionOnly,
 }: Article): ArticleListItem {
   // An ascending index keeps equal dates in the v1 order (article ID ascending).
   const { timestamp } = articleDate({ published, received });
@@ -136,6 +139,20 @@ export function articleListItem({
           editionCoverage: coverage,
           passageRevision: bodyHash,
           subscriberOnly,
+        }
+      : {}),
+    ...(library &&
+    descriptionOnly &&
+    !withdrawn &&
+    !subscriberOnly &&
+    coverage === "excerpt" &&
+    !permissions.retain &&
+    !permissions.display
+      ? {
+          descriptionOnly: true as const,
+          summarySource: sourceKey,
+          summaryRevision: bodyHash,
+          editionCoverage: coverage,
         }
       : {}),
     ...(library &&

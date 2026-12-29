@@ -1,5 +1,9 @@
 # Reading Box
 
+### Recover a missing Essence
+
+The [home recovery guide](docs/HOME_ESSENCE_RECOVERY.md) covers scoped public feed descriptions, the Windows paste tool, reporting, privacy, tests and rollback. Use **Open original** to read the matching article in Brave, then review and save a checked local Essence. The feed distinguishes pasted material and short descriptions from readings with stored passages.
+
 ### Continuous home preparation
 
 In Menu → Essence preparation select **Keep the latest 100 ready with no daily limit** and save. Keep local Qwen enabled and the PC awake and signed in. The existing service works with all tabs closed. Pause stops automatic work. Untick to restore the saved allowance. The latest 100 use publication date or receipt date, include opened articles and exclude archived articles and inactive subscriptions. Fresh deliveries and older scrolling requests retain their separate controls. Large batches can increase processor use and power consumption.

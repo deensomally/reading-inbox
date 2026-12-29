@@ -80,7 +80,11 @@ const containers = new Set([
   "html",
   "body",
 ]);
-export function structure(body: HtmlNode[], base: string): OriginalDocument {
+export function structure(
+  body: HtmlNode[],
+  base: string,
+  textLimit = 100000,
+): OriginalDocument {
   const limitations = new Set<string>();
   let count = 0,
     size = 0;
@@ -89,7 +93,7 @@ export function structure(body: HtmlNode[], base: string): OriginalDocument {
       throw Error("Article exceeds the structural limit.");
     if ("value" in n) {
       size += n.value.length;
-      if (size > 100000) throw Error("Article exceeds the text limit.");
+      if (size > textLimit) throw Error("Article exceeds the text limit.");
       return [pre ? n.value : n.value.replace(/[\t\r\n ]+/g, " ")];
     }
     if (!element(n)) return [];
@@ -174,9 +178,11 @@ export function structure(body: HtmlNode[], base: string): OriginalDocument {
     limitations: [...limitations],
   };
 }
+// Longer structured RSS still has finite text, node and nesting budgets.
+export const feedTextLimit = 128 * 1024;
 export function feedStructure(raw: string, base: string) {
   try {
-    const doc = structure(parseFragment(raw).childNodes, base);
+    const doc = structure(parseFragment(raw).childNodes, base, feedTextLimit);
     if (/<img\b/i.test(raw))
       doc.limitations.push("Images can be viewed at the publisher.");
     return originalText(doc.nodes) ? doc : undefined;

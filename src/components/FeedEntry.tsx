@@ -106,7 +106,8 @@ export const FeedEntry = memo(function FeedEntry({
     )
       action(row, dx > 0 ? "saved" : "archived", true);
   }
-  const showScope = essence && essence.coverage !== "complete";
+  const showScope =
+    essence && (essence.pasted || essence.coverage !== "complete");
   return (
     <article
       className={"article-row feed-entry" + (s.opened ? " seen" : "")}
@@ -162,15 +163,19 @@ export const FeedEntry = memo(function FeedEntry({
               )}
               {showScope && (
                 <small>
-                  {essence.coverage === "excerpt" && !a.subscriberOnly
-                    ? "Excerpt summary"
-                    : readableLabel(
-                        {
-                          coverage: essence.coverage,
-                          subscriberOnly: a.subscriberOnly,
-                        },
-                        true,
-                      )}{" "}
+                  {essence.pasted
+                    ? "From pasted text"
+                    : essence.descriptionOnly
+                      ? "From feed description"
+                      : essence.coverage === "excerpt" && !a.subscriberOnly
+                        ? "Excerpt summary"
+                        : readableLabel(
+                            {
+                              coverage: essence.coverage,
+                              subscriberOnly: a.subscriberOnly,
+                            },
+                            true,
+                          )}{" "}
                   ·{" "}
                 </small>
               )}
