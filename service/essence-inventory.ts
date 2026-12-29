@@ -1,3 +1,4 @@
+import { extractPrefix } from "../shared/summary.ts";
 import { originUpgrade } from "./arrival-upgrade.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToReader } from "node:timers/promises";
@@ -6,6 +7,8 @@ import type { PreparationStatus } from "../shared/preparation.ts";
 import { EssenceEditions, exclusion, otherRoute } from "./essence-edition.ts";
 import {
   day,
+  latestInbox,
+  remaining,
   attemptLimit,
   plan,
   scheduled,
@@ -82,7 +85,7 @@ export async function essenceInventory(
     options,
     inWindow: scheduled(options, now),
     spentMs,
-    remainingMs: Math.max(0, options.minutes * 60000 - spentMs),
+    remainingMs: remaining(options, spentMs),
     samples: measured?.attempts ?? 0,
     total: 0,
     readable: 0,
@@ -101,6 +104,20 @@ export async function essenceInventory(
       technical: 0,
     },
   };
+  const latest = new Set(
+    !laptop && tableExists(db, "essence_jobs")
+      ? db
+          .prepare(latestInbox(db))
+          .all(owner)
+          .map((r) => String(r.article_id))
+      : [],
+  );
+  const failures = tableExists(db, "continuous_failures")
+    ? db.prepare(
+        "SELECT 1 FROM continuous_failures WHERE article_id=? AND change_seq=?",
+      )
+    : undefined;
+  if (!laptop) status.latest = { total: latest.size, ready: 0, extracts: 0 };
   const upgrade = originUpgrade(db);
   const entries = db
     .prepare(
@@ -144,10 +161,22 @@ export async function essenceInventory(
       row = editions.get(owner, id);
     if (!row) continue;
     const a = row.article;
-    const accepted = !!editions.saved(owner, a);
-    const excluded =
+    const saved = editions.saved(owner, a);
+    const accepted = !!saved;
+    if (saved && latest.has(id) && status.latest) {
+      status.latest.ready++;
+      if (saved.paragraphs[0].startsWith(extractPrefix))
+        status.latest.extracts++;
+    }
+    const keepReady = !!options.continuous && latest.has(id);
+    const unavailable =
       exclusion(a) ?? (row.reason === "source_limit" ? "length" : undefined);
-    const working = !!row.lease && row.due > now;
+    const excluded =
+      options.continuous &&
+      (unavailable === "length" || unavailable === "evidence")
+        ? undefined
+        : unavailable;
+    const working = !!row.lease && row.due > now && row.due !== stopped;
     const inWindow =
       options.history &&
       !!pending?.get(owner, id, row.seq, now) &&
@@ -157,7 +186,7 @@ export async function essenceInventory(
       !laptop &&
       enabled &&
       row.active &&
-      (explicit.has(id) || (options.fresh && fresh) || inWindow);
+      (keepReady || explicit.has(id) || (options.fresh && fresh) || inWindow);
     status.total++;
     if (readableEdition(a) && a.paragraphs?.length) status.readable++;
     if (!excluded) status.eligible++;
@@ -174,7 +203,9 @@ export async function essenceInventory(
         status.processing++;
       } else if (
         !otherRoute(row) &&
-        (row.due === stopped || row.attempts >= attemptLimit)
+        ((row.due === stopped &&
+          (!keepReady || !!failures?.get(owner, id, row.seq))) ||
+          (!options.continuous && row.attempts >= attemptLimit))
       ) {
         reason =
           row.due === stopped
@@ -191,9 +222,12 @@ export async function essenceInventory(
             ? "paused"
             : !status.remainingMs
               ? "daily_allowance"
-              : row.due > now
+              : row.due > now && row.due !== stopped
                 ? "retry_or_sync_delay"
-                : !explicit.has(id) && inWindow && !status.inWindow
+                : !keepReady &&
+                    !explicit.has(id) &&
+                    inWindow &&
+                    !status.inWindow
                   ? "outside_hours"
                   : "queued";
       } else if (editions.opened(owner, id)) reason = "opened_on_demand";

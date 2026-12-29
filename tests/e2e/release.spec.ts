@@ -552,6 +552,13 @@ test("One feed opens headlines before local preparation, fills them in and respe
     await expect(page.getByLabel("Daily minutes")).toHaveValue("19");
     await button(page, "Pause preparation").click();
     await expect(button(page, "Resume preparation")).toBeEnabled();
+    const keepReady = page.getByLabel("Keep the latest 100 ready");
+    await keepReady.check();
+    await button(page, "Save preparation").click();
+    await expect(page.getByText(/used · No daily limit/)).toBeVisible();
+    await expect(page.getByText(/Latest inbox ·/)).toBeVisible();
+    await expect(page.getByLabel("Daily minutes")).toHaveCount(0);
+    await expect(button(page, "Resume preparation")).toBeEnabled();
     await button(page, "Close dialog").click();
     await page.goto("about:blank");
     await page.goto(site.url + "/#/subscriptions/inbox");

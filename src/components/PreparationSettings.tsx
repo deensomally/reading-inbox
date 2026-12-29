@@ -175,6 +175,12 @@ export function PreparationSettings({
               <RefreshCw />
             </button>
           </div>
+          {stats.latest && (
+            <p>
+              Latest inbox · {stats.latest.ready} of {stats.latest.total} ready,
+              including {stats.latest.extracts} source extracts.
+            </p>
+          )}
           {home && stats.enabled && onOneFeed && !configured && (
             <section className="prep-time">
               <h3>One feed</h3>
@@ -242,17 +248,23 @@ export function PreparationSettings({
             <>
               <section className="prep-time">
                 <h3>Background time today</h3>
+                {stats.options.continuous ? (
+                  <p>{duration(stats.spentMs)} used · No daily limit</p>
+                ) : (
+                  <>
+                    <p>
+                      {duration(stats.spentMs)} used ·{" "}
+                      {duration(stats.remainingMs)} left
+                    </p>
+                    <progress
+                      aria-label="Daily processing allowance used"
+                      max={stats.options.minutes * 60000}
+                      value={stats.spentMs}
+                    />
+                  </>
+                )}
                 <p>
-                  {duration(stats.spentMs)} used · {duration(stats.remainingMs)}{" "}
-                  left
-                </p>
-                <progress
-                  aria-label="Daily processing allowance used"
-                  max={stats.options.minutes * 60000}
-                  value={stats.spentMs}
-                />
-                <p>
-                  Resets at 00:00 UTC.{" "}
+                  {!stats.options.continuous && "Resets at 00:00 UTC. "}
                   {stats.queued > 0 &&
                     (stats.estimatedMs === undefined
                       ? "An estimate appears after five timed source reviews."
@@ -363,19 +375,37 @@ export function PreparationSettings({
                       {o.hours && <Hours hours={o.hours} update={update} />}
                     </>
                   )}
-                  <Amount
-                    label="Daily minutes"
-                    max={240}
-                    value={o.minutes}
-                    set={(minutes) => update({ minutes })}
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!o.continuous}
+                      onChange={(e) => update({ continuous: e.target.checked })}
+                    />
+                    Keep the latest 100 ready with no daily limit
+                  </label>
                   <p>
-                    Readings you open come first. Choose Prepare for one manual
-                    batch, even when automatic work is paused. In One feed, find
-                    it under Search and filter. Manual batches, automatic
-                    generation and checks share this daily allowance, including
-                    failed attempts.
+                    Use the home PC even with the browser closed. Include opened
+                    articles at any hour. If a checked Essence fails, try a
+                    simpler one, then a labelled source extract where possible.
+                    This can increase power use.
                   </p>
+                  {!o.continuous && (
+                    <>
+                      <Amount
+                        label="Daily minutes"
+                        max={240}
+                        value={o.minutes}
+                        set={(minutes) => update({ minutes })}
+                      />
+                      <p>
+                        Readings you open come first. Choose Prepare for one
+                        manual batch, even when automatic work is paused. In One
+                        feed, find it under Search and filter. Manual batches,
+                        automatic generation and checks share this daily
+                        allowance, including failed attempts.
+                      </p>
+                    </>
+                  )}
                   {edit && (
                     <div className="feed-actions">
                       <button

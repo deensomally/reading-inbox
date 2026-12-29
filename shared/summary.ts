@@ -10,6 +10,8 @@ export const betaDeadlines = {
   understanding: { idle: 90000, total: 120000 },
 } as const;
 export const qwenEngine = "ollama/qwen35-4b/4310275f6cc7/local-review-1";
+// In-band so older paired clients display the source attribution too.
+export const extractPrefix = "Source extract · ";
 export const qwenEssenceEngine = qwenEngine + "/essence-2";
 export const betaPolicy = "personal-beta-1";
 export const betaEngine = "openai/" + betaModel + "/medium/" + betaPolicy;

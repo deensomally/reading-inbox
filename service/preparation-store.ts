@@ -9,6 +9,10 @@ import { qwenEngine } from "../shared/summary.ts";
 // model opt-in, hybrid outbox, cache keys, paid ledger or browser credentials.
 export function installPreparation(db: DatabaseSync) {
   db.exec(`
+    CREATE INDEX IF NOT EXISTS inbox_priority ON essence_jobs(owner, priority DESC, article_id);
+    CREATE TABLE IF NOT EXISTS continuous_failures (
+      article_id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+      change_seq INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS preparation_options (
       owner TEXT PRIMARY KEY, value TEXT NOT NULL, fresh_after INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS preparation_window (
@@ -88,3 +92,25 @@ export const stopped = Number.MAX_SAFE_INTEGER;
 export const attemptLimit = 4;
 export const leaseTime = 300000;
 export const preparationError = "Local preparation was interrupted.";
+
+// Finite on the wire for older paired clients. The worker uses no daily
+// cutoff in continuous mode. Keep the user's previous cap for switching back.
+export function remaining(options: PreparationOptions, spent: number) {
+  return options.continuous
+    ? Number.MAX_SAFE_INTEGER
+    : Math.max(0, options.minutes * 60000 - spent);
+}
+
+// Rank the actual inbox before filtering by job status. Publication time
+// falls back to receipt time in essence_jobs.priority, just as in the PWA.
+export function latestInbox(db: DatabaseSync) {
+  const archive = tableExists(db, "reading_fields")
+    ? `AND NOT EXISTS (
+    SELECT 1 FROM reading_fields r WHERE r.owner=j.owner AND r.article_id=j.article_id
+    AND r.field='archived' AND json_extract(r.payload,'$.value')=1)`
+    : "";
+  return `SELECT j.article_id, j.priority FROM essence_jobs j
+    JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
+    WHERE j.owner=? AND f.active=1 ${archive}
+    ORDER BY j.priority DESC,j.article_id LIMIT 100`;
+}

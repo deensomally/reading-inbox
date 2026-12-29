@@ -28,6 +28,12 @@ The starting target is 100 eligible unread editions, including existing Essences
 
 Use **Application settings → Default feed** to switch layouts independently of generation. Use **Essence preparation** to pause or change the limits. Use **Search and filter → Prepare** for manual batches in One feed.
 
+### Continuous preparation on home
+
+In **Menu → Essence preparation**, enable **Keep the latest 100 ready with no daily limit** and choose **Save preparation**. Confirm **No daily limit**. Keep automatic preparation running. This is independent of the scrolling buffer and the older-article schedule. The home service checks the newest 100 active inbox editions even after the browser closes. It skips archived stories and includes opened stories. The saved minute limit returns if you disable this option. Pause remains available.
+
+Check **Latest inbox** via **Refresh availability**. The count includes separately identified extracts. A rejected draft gets one simpler attempt with a fresh source check. For persistent verification failures or a source beyond the model context, the service can select a whole, labelled sentence directly from the permitted article. This can miss context. Read the linked passage for detail. Missing, restricted or unsuitable text can leave a headline without a reading. The PC must stay awake and signed in. The laptop stays on demand.
+
 ### Implementation and validation plan
 
 1. Reuse the React inbox, browser preferences and existing local Qwen scheduler. Keep the combined action behind an explicit choice on home. Save with the existing settings conflict check before changing the layout. No new service or storage schema is needed.

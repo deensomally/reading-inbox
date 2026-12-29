@@ -10,7 +10,13 @@ import {
 import { candidateLimit } from "../shared/preparation.ts";
 import type { Catalog } from "./catalog.ts";
 import { EssenceEditions, exclusion, otherRoute } from "./essence-edition.ts";
-import { attemptLimit, plan, stopped, used } from "./preparation-store.ts";
+import {
+  attemptLimit,
+  plan,
+  stopped,
+  used,
+  remaining,
+} from "./preparation-store.ts";
 import { FeedError } from "./types.ts";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -175,8 +181,10 @@ export class ManualBatches {
     const { enabled, options } = plan(db, owner);
     return {
       enabled,
-      automaticPaused: options.paused || (!options.fresh && !options.history),
-      remainingMs: Math.max(0, options.minutes * 60000 - used(db, this.now())),
+      automaticPaused:
+        options.paused ||
+        (!options.fresh && !options.history && !options.continuous),
+      remainingMs: remaining(options, used(db, this.now())),
       batch: this.progress(owner),
     };
   }
