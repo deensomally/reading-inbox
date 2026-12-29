@@ -18,7 +18,7 @@ The [desktop reader and Windows startup guide](docs/DESKTOP_READING.md) covers t
 
 The [Windows startup installer](docs/RELEASE_1_WINDOWS.md#choose-the-windows-startup-host) supports Windows PowerShell 5.1 and the stable Microsoft-signed PowerShell 7 installation under normal account policy.
 
-On the paired home PC, choose [**Menu → Essence preparation → Use one feed and start preparation**](docs/DESKTOP_READING.md#one-feed-on-the-home-pc) once. Bookmark the local inbox. It shows every headline, fills in verified Essences and loads more as you scroll. New arrivals get priority. The reading buffer targets 100 eligible unread articles and adds up to 25 at a time within your existing time limits.
+On the paired home PC, choose [**Menu → Essence preparation → Use one feed and start preparation**](docs/DESKTOP_READING.md#one-feed-on-the-home-pc) once. Bookmark the local inbox. It opens with the latest headlines and Essences, groups later arrivals under one floating button and loads more as you scroll. Open a headline to reach Original inside the reader. New arrivals get priority. The reading buffer targets 100 eligible unread articles and adds up to 25 at a time within your existing time limits. Continuous mode has no daily limit.
 
 For the same list on the laptop and Pixel, choose [**Application settings → Default feed → One feed**](docs/DESKTOP_READING.md#one-feed-on-paired-readers) once in each paired browser. Local and Remote keep separate choices. Home handles automatic preparation.
 

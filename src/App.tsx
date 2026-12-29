@@ -17,6 +17,8 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useFeedUpdates } from "./data/feed-updates";
+
 import { useEssenceFilter, useDemoEssences } from "./data/inbox-essences";
 import { publisherPassagesOnly } from "./data/verbatim";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -56,6 +58,7 @@ import { connections, BrowserSession, type Pairing } from "./data/connection";
 import { Subscriptions, useCollector } from "./components/Subscriptions";
 import { LibraryContext } from "./data/library-context";
 import {
+  acrossLibrary,
   defaults,
   filtered,
   resultPage,
@@ -298,13 +301,30 @@ function Workspace({
   );
   const showFeed = !id || !narrow;
   const beside = live && !!id && !narrow;
-  const catalog = useEssenceFilter(
+  const single =
+    !!feeds?.paired && defaultFeed === "single" && !publisherPassagesOnly;
+  const mainInbox =
+    collection === "Inbox" &&
+    !acrossLibrary(options) &&
+    !options.grouped &&
+    options.sort === defaults.sort;
+  const [indexed, setIndexed] = useState(false);
+  const indexReady = useCallback(() => setIndexed(true), []);
+  const offlineHere = offline && !feeds?.collector.onLaptop;
+  const received = useEssenceFilter(
     library,
     feeds?.collector.session,
     rawCatalog,
-    live && !publisherPassagesOnly && !!options.essence,
-    !showFeed || (offline && !feeds?.collector.onLaptop),
+    live && !publisherPassagesOnly && (!!options.essence || single),
+    offlineHere || (single ? !feeds?.collector.opened : !showFeed),
     !!feeds?.personalBeta,
+    single ? indexReady : undefined,
+  );
+  const { catalog, updates, opening } = useFeedUpdates(
+    received,
+    single,
+    mainInbox,
+    !!offlineHere || indexed,
   );
   useEffect(() => {
     if (catalog?.needsIndex.size)
@@ -737,7 +757,7 @@ function Workspace({
               const link =
                 e.target instanceof Element
                   ? e.target.closest<HTMLAnchorElement>(
-                      "a.row-link,a.quick-original,a.entry-original",
+                      "a.row-link,a.quick-original",
                     )
                   : null;
               if (!link) return;
@@ -752,7 +772,8 @@ function Workspace({
               <ReadingFeed
                 key={collection}
                 selected={id}
-                wide={!narrow}
+                updates={updates}
+                opening={opening}
                 feeds={feeds}
                 defaultFeed={defaultFeed}
                 changeFeed={(value) => {

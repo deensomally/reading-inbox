@@ -46,7 +46,9 @@ test("selected inbox description is labelled online and offline without storing 
     site.rollover();
     site.publisher.routes.set("/journal", delivery);
     await site.backend().poller.refresh("local", request.feed);
-    await expect.poll(() => model.calls).toEqual(["essence", "review"]);
+    await expect
+      .poll(() => model.calls)
+      .toEqual(["essence", "review", "review"]);
     await pairPage(page, site, "default");
     const row = page.locator(".inbox-essence");
     await expect(row).toContainText("From feed description");
@@ -63,7 +65,7 @@ test("selected inbox description is labelled online and offline without storing 
     await expect(page.locator("body")).not.toContainText(
       "Wind could have affected the readings",
     );
-    expect(model.calls).toHaveLength(2);
+    expect(model.calls).toHaveLength(3);
   } finally {
     await site.close();
   }

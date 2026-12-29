@@ -20,10 +20,14 @@ test("Original opens beside a usable inbox, switches in place and closes in one 
     const selected = page.locator('.row-link[aria-current="true"]');
     const list = page.locator(".list-scroll");
     const desk = page.getByRole("region", { name: "Reading desk" });
-    const original = page.locator(".entry-original");
+    const original = async (i: number) => {
+      await entries.nth(i).locator(".entry-actions").click();
+      await page.getByRole("link", { name: /Read original of/ }).press("Enter");
+    };
+    await expect(page.locator(".entry-original")).toHaveCount(0);
     await expect(entries).toHaveCount(8);
     await expect(desk).toHaveCount(0);
-    await original.first().press("Enter");
+    await original(0);
     await expect(desk.locator(".original-body")).toContainText("count swifts");
     await expect(selected).toContainText("uncovers a river");
     await expect(desk.locator("h1")).toBeFocused();
@@ -40,7 +44,7 @@ test("Original opens beside a usable inbox, switches in place and closes in one 
       .poll(() => paper.evaluate((el) => el.scrollTop))
       .toBeGreaterThan(0);
     expect(await list.evaluate((el) => el.scrollTop)).toBe(top);
-    await original.nth(1).click();
+    await original(1);
     await expect(selected).toContainText("same book");
     await expect(desk.locator("h1")).toHaveText(
       "The case for reading the same book twice",
@@ -83,7 +87,8 @@ test("search, an excerpt, offline reload and a phone resize preserve the reading
     const search = page.getByRole("searchbox");
     await search.fill("sleep");
     await expect(page.locator(".feed-entry")).toHaveCount(1);
-    await page.locator(".entry-original").click();
+    await page.locator(".entry-actions").click();
+    await page.getByRole("link", { name: /Read original of/ }).click();
     await expect(page.locator(".paper h1")).toContainText("sleep");
     await expect(page.locator(".paper")).toContainText(/excerpt|preview/i);
     await expect(search).toHaveValue("sleep");

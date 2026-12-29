@@ -73,30 +73,49 @@
   padding: clamp(1.4rem, 5cqi, 3.5rem);
   max-width: 51rem;
 }
-.feed-entry .row-top:has(.entry-original) {
-  align-items: center;
+.feed-updates {
+  position: absolute;
+  top: calc(var(--feed-inset, 3.45rem) + 0.5rem);
+  inset-inline: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 1;
+  pointer-events: none;
+  transition: top 0.17s ease-out;
 }
-.feed-entry .entry-original {
+.feed-screen[data-away] .feed-updates {
+  top: calc(env(safe-area-inset-top) + 0.5rem);
+}
+.feed-updates button {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  margin-inline-start: auto;
-  padding-block: 0.45rem;
-  margin-block: -0.45rem;
-  flex: none;
-  text-decoration: none;
+  justify-content: center;
+  gap: 0.35rem;
+  pointer-events: auto;
+  color: var(--on-accent);
+  background: var(--accent);
+  padding: 0.55rem 1rem;
+  border-radius: 99rem;
+  box-shadow: 0 0.2rem 0.8rem #0002;
   font:
-    500 0.8rem/1.35 "DM Sans",
+    600 0.875rem/1.35 "DM Sans",
     sans-serif;
-  color: var(--accent);
+  min-height: 2.65rem;
+  max-width: calc(100% - 1.5rem);
+  text-wrap: balance;
 }
-.entry-original svg {
-  width: 1rem;
-  height: 1rem;
+.feed-updates button:hover {
+  filter: brightness(1.08);
 }
-.entry-original:is(:hover, :focus-visible) {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.feed-updates svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .feed-updates {
+    transition: none;
+  }
 }
 @media (forced-colors: active) {
   .split .feed-entry:has(.row-link[aria-current]) {

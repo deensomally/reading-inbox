@@ -188,7 +188,9 @@ export function PreparationSettings({
                 Show every headline in this browser and load more as you scroll.
                 Prepare Essences locally for new and revised articles. Start
                 with up to 100 eligible unread articles, then 25 more at a time.
-                Keep your daily limit and scheduled hours.
+                {o.continuous
+                  ? "Continuous preparation has no daily limit."
+                  : "Keep your daily limit and scheduled hours."}
               </p>
               <button
                 type="button"
@@ -248,7 +250,7 @@ export function PreparationSettings({
             <>
               <section className="prep-time">
                 <h3>Background time today</h3>
-                {stats.options.continuous ? (
+                {o.continuous ? (
                   <p>{duration(stats.spentMs)} used · No daily limit</p>
                 ) : (
                   <>
@@ -264,7 +266,7 @@ export function PreparationSettings({
                   </>
                 )}
                 <p>
-                  {!stats.options.continuous && "Resets at 00:00 UTC. "}
+                  {!o.continuous && "Resets at 00:00 UTC. "}
                   {stats.queued > 0 &&
                     (stats.estimatedMs === undefined
                       ? "An estimate appears after five timed source reviews."

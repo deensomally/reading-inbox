@@ -344,7 +344,7 @@ export class LocalQwen {
         signal,
       };
       return recover
-        ? continuousEssence(a, session, check.admit)
+        ? continuousEssence(a, session, check)
         : localReading(a, depth, session);
     };
     const promise = Promise.race([cancellation.promise, generate()])

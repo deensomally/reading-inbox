@@ -102,6 +102,7 @@ export function useEssenceFilter(
   enabled: boolean,
   offline: boolean,
   personal: boolean,
+  onIndexed?: () => void,
 ) {
   const pointers = useLiveQuery(async () => {
     if (!enabled) return;
@@ -142,18 +143,16 @@ export function useEssenceFilter(
     if (!sources || !session || offline) return;
     const { ids, editions } = sources;
     const prior = cursor.current;
-    let since =
-      prior &&
-      prior.session === session &&
-      prior.editions.size === editions.size
-        ? prior.value
-        : "";
+    let since = prior?.session === session ? prior.value : "";
+    // The service may have indexed a summary before the browser received
+    // its article. Get just those newly mapped editions, then resume deltas.
+    const changed: string[] = [];
     if (since)
-      for (const [id, key] of editions)
-        if (prior?.editions.get(id) !== key) {
-          since = "";
-          break;
-        }
+      for (const [source, local] of ids) {
+        if (prior?.editions.get(local) !== editions.get(local))
+          changed.push(source);
+      }
+    if (changed.length > 64) since = "";
     let cancel = false;
     let timer: ReturnType<typeof setTimeout>;
     let fetching = false,
@@ -170,7 +169,23 @@ export function useEssenceFilter(
       fetching = true;
       let current = true;
       try {
-        if (document.visibilityState !== "visible") return;
+        if (document.hidden && !onIndexed) return;
+        if (since && changed.length) {
+          const { value, snapshot } = await readingRequest<Delivered[]>(
+            library,
+            session!,
+            "inbox-essences",
+            { ids: changed },
+          );
+          if (cancel) return;
+          current = await receive(
+            library,
+            value.map((item) => ({ ...item, snapshot })),
+            ids,
+          );
+          if (!current || cancel) return;
+          changed.length = 0;
+        }
         let after = "",
           high = "";
         const buffer: Received[] = [];
@@ -210,24 +225,38 @@ export function useEssenceFilter(
         /* Offline or a service being upgraded. Keep the local filter usable. */
       } finally {
         fetching = false;
+        if (!cancel && current) onIndexed?.();
         if (!cancel)
           timer = setTimeout(
             refresh,
-            again ? 0 : !current ? 400 : since ? 8000 : 60000,
+            again
+              ? 0
+              : document.hidden
+                ? 60000
+                : !current
+                  ? 400
+                  : since
+                    ? 8000
+                    : 60000,
           );
         again = false;
       }
     }
     timer = setTimeout(refresh, 120);
+    const resume = () => {
+      if (!document.hidden) ready();
+    };
+    document.addEventListener("visibilitychange", resume);
     window.addEventListener("essenceavailable", ready);
     window.addEventListener("online", ready);
     return () => {
+      document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("essenceavailable", ready);
       window.removeEventListener("online", ready);
       cancel = true;
       clearTimeout(timer);
     };
-  }, [sources, offline, session, library]);
+  }, [sources, offline, session, library, onIndexed]);
   return useMemo(() => {
     if (!enabled || !catalog) return catalog;
     const acceptedEssences = new Map<string, StageSummary>();
