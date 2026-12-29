@@ -33,7 +33,10 @@ export function permittedLocally(a: Edition) {
   );
 }
 
-export function exclusion(a: Edition): Exclusion | undefined {
+export function exclusion(
+  a: Edition,
+  continuous = false,
+): Exclusion | undefined {
   if (a.withdrawn) return "withdrawn";
   if (!readableEdition(a) || !a.paragraphs?.length) {
     if (
@@ -56,6 +59,7 @@ export function exclusion(a: Edition): Exclusion | undefined {
     return "missing";
   }
   if (!permittedLocally(a)) return "permission";
+  if (continuous) return;
   if (!fitsEssence(a)) return "length";
   if (!depthEvidence(a, "essence").admit) return "evidence";
 }

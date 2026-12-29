@@ -65,5 +65,5 @@ export interface PreparationStatus extends Availability {
   remainingMs: number;
   estimatedMs?: number;
   samples: number;
-  latest?: { total: number; ready: number; extracts: number };
+  latest?: { total: number; ready: number; unverified: number };
 }

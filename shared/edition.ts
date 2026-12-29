@@ -1,5 +1,7 @@
 import {
   betaEngine,
+  qwenEssenceEngine,
+  extractPrefix,
   type Coverage,
   type Depth,
   type StageSummary,
@@ -85,6 +87,12 @@ export function displayableSummary(
     (depth === "understanding" && s.engine === betaEngine
       ? s.paragraphs.length >= 1 && s.paragraphs.length <= 3
       : s.paragraphs.length === (depth === "understanding" ? 3 : 1)) &&
+    !(
+      depth === "essence" &&
+      s.engine === qwenEssenceEngine &&
+      typeof s.paragraphs[0] === "string" &&
+      s.paragraphs[0].startsWith(extractPrefix)
+    ) &&
     Array.isArray(s.evidence) &&
     s.evidence.length === s.paragraphs.length &&
     s.evidence.every(

@@ -1,4 +1,3 @@
-import { extractPrefix } from "../shared/summary.ts";
 import { originUpgrade } from "./arrival-upgrade.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { setImmediate as yieldToReader } from "node:timers/promises";
@@ -117,7 +116,7 @@ export async function essenceInventory(
         "SELECT 1 FROM continuous_failures WHERE article_id=? AND change_seq=?",
       )
     : undefined;
-  if (!laptop) status.latest = { total: latest.size, ready: 0, extracts: 0 };
+  if (!laptop) status.latest = { total: latest.size, ready: 0, unverified: 0 };
   const upgrade = originUpgrade(db);
   const entries = db
     .prepare(
@@ -165,8 +164,7 @@ export async function essenceInventory(
     const accepted = !!saved;
     if (saved && latest.has(id) && status.latest) {
       status.latest.ready++;
-      if (saved.paragraphs[0].startsWith(extractPrefix))
-        status.latest.extracts++;
+      if (saved.advisory) status.latest.unverified++;
     }
     const keepReady = !!options.continuous && latest.has(id);
     const unavailable =

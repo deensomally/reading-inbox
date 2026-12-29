@@ -1,3 +1,4 @@
+import { qwenEssenceEngine } from "../../shared/summary";
 import {
   memo,
   useEffect,
@@ -151,7 +152,14 @@ export const FeedEntry = memo(function FeedEntry({
               {essence.engine.startsWith("simulation/") && (
                 <small>Simulated · </small>
               )}
-              {essence.advisory && <small>Uncertain source review · </small>}
+              {essence.advisory && (
+                <small>
+                  {essence.engine === qwenEssenceEngine
+                    ? "Unverified"
+                    : "Uncertain source review"}{" "}
+                  ·{" "}
+                </small>
+              )}
               {showScope && (
                 <small>
                   {essence.coverage === "excerpt" && !a.subscriberOnly

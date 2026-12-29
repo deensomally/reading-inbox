@@ -3,13 +3,18 @@ import {
   preparationDefaults,
   type PreparationOptions,
 } from "../shared/preparation.ts";
-import { qwenEngine } from "../shared/summary.ts";
+import {
+  qwenEngine,
+  qwenEssenceEngine,
+  extractPrefix,
+} from "../shared/summary.ts";
 
 // Additive and local, like reading_fields. No changes to the delivery journal,
 // model opt-in, hybrid outbox, cache keys, paid ledger or browser credentials.
 export function installPreparation(db: DatabaseSync) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS inbox_priority ON essence_jobs(owner, priority DESC, article_id);
+    CREATE TABLE IF NOT EXISTS preparation_migrations (name TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS continuous_failures (
       article_id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
       change_seq INTEGER NOT NULL);
@@ -40,6 +45,26 @@ export function installPreparation(db: DatabaseSync) {
       DELETE FROM preparation_window WHERE article_id=NEW.article_id AND change_seq != NEW.change_seq;
     END;
   `);
+  // A PR 32 quote may occupy the current key. Release only its job here.
+  // The original remains available until a generated result replaces it.
+  const upgraded = db
+    .prepare(
+      "INSERT OR IGNORE INTO preparation_migrations(name) VALUES('generated-essence-v1')",
+    )
+    .run();
+  if (upgraded.changes) {
+    db.prepare(
+      `UPDATE essence_jobs SET preview=NULL,attempts=0,due=0,reason=NULL
+      WHERE lease IS NULL AND preview IS NOT NULL AND json_valid(preview)
+      AND json_extract(preview,'$.engine')=? AND json_extract(preview,'$.depth')='essence'
+      AND instr(json_extract(preview,'$.paragraphs[0]'),?)=1`,
+    ).run(qwenEssenceEngine, extractPrefix);
+    // Let the latest-100 scheduler retry last release's stopped editions
+    // once. A failed new attempt remains stopped across restarts.
+    db.exec(`DELETE FROM continuous_failures WHERE article_id IN (
+       SELECT article_id FROM essence_jobs WHERE reason IN
+       ('unsupported_claim','invalid_summary','invalid_review','source_limit','insufficient_evidence'))`);
+  }
 }
 
 export function tableExists(db: DatabaseSync, table: string) {

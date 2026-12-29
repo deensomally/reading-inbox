@@ -1,3 +1,4 @@
+import { qwenEssenceEngine } from "../../shared/summary";
 import { memo } from "react";
 import { Archive, Bookmark, BookOpen } from "lucide-react";
 import { dateLabel, status, type Collection } from "../data/model";
@@ -39,7 +40,14 @@ export const InboxRow = memo(function InboxRow({
         {essence && (
           <p className="inbox-essence">
             <small>Essence · </small>
-            {essence.advisory && <small>Uncertain source review · </small>}
+            {essence.advisory && (
+              <small>
+                {essence.engine === qwenEssenceEngine
+                  ? "Unverified"
+                  : "Uncertain source review"}{" "}
+                ·{" "}
+              </small>
+            )}
             {label && <small>{label} · </small>}
             {essence.paragraphs[0]}
           </p>

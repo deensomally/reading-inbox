@@ -178,7 +178,7 @@ export function PreparationSettings({
           {stats.latest && (
             <p>
               Latest inbox · {stats.latest.ready} of {stats.latest.total} ready,
-              including {stats.latest.extracts} source extracts.
+              including {stats.latest.unverified ?? 0} unverified.
             </p>
           )}
           {home && stats.enabled && onOneFeed && !configured && (
@@ -385,9 +385,9 @@ export function PreparationSettings({
                   </label>
                   <p>
                     Use the home PC even with the browser closed. Include opened
-                    articles at any hour. If a checked Essence fails, try a
-                    simpler one, then a labelled source extract where possible.
-                    This can increase power use.
+                    articles at any hour. Show generated Essences even if Qwen
+                    cannot verify every claim. These are marked unverified. This
+                    can increase power use.
                   </p>
                   {!o.continuous && (
                     <>

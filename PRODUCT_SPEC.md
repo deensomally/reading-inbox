@@ -24,7 +24,7 @@ Offer one chronological feed on home, laptop Local, laptop Remote and Pixel. Eac
 
 ## Continuous home preparation
 
-The owner can enable continuous local Essence preparation. This removes the background time limit and keeps the newest 100 active, unarchived inbox editions in scope even after the browser closes. Include opened items. Preserve the pause, explicit requests, fresh deliveries and separate scrolling window. On verification failure try a simpler independently checked sentence, then a clearly labelled exact source extract if possible. Keep material with no usable permitted source headline-only. Report current coverage, including the number of extracts.
+The owner can enable continuous local Essence preparation. This removes the background time limit and keeps the newest 100 active, unarchived inbox editions in scope even after the browser closes. Include opened items. Preserve the pause, explicit requests, fresh deliveries and separate scrolling window. In continuous mode the home service keeps generated Essences when Qwen cannot verify a claim or citation. Label them unverified. Retry malformed output with a simpler prompt. For long articles, ask Qwen for a qualified Essence from a bounded selection of passages. Never substitute a source extract. Report how many of the newest 100 are ready and how many are unverified. Keep material with no usable permitted source headline-only.
 
 ## Version 1.0 · Everyday reading
 

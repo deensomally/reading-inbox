@@ -1740,7 +1740,7 @@ it("maintains the latest 100 across restarts without a browser, beyond the daily
   expect((await inspect()).status.latest).toEqual({
     total: 100,
     ready: 100,
-    extracts: 0,
+    unverified: 0,
   });
   expect(second.calls).toHaveLength(198);
   for (const index of [0, 101])
@@ -1766,7 +1766,7 @@ it("maintains the latest 100 across restarts without a browser, beyond the daily
   second.prep.configure(owner, history);
   expect(second.prep.hint(owner).active).toBe(false);
 });
-it("revisits previously withheld editions, checks a narrower proposal and shares only a labelled source sentence after two refusals", async () => {
+it("keeps the generated Essence with an advisory when the reviewer rejects the claim", async () => {
   const [e] = deliver(1);
   const w = work();
   w.enable();
@@ -1783,7 +1783,7 @@ it("revisits previously withheld editions, checks a narrower proposal and shares
   };
   w.prep.configure(owner, { ...history, continuous: true });
   await run(w.queue, 4);
-  expect(w.calls).toEqual(["essence", "review", "essence", "review"]);
+  expect(w.calls).toEqual(["essence", "review"]);
   const saved = await w.ai.request(
     owner,
     e.id,
@@ -1792,13 +1792,12 @@ it("revisits previously withheld editions, checks a narrower proposal and shares
     false,
     "cached",
   );
-  expect(saved.paragraphs).toEqual([
-    "Source extract · “" + source[saved.evidence[0][0] - 1] + "”",
-  ]);
-  expect((await inspect()).status.latest?.extracts).toBe(1);
+  expect(saved.paragraphs).toEqual([w.data.point.text]);
+  expect(saved.advisory).toBe(true);
+  expect((await inspect()).status.latest?.unverified).toBe(1);
   expect(w.queue.previews(owner, [e.id])[0].summary).toEqual(saved);
 });
-it("recovers a supported second proposal and never bypasses local permissions", async () => {
+it("keeps the generated draft on malformed review and still enforces local permissions", async () => {
   const [e] = deliver(1);
   const fx = localFixture();
   let answers = 0;
@@ -1811,7 +1810,8 @@ it("recovers a supported second proposal and never bypasses local permissions", 
   w.enable();
   w.prep.configure(owner, { ...history, continuous: true });
   await w.queue.tick();
-  expect(fx.calls).toEqual(["essence", "review", "essence", "review"]);
+  expect(fx.calls).toEqual(["essence", "review"]);
+  expect(w.queue.previews(owner, [e.id])[0].summary.advisory).toBe(true);
   expect(w.queue.previews(owner, [e.id])[0].summary.paragraphs[0]).toBe(
     fx.data.point.text,
   );
@@ -1819,7 +1819,7 @@ it("recovers a supported second proposal and never bypasses local permissions", 
   const [blocked] = deliver(1, 22, source, "No AI inference");
   await run(w.queue, 4);
   expect(w.queue.previews(owner, [blocked.id])).toEqual([]);
-  expect(fx.calls).toHaveLength(4);
+  expect(fx.calls).toHaveLength(2);
 });
 it("keeps retrying recoverable local outages with backoff and preserves the cap when switched off", async () => {
   const [e] = deliver(1);
@@ -1843,7 +1843,7 @@ it("keeps retrying recoverable local outages with backoff and preserves the cap 
   w.prep.configure(owner, history);
   expect((await inspect()).status.remainingMs).toBe(1800000);
 });
-it("extracts a whole sentence from oversized text without sending it to the model", async () => {
+it("generates a paraphrase from selected passages of oversized editions with original references", async () => {
   const [e] = deliver(
     1,
     0,
@@ -1860,6 +1860,111 @@ it("extracts a whole sentence from oversized text without sending it to the mode
   w.prep.configure(owner, { ...history, continuous: true });
   await run(w.queue, 3);
   const line = w.queue.previews(owner, [e.id])[0]?.summary;
-  expect(line?.paragraphs[0]).toMatch(/^Source extract · “The inlet survey/);
-  expect(w.calls).toHaveLength(0);
+  expect(line?.paragraphs).toEqual([w.data.point.text]);
+  expect(line).toMatchObject({
+    advisory: true,
+    sampled: true,
+    evidence: [[1, 14]],
+  });
+  expect(w.calls).toEqual(["essence"]);
+});
+
+it("replaces PR 32 extracts, reopens old failures once and preserves generated results after restart", async () => {
+  const [old, blocked, kept] = deliver(3);
+  const w = work();
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  const valid = await w.ai.request(owner, kept.id, kept.revision, "essence");
+  const stale = await w.ai.request(owner, old.id, old.revision, "essence");
+  const quote = JSON.stringify({
+    ...stale,
+    paragraphs: ["Source extract · “" + source[0] + "”"],
+  });
+  db.db
+    .prepare("UPDATE ai_cache SET result=? WHERE article_id=?")
+    .run(quote, old.id);
+  db.db
+    .prepare("UPDATE essence_jobs SET preview=? WHERE article_id=?")
+    .run(quote, old.id);
+  db.db
+    .prepare(
+      "UPDATE essence_jobs SET due=?,reason='unsupported_claim' WHERE article_id=?",
+    )
+    .run(stopped, blocked.id);
+  db.db
+    .prepare(
+      "INSERT INTO continuous_failures SELECT article_id,change_seq FROM essence_jobs WHERE article_id=?",
+    )
+    .run(blocked.id);
+  db.db.exec("DROP TABLE preparation_migrations");
+  const settings = db.db.prepare("SELECT * FROM settings ORDER BY rowid").all();
+  restart();
+  const next = work();
+  expect(db.db.prepare("SELECT * FROM settings ORDER BY rowid").all()).toEqual(
+    settings,
+  );
+  next.data.review = { overall: "uncertain" };
+  expect(next.queue.previews(owner, [old.id])).toEqual([]);
+  await run(next.queue, 6);
+  expect(next.calls).toEqual(["essence", "review", "essence", "review"]);
+  expect((await inspect()).status.latest).toEqual({
+    total: 3,
+    ready: 3,
+    unverified: 2,
+  });
+  expect(next.queue.previews(owner, [kept.id])[0].summary).toEqual(valid);
+  restart();
+  const last = work();
+  await run(last.queue, 4);
+  expect(last.calls).toEqual([]);
+  expect(last.queue.previews(owner, [old.id])[0].summary.paragraphs).toEqual([
+    next.data.point.text,
+  ]);
+});
+it("retries a copied sentence with a simpler prompt and never publishes a verbatim fallback", async () => {
+  const [e] = deliver(1);
+  const fx = localFixture();
+  const original = fx.data.point.text;
+  fx.data.point.text = source[0];
+  const w = work(async (...args) => {
+    const res = await fx.transport(...args);
+    if (fx.calls.length) fx.data.point.text = original;
+    return res;
+  });
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  await w.queue.tick();
+  expect(fx.calls).toEqual(["essence", "essence"]);
+  expect(w.queue.previews(owner, [e.id])[0].summary).toMatchObject({
+    paragraphs: [original],
+    advisory: true,
+  });
+});
+it("does not turn bad passage IDs into genuine citations or retry forever", async () => {
+  const [e] = deliver(1);
+  const w = work();
+  w.data.point.via = [999];
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  await run(w.queue, 4);
+  expect(w.calls).toEqual(["essence", "essence"]);
+  expect(w.queue.previews(owner, [e.id])).toEqual([]);
+  restart();
+  const next = work();
+  await run(next.queue, 3);
+  expect(next.calls).toEqual([]);
+});
+it("keeps a draft when the review transport fails", async () => {
+  const [e] = deliver(1);
+  const fx = localFixture();
+  const w = work(async (...args) =>
+    fx.calls.length ? new Response("", { status: 503 }) : fx.transport(...args),
+  );
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  await w.queue.tick();
+  expect(w.queue.previews(owner, [e.id])[0].summary).toMatchObject({
+    paragraphs: [fx.data.point.text],
+    advisory: true,
+  });
 });

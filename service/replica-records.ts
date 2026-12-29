@@ -769,7 +769,13 @@ export class Records extends Journal {
         const old = this.db
           .prepare("SELECT result FROM ai_cache WHERE key=?")
           .get(key);
-        if (old && old.result !== json) {
+        // A retired source extract can share the generated reading's key.
+        // It cannot win a conflict or count as an alternate on either host.
+        if (
+          old &&
+          old.result !== json &&
+          cacheable(JSON.parse(String(old.result)), a, a.revision)
+        ) {
           // Keep a distinct accepted offline result locally. The home copy
           // wins for display, and a later source change invalidates both.
           this.db
