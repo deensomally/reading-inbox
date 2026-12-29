@@ -392,3 +392,47 @@ it.each(["independent", "no ai", "paywall", "storage", "copy"])(
     }
   },
 );
+
+it("a 204 on an empty list neither reads mail nor blocks a later newsletter", async () => {
+  const { db, ai, mail, prep, model, service } = await setup();
+  let empty = true;
+  const transport: typeof fetch = async (input, init) => {
+    const r = await mail.transport(input, init);
+    if (empty && new URL(String(input)).pathname.endsWith("/messages"))
+      return new Response(null, { status: 204 });
+    return r;
+  };
+  const worker = new GmailWorker(db, owner, ai, mail.store, transport);
+  try {
+    await prep.work();
+    await worker.scan();
+    expect(mail.calls).toEqual(["token", "labels", "list"]);
+    expect(model.calls).toEqual([]);
+    expect(db.db.prepare("SELECT count(*) n FROM ai_cache").get()?.n).toBe(0);
+    empty = false;
+    await worker.scan();
+    await worker.scan();
+    expect(model.calls).toEqual(["essence", "review", "review"]);
+    expect(db.db.prepare("SELECT count(*) n FROM ai_cache").get()?.n).toBe(1);
+    expect(db.db.prepare("SELECT count(*) n FROM articles").get()?.n).toBe(1);
+  } finally {
+    await worker.stop();
+    await service.app.close();
+  }
+});
+
+it("a missing label response or rejected list is still an error", async () => {
+  const mail = mailFixture();
+  const signal = AbortSignal.timeout(5000);
+  const empty = new Response(null, { status: 204 });
+  await expect(
+    gmail("test-access", signal, async () => empty).selected(mail.label.id),
+  ).rejects.toThrow();
+  const rejected: typeof fetch = async (input, init) =>
+    new URL(String(input)).pathname.endsWith("/messages")
+      ? new Response(null, { status: 403 })
+      : mail.transport(input, init);
+  await expect(
+    gmail("test-access", signal, rejected).selected(mail.label.id),
+  ).rejects.toThrow();
+});
