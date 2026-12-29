@@ -4,3 +4,7 @@ playwright-report/
 test-results/
 coverage/
 *.tsbuildinfo
+
+# Desktop OAuth downloads and Windows protected authorisation
+client_secret*.json
+*.dpapi

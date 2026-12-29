@@ -119,6 +119,7 @@ export function articleListItem({
   withdrawn,
   topics,
   coverage,
+  reason,
   subscriberOnly,
   descriptionOnly,
 }: Article): ArticleListItem {
@@ -139,6 +140,23 @@ export function articleListItem({
           editionCoverage: coverage,
           passageRevision: bodyHash,
           subscriberOnly,
+        }
+      : {}),
+    // A newsletter preview has no original passages or on-demand rights.
+    ...(library &&
+    ((coverage === "missing" &&
+      reason === "The feed supplied no readable body.") ||
+      reason === "The publisher requested no storage.") &&
+    !withdrawn &&
+    !subscriberOnly &&
+    !permissions.display &&
+    !permissions.retain
+      ? {
+          descriptionOnly: true as const,
+          summarySource: sourceKey,
+          summaryRevision: bodyHash,
+          editionCoverage:
+            coverage === "missing" ? ("excerpt" as const) : coverage,
         }
       : {}),
     ...(library &&
