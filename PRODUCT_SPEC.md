@@ -139,7 +139,7 @@ Prefer automatic tracking of depth reached and a deliberate Archive action. Offe
 
 ### 3.2 Paid and subscriber-only material
 - Must respect authorised access. Do not bypass paywalls or access controls.
-- An eventual email-newsletter import path is possible for complete emails that subscribed users legitimately receive. Research authentication, supported email providers, privacy and consent before implementing.
+- The optional [Gmail fallback](docs/GMAIL.md) uses only owner-labelled, permitted newsletters to fill a missing Essence on an existing article in the latest 100. Keep consent on the home PC, use local Qwen, preserve publisher restrictions, retain no email bodies and distinguish the result in the feed. No general email import.
 - Paid Substack integration is not required for initial public-feed MVP; document gaps and options.
 
 ### 3.3 Comments and API reliability

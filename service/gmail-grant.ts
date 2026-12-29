@@ -1,0 +1,106 @@
+import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { digest } from "./types.ts";
+import type { Grant } from "./gmail-api.ts";
+
+// Outside the database, release, browser profile and ordinary library backups.
+// Binding to the home identity AND directory keeps staging copies disconnected.
+export function grantStore(directory: string, installation: string) {
+  const local = process.env.LOCALAPPDATA;
+  if (process.platform !== "win32" || !local || !process.env.SystemRoot) return;
+  const folder = join(local, "Reading Box", "private-gmail");
+  const binding = digest(JSON.stringify([directory, installation]));
+  const file = join(folder, binding + ".dpapi");
+  const shell = join(
+    process.env.SystemRoot,
+    "System32",
+    "WindowsPowerShell",
+    "v1.0",
+    "powershell.exe",
+  );
+  const run = (action: string, input: string) =>
+    new Promise<string>((resolve, reject) => {
+      const child = spawn(
+        shell,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "$ErrorActionPreference='Stop'; $v=[Console]::In.ReadToEnd(); " +
+            action,
+        ],
+        {
+          cwd: dirname(shell),
+          windowsHide: true,
+          timeout: 20000,
+          stdio: ["pipe", "pipe", "ignore"],
+        },
+      );
+      const fail = () => reject(Error("Windows credential operation failed"));
+      let out = "";
+      child.stdout.on("data", (data) => {
+        out += data;
+      });
+      child.on("error", fail);
+      child.stdin.on("error", fail);
+      child.on("close", (code) => (code === 0 ? resolve(out.trim()) : fail()));
+      child.stdin.end(input);
+    });
+  const protect = (method: "Protect" | "Unprotect", bytes: Buffer) =>
+    run(
+      "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String($v); " +
+        "$x=[Security.Cryptography.ProtectedData]::" +
+        method +
+        "($b,[Text.Encoding]::ASCII.GetBytes('" +
+        binding +
+        "'),'CurrentUser'); [Console]::Write([Convert]::ToBase64String($x))",
+      bytes.toString("base64"),
+    );
+  const current = () =>
+    existsSync(file) ? digest(readFileSync(file, "utf8")) : "";
+  return {
+    current,
+    async open(url: string) {
+      if (!url.startsWith("https://accounts.google.com/o/oauth2/v2/auth?"))
+        throw Error();
+      await run("Start-Process -FilePath $v", url);
+    },
+    async save(grant: Grant) {
+      const json = Buffer.from(JSON.stringify(grant));
+      const blob = await protect("Protect", json);
+      if (
+        !blob ||
+        (await protect("Unprotect", Buffer.from(blob, "base64"))) !==
+          json.toString("base64")
+      )
+        throw Error();
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
+      writeFileSync(file, blob, { mode: 0o600, flag: "wx" });
+    },
+    async load() {
+      const blob = readFileSync(file, "utf8");
+      const decoded = await protect("Unprotect", Buffer.from(blob, "base64"));
+      const grant = JSON.parse(
+        Buffer.from(decoded, "base64").toString(),
+      ) as Grant;
+      if (
+        !grant.label ||
+        !grant.client_id ||
+        !grant.client_secret ||
+        !grant.refresh_token
+      )
+        throw Error();
+      return grant;
+    },
+    disconnect() {
+      if (existsSync(file)) unlinkSync(file);
+    },
+  };
+}

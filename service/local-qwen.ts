@@ -61,6 +61,33 @@ export class LocalQwen {
   get availableForBackground() {
     return this.pending.size === 0;
   }
+  // Reserve the same single background slot as RSS. Foreground requests,
+  // settings changes and service shutdown can interrupt this task too.
+  async newsletter(
+    owner: string,
+    shutdown: AbortSignal,
+    work: (
+      signal: AbortSignal,
+      transport?: typeof fetch,
+    ) => Promise<StageSummary>,
+  ) {
+    if (!this.availableForBackground)
+      throw new FeedError("busy", "Local Qwen is busy.");
+    const abort = new AbortController(),
+      key = randomUUID();
+    const signal = AbortSignal.any([
+      abort.signal,
+      shutdown,
+      AbortSignal.timeout(180000),
+    ]);
+    const promise = Promise.resolve()
+      .then(() => work(signal, this.transport))
+      .finally(() => {
+        this.pending.delete(key);
+      });
+    this.pending.set(key, { owner, background: true, abort, promise });
+    return promise;
+  }
   cancel() {
     for (const task of this.pending.values()) task.abort.abort();
   }

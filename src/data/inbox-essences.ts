@@ -7,6 +7,7 @@ import {
   betaEngine,
   qwenEngine,
   qwenEssenceEngine,
+  qwenMailEngine,
   qwenPastedEngine,
   type StageSummary,
 } from "../../shared/summary";
@@ -28,6 +29,7 @@ type Received = Delivered & { snapshot: Snapshot };
 // preview never counts as an accepted reading on a personal reader.
 const reviewedEngines = new Set([
   qwenEssenceEngine,
+  qwenMailEngine,
   qwenPastedEngine,
   qwenEngine,
   betaEngine,
@@ -266,6 +268,7 @@ export function useEssenceFilter(
         a?.summarySource &&
         inMode(entry.summary, personal) &&
         (entry.summary.pasted ||
+          entry.summary.newsletter ||
           !!a.descriptionOnly === !!entry.summary.descriptionOnly) &&
         a.summaryRevision === entry.summary.revision &&
         a.editionCoverage === entry.summary.coverage

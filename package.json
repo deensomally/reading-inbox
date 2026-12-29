@@ -13,6 +13,7 @@
     "qwen:timing": "npm run qwen:check && node --experimental-strip-types service/qwen-timing.ts --fictional-local-only",
     "reading-box:qwen": "npm run build && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --local-qwen",
     "reading-box:passages": "npm run build -- --mode passages && node --experimental-strip-types --experimental-sqlite service/main.ts --reader --passages",
+    "gmail": "node --experimental-strip-types --experimental-sqlite tools/gmail.ts",
     "feeds:start": "node --experimental-strip-types --experimental-sqlite service/main.ts",
     "feeds": "node --experimental-strip-types --experimental-sqlite service/cli.ts",
     "test:feeds": "vitest run tests/feed-",

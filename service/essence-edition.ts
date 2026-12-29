@@ -9,6 +9,7 @@ import {
   betaEngine,
   qwenEngine,
   qwenEssenceEngine,
+  qwenMailEngine,
   qwenPastedEngine,
   type StageSummary,
 } from "../shared/summary.ts";
@@ -19,6 +20,7 @@ import { summaryCacheKey } from "./summaries.ts";
 import { retainedEdition } from "./catalog.ts";
 
 type Edition = ReviewEdition & {
+  newsletterMatch?: true;
   descriptionOnly?: true;
   permissions: { copy: boolean };
   useLimits?: { copy: boolean; localAI?: boolean };
@@ -55,6 +57,34 @@ export function canUsePaste(a: Edition) {
         !a.permissions.retain &&
         !a.paragraphs.length))
   );
+}
+
+// A headline-only RSS entry can identify a separate, permitted newsletter.
+// A withdrawal, access restriction or publisher denial must never do so.
+export function canUseNewsletter(a: Edition) {
+  return (
+    !a.withdrawn &&
+    !a.subscriberOnly &&
+    a.license !== "prohibited" &&
+    !a.useLimits?.localAI &&
+    !a.useLimits?.copy &&
+    (!a.pagePolicy ||
+      a.pagePolicy ===
+        "Substack permits RSS reading and prohibits automated page scraping.") &&
+    a.outcome !== "access" &&
+    a.outcome !== "restriction" &&
+    (canUsePaste(a) ||
+      (((a.coverage === "missing" &&
+        a.reason === "The feed supplied no readable body.") ||
+        (a.newsletterMatch &&
+          a.reason === "The publisher requested no storage.")) &&
+        !a.permissions.display &&
+        !a.permissions.retain &&
+        !a.paragraphs.length))
+  );
+}
+export function newsletterCoverage(a: Edition) {
+  return a.coverage === "missing" ? "excerpt" : a.coverage;
 }
 
 export function exclusion(
@@ -106,9 +136,17 @@ export function otherRoute(row: {
 // edition. Avoid loading images or parsing bodies during an idle queue tick.
 export class EssenceEditions {
   private readonly getRow;
+  private readonly canMatch;
   private readonly cache;
   private readonly read;
   constructor(db: DatabaseSync) {
+    this.canMatch = db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='newsletter_matches'")
+      .get()
+      ? db.prepare(
+          "SELECT 1 FROM newsletter_matches WHERE article_id=? AND revision=?",
+        )
+      : undefined;
     this.getRow =
       db.prepare(`SELECT a.metadata,a.body,p.metadata page,p.body page_body,
         f.active,j.change_seq,j.due,j.reason,j.attempts,j.lease,j.preview
@@ -140,6 +178,11 @@ export class EssenceEditions {
           }
         : undefined,
     );
+    if (
+      article.reason === "The publisher requested no storage." &&
+      this.canMatch?.get(id, article.revision)
+    )
+      article.newsletterMatch = true;
     return {
       article,
       active: !!row.active,
@@ -152,6 +195,19 @@ export class EssenceEditions {
     };
   }
   saved(owner: string, a: Edition) {
+    if (canUseNewsletter(a)) {
+      const row = this.cache.get(
+        summaryCacheKey(owner, a.id, a.revision, a, "essence", qwenMailEngine),
+      );
+      if (row) {
+        const s = JSON.parse(String(row.result)) as StageSummary;
+        if (
+          s.newsletter &&
+          displayableInbox(s, a.revision, newsletterCoverage(a))
+        )
+          return s;
+      }
+    }
     if (canUsePaste(a)) {
       const key = summaryCacheKey(
         owner,

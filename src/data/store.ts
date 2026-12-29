@@ -133,6 +133,14 @@ export class Library extends Dexie {
     }
   }
   async prepareIndexes() {
+    // Refresh pre-existing headline-only pointers once, without raising the
+    // IndexedDB version or invalidating an older reader's rollback path.
+    if (this.live)
+      await this.transaction("rw", this.indexProgress, this.meta, async () => {
+        if (await this.meta.get("newsletter-indexed")) return;
+        await this.indexProgress.put({ id: "articleList" });
+        await this.meta.put({ id: "newsletter-indexed", value: 1 });
+      });
     while (await this.indexNextBatch()) {
       // Each committed batch is safe to resume in this or another tab.
     }

@@ -19,6 +19,7 @@ export const InboxRow = memo(function InboxRow({
     engine?: string;
     advisory?: boolean;
     descriptionOnly?: true;
+    newsletter?: true;
     pasted?: true;
   };
   selected: boolean;
@@ -26,13 +27,15 @@ export const InboxRow = memo(function InboxRow({
   showLength: boolean;
 }) {
   const { a, s } = row;
-  const label = essence?.pasted
-    ? "From pasted text"
-    : essence?.descriptionOnly
-      ? "From feed description"
-      : essence?.coverage === "excerpt"
-        ? "Excerpt"
-        : undefined;
+  const label = essence?.newsletter
+    ? "From email"
+    : essence?.pasted
+      ? "From pasted text"
+      : essence?.descriptionOnly
+        ? "From feed description"
+        : essence?.coverage === "excerpt"
+          ? "Excerpt"
+          : undefined;
   return (
     <div className={"article-row" + (selected ? " selected" : "")}>
       <a
@@ -50,7 +53,7 @@ export const InboxRow = memo(function InboxRow({
             <small>Essence · </small>
             {essence.advisory && (
               <small>
-                {essence.engine === qwenEssenceEngine
+                {essence.newsletter || essence.engine === qwenEssenceEngine
                   ? "Unverified"
                   : "Uncertain source review"}{" "}
                 ·{" "}

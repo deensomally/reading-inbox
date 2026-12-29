@@ -1,6 +1,7 @@
 import {
   betaEngine,
   qwenEssenceEngine,
+  qwenMailEngine,
   qwenPastedEngine,
   extractPrefix,
   type Coverage,
@@ -81,6 +82,8 @@ export function displayableSummary(
 ): s is StageSummary {
   return (
     !!s &&
+    !s.newsletter &&
+    s.engine !== qwenMailEngine &&
     !s.pasted &&
     s.engine !== qwenPastedEngine &&
     s.revision === revision &&
@@ -123,14 +126,23 @@ export function displayableInbox(
   coverage: EditionScope["coverage"],
   descriptionOnly = false,
 ): s is StageSummary {
-  if (s?.pasted || s?.engine === qwenPastedEngine)
+  if (
+    s?.pasted ||
+    s?.newsletter ||
+    s?.engine === qwenPastedEngine ||
+    s?.engine === qwenMailEngine
+  )
     return (
       !!s &&
-      s.pasted === true &&
-      s.engine === qwenPastedEngine &&
+      (s.newsletter === true
+        ? s.engine === qwenMailEngine &&
+          !s.pasted &&
+          (!s.sampled || !!s.advisory)
+        : s.pasted === true &&
+          s.engine === qwenPastedEngine &&
+          !s.advisory &&
+          !s.sampled) &&
       !s.descriptionOnly &&
-      !s.advisory &&
-      !s.sampled &&
       s.depth === "essence" &&
       s.revision === revision &&
       coverage !== "missing" &&

@@ -67,6 +67,7 @@ const proofs = readProofs(config.directory);
 const catalog = new Catalog(config.database);
 catalog.reconcileProofs(proofs);
 const { app, poller } = feedApp(catalog, {
+  gmailDirectory: role === "home" && localQwen ? config.directory : undefined,
   proofs,
   descriptionRequest:
     role === "home" && localQwen

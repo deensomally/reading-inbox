@@ -1,5 +1,9 @@
 # Reading Box
 
+### Use a labelled Gmail newsletter
+
+The Windows home reader can fill a missing Essence from a matching newsletter in the existing Gmail **Reading Box** label. [Connect or disconnect Gmail](docs/GMAIL.md). Off by default. Review the mailbox-wide read permission before connecting.
+
 ### Recover a missing Essence
 
 The [home recovery guide](docs/HOME_ESSENCE_RECOVERY.md) covers scoped public feed descriptions, the Windows paste tool, reporting, privacy, tests and rollback. Use **Open original** to read the matching article in Brave, then review and save a checked local Essence. The feed distinguishes pasted material and short descriptions from readings with stored passages.

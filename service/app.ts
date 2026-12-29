@@ -44,10 +44,13 @@ import {
   DescriptionInbox,
   type DescriptionScope,
 } from "./description-inbox.ts";
+import { grantStore } from "./gmail-grant.ts";
+import { GmailWorker } from "./gmail-worker.ts";
 export function feedApp(
   catalog: Catalog,
   options: PollOptions & {
     readerPort?: number;
+    gmailDirectory?: string;
     descriptionRequest?: DescriptionScope;
     tailnet?: Tailnet;
     hybrid?: Config;
@@ -113,7 +116,16 @@ export function feedApp(
           options.now,
         )
       : undefined;
+  const store =
+    hybrid?.role === "home" && options.gmailDirectory
+      ? grantStore(options.gmailDirectory, installation(catalog)!.id)
+      : undefined;
+  const newsletters =
+    store && hybrid && summaries instanceof LocalQwen
+      ? new GmailWorker(catalog, hybrid.owner, summaries, store)
+      : undefined;
   app.addHook("onListen", async () => {
+    newsletters?.start();
     if (!replica?.laptop) essences?.start();
     replica?.start();
   });
@@ -696,6 +708,7 @@ export function feedApp(
     },
   );
   app.addHook("preClose", async () => {
+    await newsletters?.stop();
     await replica?.stop();
     await essences?.stop();
   });

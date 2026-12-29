@@ -125,6 +125,9 @@ export class Poller {
           : undefined;
       parsed = parseFeed(input, response.url, {
         description,
+        responseNoStore: /\bno-store\b/i.test(
+          response.headers.get("cache-control") ?? "",
+        ),
         storeText:
           !storageRestricted(response.headers) &&
           this.terms.get(new URL(response.url).origin) !== "no-retention",

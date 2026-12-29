@@ -29,7 +29,7 @@ const normal = (s: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-function verbatim(line: string, parts: string[], headline: string) {
+export function verbatim(line: string, parts: string[], headline: string) {
   const words = normal(line),
     body = " " + normal(parts.join(" ")) + " ";
   const tokens = words.split(" ");

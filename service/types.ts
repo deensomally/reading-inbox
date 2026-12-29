@@ -41,6 +41,7 @@ export interface FeedContent {
 }
 
 export interface Entry {
+  newsletterMatch?: true;
   descriptionRequest?: { id: string; revision: string };
   sourceId: string | null;
   permissionSource: "entry" | "feed" | null;

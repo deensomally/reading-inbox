@@ -322,6 +322,11 @@ export class Catalog {
               json_extract(NEW.metadata,'$.permissions.retain') IS NOT 1 OR json_extract(NEW.metadata,'$.permissions.display') IS NOT 1);
           END;
           PRAGMA user_version=10;`);
+        // Local evidence of the HTTP response policy, separate from
+        // edition hashes, body storage, cache keys and replica records.
+        this.db.exec(
+          "CREATE TABLE IF NOT EXISTS newsletter_matches(article_id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, revision TEXT NOT NULL)",
+        );
         installArrivals(this.db);
         this.db
           .prepare("DELETE FROM beta_diagnostics WHERE created < ?")
@@ -1007,6 +1012,18 @@ export class Catalog {
           now,
         );
         used += (fits ? bytes : 0) - (prior?.body_bytes ?? 0);
+      }
+      if (e.newsletterMatch) {
+        this.run(
+          "INSERT INTO newsletter_matches VALUES(?,?) ON CONFLICT(article_id) DO UPDATE SET revision=excluded.revision WHERE revision!=excluded.revision",
+          id,
+          revision,
+        );
+      } else if (
+        !bytes ||
+        (prior?.revision !== revision && prior?.body_bytes === 0)
+      ) {
+        this.run("DELETE FROM newsletter_matches WHERE article_id=?", id);
       }
       for (const a of aliases)
         this.run(

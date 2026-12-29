@@ -508,6 +508,7 @@ export function parseFeed(
   feedUrl: string,
   {
     storeText = true,
+    responseNoStore = false,
     description = undefined as
       | ((
           source: string,
@@ -707,6 +708,35 @@ export function parseFeed(
     }
     if (content.useLimits?.localAI || content.useLimits?.copy)
       content.permissions.summarise = false;
+    // An HTTP cache directive applies to that response. Only its identity
+    // may be matched to independently delivered mail. Denials in either
+    // edition, missing permissions or site terms always win.
+    const newsletterMatch =
+      responseNoStore &&
+      !storeText &&
+      !!url &&
+      !platformRestricted &&
+      !content.pagePolicy &&
+      !content.useLimits &&
+      !content.subscriberOnly &&
+      !siteTerms &&
+      !feedTerms &&
+      license !== "prohibited" &&
+      !storageBan.test(directives) &&
+      !paywallText.test(directives) &&
+      !/\b(?:none|noarchive|nosnippet|no[- ]?ai)\b/i.test(directives) &&
+      [full, summary].every((node) => {
+        if (!node) return true;
+        const raw = value(node);
+        if (xhtmlBody(node) || raw.length > 100000) return false;
+        const text = raw + "\n" + htmlText(raw);
+        return (
+          !restrictedUses(text) &&
+          !storageBan.test(text) &&
+          !paywallText.test(text) &&
+          !/\b(?:noarchive|nosnippet|no[- ]?ai)\b/i.test(text)
+        );
+      });
     let descriptionRequest: Entry["descriptionRequest"];
     // No-store still yields metadata only. A specifically selected public RSS
     // description may be read once by local Qwen during this delivery.
@@ -778,6 +808,7 @@ export function parseFeed(
         ]),
       ),
       content,
+      ...(newsletterMatch ? { newsletterMatch: true as const } : {}),
       ...(descriptionRequest ? { descriptionRequest } : {}),
     };
   });
