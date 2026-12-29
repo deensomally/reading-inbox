@@ -6,6 +6,7 @@ export interface PreparationOptions {
   initial: number;
   batch: number;
   minutes: number;
+  continuous?: boolean;
   // An optional window for historical work, in the collector's local hours.
   hours: { start: number; end: number } | null;
 }
@@ -64,4 +65,5 @@ export interface PreparationStatus extends Availability {
   remainingMs: number;
   estimatedMs?: number;
   samples: number;
+  latest?: { total: number; ready: number; extracts: number };
 }

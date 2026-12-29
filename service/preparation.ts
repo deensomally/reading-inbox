@@ -22,6 +22,8 @@ import {
   plan,
   preferences,
   scheduled,
+  latestInbox,
+  remaining,
   stopped,
   used,
 } from "./preparation-store.ts";
@@ -71,6 +73,8 @@ type Job = {
   lease: string;
   attempts: number;
   history: boolean;
+  latest: boolean;
+  continuous: boolean;
   batch?: string;
   minutes: number;
 };
@@ -133,7 +137,7 @@ export class Preparation {
         o.history &&
         !o.paused &&
         scheduled(o, now) &&
-        used(db, now) < o.minutes * 60000,
+        remaining(o, used(db, now)) > 0,
     };
   }
 
@@ -287,6 +291,26 @@ export class Preparation {
     });
   }
 
+  private newest(owner: string, now: number) {
+    const db = this.catalog.db;
+    // Reconsider pre-upgrade refusals once per edition. Hold a failed
+    // recovery until the source changes. Never take a live lease.
+    return db
+      .prepare(
+        `WITH inbox AS MATERIALIZED (${latestInbox(db)})
+      SELECT j.article_id, j.due, j.preview IS NOT NULL AS preview FROM inbox i
+      JOIN essence_jobs j ON j.article_id=i.article_id
+      LEFT JOIN continuous_failures x ON x.article_id=i.article_id AND x.change_seq=j.change_seq
+      WHERE (j.due<=? AND j.preview IS NULL) OR
+        (j.lease IS NULL AND x.article_id IS NULL AND
+         (j.due=? OR (j.preview IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM ai_cache c WHERE c.article_id=j.article_id
+           AND json_extract(c.result,'$.depth')='essence'))))
+      ORDER BY i.priority DESC,i.article_id LIMIT 1`,
+      )
+      .get(owner, now, stopped);
+  }
+
   private claim(): Job | undefined {
     const db = this.catalog.db,
       now = this.now();
@@ -302,28 +326,38 @@ export class Preparation {
     const spent = used(db, now);
     const plans = profiles
       .map((r) => ({ owner: String(r.owner), ...plan(db, String(r.owner)) }))
-      .filter((p) => p.enabled && spent < p.options.minutes * 60000);
-    for (const kind of ["manual", "fresh", "history"] as const)
+      .filter((p) => p.enabled && remaining(p.options, spent) > 0);
+    for (const kind of ["manual", "latest", "fresh", "history"] as const)
       for (const { owner, options, freshAfter } of plans) {
-        const history = kind === "history";
+        const history = kind === "history",
+          latest = kind === "latest";
         if (
           kind !== "manual" &&
           (options.paused ||
-            (history
-              ? !options.history || !scheduled(options, now)
-              : !options.fresh))
+            (latest
+              ? !options.continuous
+              : history
+                ? !options.history || !scheduled(options, now)
+                : !options.fresh))
         )
           continue;
         const candidate =
           kind === "manual"
             ? this.manual.next(owner, now)
-            : history
-              ? this.historical.get(owner, now, now)
-              : this.fresh.get(owner, freshAfter, now);
+            : latest
+              ? this.newest(owner, now)
+              : history
+                ? this.historical.get(owner, now, now)
+                : this.fresh.get(owner, freshAfter, now);
         if (!candidate) continue;
         const id = String(candidate.article_id),
           lease = randomUUID();
         return this.catalog.transaction(() => {
+          if (latest && (candidate.due === stopped || candidate.preview)) {
+            db.prepare(
+              "UPDATE essence_jobs SET due=0,attempts=0,preview=NULL,reason=NULL WHERE owner=? AND article_id=? AND lease IS NULL AND (due=? OR preview IS NOT NULL)",
+            ).run(owner, id, stopped);
+          }
           const row = db
             .prepare(
               `UPDATE essence_jobs SET lease=?,due=?,attempts=attempts+1
@@ -343,6 +377,8 @@ export class Preparation {
             lease,
             attempts: Number(row.attempts),
             history,
+            latest,
+            continuous: !!options.continuous,
             batch: candidate.batch ? String(candidate.batch) : undefined,
             minutes: options.minutes,
           };
@@ -357,12 +393,15 @@ export class Preparation {
     if (
       !enabled ||
       o.minutes !== job.minutes ||
+      !!o.continuous !== job.continuous ||
       (job.batch
         ? !this.manual.contains(owner, job.batch, id)
         : o.paused ||
-          !(history
-            ? o.history && scheduled(o, now)
-            : o.fresh && seq > freshAfter))
+          !(job.latest
+            ? o.continuous
+            : history
+              ? o.history && scheduled(o, now)
+              : o.fresh && seq > freshAfter))
     )
       return false;
     if (
@@ -387,7 +426,7 @@ export class Preparation {
         id,
         seq,
         lease,
-        Number(history || !!job.batch),
+        Number(job.latest || history || !!job.batch),
         freshAfter,
       );
   }
@@ -409,7 +448,7 @@ export class Preparation {
       db,
       owner,
       this.now,
-      options.minutes,
+      options.continuous ? Infinity : options.minutes,
       () => this.valid(job),
     );
     this.running = { owner, id, batch: job.batch, meter };
@@ -417,7 +456,7 @@ export class Preparation {
       summary: StageSummary | undefined;
     try {
       const editions = new EssenceEditions(db);
-      if (attempts > attemptLimit)
+      if (!job.continuous && attempts > attemptLimit)
         throw new FeedError("retry_limit", "Background retries exhausted.");
       if (job.history && editions.opened(owner, id))
         throw new FeedError("already_opened", "Already opened.");
@@ -448,7 +487,10 @@ export class Preparation {
         db.prepare("DELETE FROM preparation_worker WHERE lease=?").run(lease);
         const release = neutral.has(code) || code === "already_opened";
         const retry =
-          release || (transient.has(code) && attempts < attemptLimit);
+          release ||
+          (transient.has(code) &&
+            (attempts < attemptLimit || job.continuous)) ||
+          (job.continuous && code === "provider_setup");
         const due = summary
           ? 0
           : retry
@@ -470,6 +512,10 @@ export class Preparation {
             id,
             lease,
           );
+        if (settled.changes && job.continuous && !summary && !retry)
+          db.prepare(
+            "INSERT OR REPLACE INTO continuous_failures VALUES(?,?)",
+          ).run(id, job.seq);
         if (settled.changes && (summary || !retry || code === "already_opened"))
           db.prepare(
             "DELETE FROM preparation_window WHERE article_id=? AND change_seq=?",

@@ -4,6 +4,7 @@ import {
 } from "../../shared/reading-preferences";
 import {
   betaEngine,
+  extractPrefix,
   summaryDepths,
   type Depth,
   type DepthIntent,
@@ -274,6 +275,8 @@ export function Reader({
   const summary =
     !publisherMode && result && "paragraphs" in result ? result : undefined;
   const paragraphs = summary?.paragraphs;
+  const extract =
+    live && stage === "essence" && paragraphs?.[0]?.startsWith(extractPrefix);
   const sourceNote = !allowed
     ? a.subscriberOnly
       ? undefined
@@ -745,24 +748,28 @@ export function Reader({
                 {!original && paragraphs && (
                   <div className="reading-credit">
                     <span id="stage-source">
-                      {!live
-                        ? "AI summary · Demo"
-                        : summary?.engine?.startsWith("simulation/")
-                          ? "AI summary · Simulated"
-                          : summary?.engine === betaEngine
-                            ? "AI summary · Personal beta"
-                            : "AI summary"}
+                      {extract
+                        ? "Publisher text"
+                        : !live
+                          ? "AI summary · Demo"
+                          : summary?.engine?.startsWith("simulation/")
+                            ? "AI summary · Simulated"
+                            : summary?.engine === betaEngine
+                              ? "AI summary · Personal beta"
+                              : "AI summary"}
                     </span>
                     <span className="edition-label">
-                      {a.subscriberOnly
-                        ? "Summary of the public preview. Subscriber-only article."
-                        : a.coverage === "excerpt"
-                          ? "Summary of the available excerpt."
-                          : a.coverage === "unverified"
-                            ? "Source completeness is unverified."
-                            : live
-                              ? coverageLabel
-                              : null}
+                      {extract
+                        ? coverageLabel
+                        : a.subscriberOnly
+                          ? "Summary of the public preview. Subscriber-only article."
+                          : a.coverage === "excerpt"
+                            ? "Summary of the available excerpt."
+                            : a.coverage === "unverified"
+                              ? "Source completeness is unverified."
+                              : live
+                                ? coverageLabel
+                                : null}
                     </span>
                   </div>
                 )}
@@ -831,6 +838,7 @@ export function Reader({
                       <p key={i}>{p}</p>
                     ))}
                     {live &&
+                      !extract &&
                       summary?.engine?.startsWith("ollama/qwen35-4b/") && (
                         <div className="review-note">
                           Local Qwen checked its own summary.

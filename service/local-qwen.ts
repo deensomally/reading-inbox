@@ -1,10 +1,15 @@
 import type { BackgroundPermit } from "./preparation-meter.ts";
-import { preferences, tableExists, stopped } from "./preparation-store.ts";
+import {
+  plan,
+  preferences,
+  tableExists,
+  stopped,
+} from "./preparation-store.ts";
 import { permittedLocally } from "./essence-edition.ts";
 import { randomUUID } from "node:crypto";
 import type { Catalog } from "./catalog.ts";
 import { depthEvidence, evidenceReasons } from "./depth-evidence.ts";
-import { localReading } from "./qwen.ts";
+import { localReading, continuousEssence, type LocalPhase } from "./qwen.ts";
 import { checkSummarySource, summaryCacheKey } from "./summaries.ts";
 import { FeedError } from "./types.ts";
 import { displayableSummary } from "../shared/edition.ts";
@@ -202,7 +207,9 @@ export class LocalQwen {
         409,
       );
     const check = depthEvidence(a, depth);
-    if (!check.admit)
+    const recover =
+      depth === "essence" && plan(this.catalog.db, owner).options.continuous;
+    if (!check.admit && !recover)
       throw new FeedError(
         "insufficient_evidence",
         evidenceReasons[check.reason],
@@ -295,12 +302,15 @@ export class LocalQwen {
         const delivered = this.saved(owner, id, revision, depth);
         if (delivered) return delivered;
       }
-      return localReading(a, depth, {
+      const session = {
         guard,
         transport: this.transport,
-        phase: permit ? (name) => permit.phase(name) : undefined,
+        phase: permit ? (name: LocalPhase) => permit.phase(name) : undefined,
         signal,
-      });
+      };
+      return recover
+        ? continuousEssence(a, session, check.admit)
+        : localReading(a, depth, session);
     };
     const promise = Promise.race([cancellation.promise, generate()])
       .then((draft) =>

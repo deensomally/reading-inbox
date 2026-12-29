@@ -25,7 +25,7 @@ const shape = (properties: Record<string, unknown>) => ({
 });
 const flag = { type: "boolean" };
 const hour = integer(0, 23);
-const settings = shape({
+const requiredSettings = shape({
   fresh: flag,
   history: flag,
   paused: flag,
@@ -34,6 +34,10 @@ const settings = shape({
   minutes: integer(1, 240),
   hours: { anyOf: [{ type: "null" }, shape({ start: hour, end: hour })] },
 });
+const settings = {
+  ...requiredSettings,
+  properties: { ...requiredSettings.properties, continuous: flag },
+};
 const windowRequest = shape({
   view: { type: "string", format: "uuid" },
   extend: flag,

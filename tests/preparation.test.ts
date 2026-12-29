@@ -1691,3 +1691,175 @@ it.each([5, 10, 20] as const)(
     ).toBe(0);
   },
 );
+
+it("maintains the latest 100 across restarts without a browser, beyond the daily cap, including opened but excluding archived articles", async () => {
+  const entries = deliver(102, 0, source, "", true).sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+  const sync = new ReadingSync(db);
+  sync.exchange(owner, {
+    cursor: 0,
+    updates: [
+      {
+        articleId: entries[0].id,
+        edit: {
+          field: "archived",
+          value: true,
+          clock: 1,
+          at: now,
+          op: randomUUID(),
+        },
+      },
+      {
+        articleId: entries[1].id,
+        edit: {
+          field: "progress",
+          opened: true,
+          publisherOpened: false,
+          clock: 2,
+          at: now,
+          op: randomUUID(),
+        },
+      },
+    ],
+  });
+  const w = work();
+  w.enable();
+  db.db
+    .prepare("INSERT INTO preparation_days VALUES(?,?)")
+    .run(Math.floor(now / 86400000), 1800000);
+  w.prep.configure(owner, { ...history, continuous: true });
+  await w.queue.tick();
+  expect(
+    w.ai.hasSaved(owner, entries[1].id, entries[1].revision, "essence"),
+  ).toBe(true);
+  restart();
+  now += 3600000;
+  const second = work();
+  await run(second.queue, 102);
+  expect((await inspect()).status.latest).toEqual({
+    total: 100,
+    ready: 100,
+    extracts: 0,
+  });
+  expect(second.calls).toHaveLength(198);
+  for (const index of [0, 101])
+    expect(
+      second.ai.hasSaved(
+        owner,
+        entries[index].id,
+        entries[index].revision,
+        "essence",
+      ),
+    ).toBe(false);
+  now += 5000;
+  const [fresh] = deliver(1, 102);
+  second.prep.configure(owner, { ...history, continuous: true, paused: true });
+  await second.queue.tick();
+  expect((await inspect()).status.latest?.ready).toBe(99);
+  second.prep.configure(owner, { ...history, continuous: true });
+  await second.queue.tick();
+  expect(second.ai.hasSaved(owner, fresh.id, fresh.revision, "essence")).toBe(
+    true,
+  );
+  expect((await inspect()).status.latest?.ready).toBe(100);
+  second.prep.configure(owner, history);
+  expect(second.prep.hint(owner).active).toBe(false);
+});
+it("revisits previously withheld editions, checks a narrower proposal and shares only a labelled source sentence after two refusals", async () => {
+  const [e] = deliver(1);
+  const w = work();
+  w.enable();
+  db.db
+    .prepare(
+      "UPDATE essence_jobs SET due=?,attempts=4,reason='unsupported_claim' WHERE article_id=?",
+    )
+    .run(stopped, e.id);
+  w.data.review = {
+    s1: "unsupported",
+    s1_p1: "supported",
+    s1_p2: "supported",
+    overall: "unsupported",
+  };
+  w.prep.configure(owner, { ...history, continuous: true });
+  await run(w.queue, 4);
+  expect(w.calls).toEqual(["essence", "review", "essence", "review"]);
+  const saved = await w.ai.request(
+    owner,
+    e.id,
+    e.revision,
+    "essence",
+    false,
+    "cached",
+  );
+  expect(saved.paragraphs).toEqual([
+    "Source extract · “" + source[saved.evidence[0][0] - 1] + "”",
+  ]);
+  expect((await inspect()).status.latest?.extracts).toBe(1);
+  expect(w.queue.previews(owner, [e.id])[0].summary).toEqual(saved);
+});
+it("recovers a supported second proposal and never bypasses local permissions", async () => {
+  const [e] = deliver(1);
+  const fx = localFixture();
+  let answers = 0;
+  const w = work(async (url, init) => {
+    if (String(url).endsWith("/api/chat") && ++answers === 2)
+      fx.data.review = {};
+    else fx.data.review = undefined;
+    return fx.transport(url, init);
+  });
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  await w.queue.tick();
+  expect(fx.calls).toEqual(["essence", "review", "essence", "review"]);
+  expect(w.queue.previews(owner, [e.id])[0].summary.paragraphs[0]).toBe(
+    fx.data.point.text,
+  );
+  now += 3600000;
+  const [blocked] = deliver(1, 22, source, "No AI inference");
+  await run(w.queue, 4);
+  expect(w.queue.previews(owner, [blocked.id])).toEqual([]);
+  expect(fx.calls).toHaveLength(4);
+});
+it("keeps retrying recoverable local outages with backoff and preserves the cap when switched off", async () => {
+  const [e] = deliver(1);
+  const fx = localFixture();
+  let probes = 0;
+  const w = work(async (url, init) => {
+    if (String(url).endsWith("/tags") && probes++ < 5)
+      return new Response("", { status: 503 });
+    return fx.transport(url, init);
+  });
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  for (let i = 1; i <= 5; i++) {
+    await run(w.queue, 3);
+    expect(probes).toBe(i);
+    now += 3600000;
+  }
+  await run(w.queue, 2);
+  expect(w.ai.hasSaved(owner, e.id, e.revision, "essence")).toBe(true);
+  expect(fx.calls).toEqual(["essence", "review"]);
+  w.prep.configure(owner, history);
+  expect((await inspect()).status.remainingMs).toBe(1800000);
+});
+it("extracts a whole sentence from oversized text without sending it to the model", async () => {
+  const [e] = deliver(
+    1,
+    0,
+    Array.from(
+      { length: 600 },
+      (_, i) =>
+        "The inlet survey recorded water levels near the western station during the storm on day " +
+        i +
+        ".",
+    ),
+  );
+  const w = work();
+  w.enable();
+  w.prep.configure(owner, { ...history, continuous: true });
+  await run(w.queue, 3);
+  const line = w.queue.previews(owner, [e.id])[0]?.summary;
+  expect(line?.paragraphs[0]).toMatch(/^Source extract · “The inlet survey/);
+  expect(w.calls).toHaveLength(0);
+});

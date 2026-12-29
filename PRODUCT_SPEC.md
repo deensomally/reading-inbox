@@ -22,6 +22,10 @@ On wide screens keep the subscription inbox beside the opened article. Offer a d
 
 Offer one chronological feed on home, laptop Local, laptop Remote and Pixel. Each browser origin chooses its own layout. Only the local home browser offers the combined preparation preset. Show each headline immediately and add an accepted Essence in place when available. Keep the choice local to this browser. Offer a single explicit action to use that layout, load more on scroll and resume local preparation for new or revised articles and nearby older unread articles. Target 100 eligible items, then up to 25 more at a time. Keep the existing allowance and scheduled hours. Reopening the bookmark must respect a later pause. [Setup and checks](docs/DESKTOP_READING.md#one-feed-on-the-home-pc)
 
+## Continuous home preparation
+
+The owner can enable continuous local Essence preparation. This removes the background time limit and keeps the newest 100 active, unarchived inbox editions in scope even after the browser closes. Include opened items. Preserve the pause, explicit requests, fresh deliveries and separate scrolling window. On verification failure try a simpler independently checked sentence, then a clearly labelled exact source extract if possible. Keep material with no usable permitted source headline-only. Report current coverage, including the number of extracts.
+
 ## Version 1.0 · Everyday reading
 
 Open a fresh subscription list in Essences. Show only accepted, current readings for permitted editions. Offer All articles and a persistent device default. Keep the existing full-library filters, list position and accessible controls. Allow a deliberate request for up to 5, 10 or 20 eligible unprepared articles in the matching chronology. Respect local activation, verification and the shared daily processing allowance. Automatic delivery and history settings stay unchanged. Home owns a single resumable batch, serving foreground reading first. The laptop can ask home for a batch and continues to use its own model on demand.
