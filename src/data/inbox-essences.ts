@@ -7,9 +7,10 @@ import {
   betaEngine,
   qwenEngine,
   qwenEssenceEngine,
+  qwenPastedEngine,
   type StageSummary,
 } from "../../shared/summary";
-import { displayableSummary } from "../../shared/edition";
+import { displayableInbox } from "../../shared/edition";
 import type { Coverage } from "../../shared/summary";
 
 import { depthKey, rememberSummary } from "./summary-cache";
@@ -25,7 +26,12 @@ type Received = Delivered & { snapshot: Snapshot };
 
 // Keep the simulation cache available in its own mode. A legacy simulated
 // preview never counts as an accepted reading on a personal reader.
-const reviewedEngines = new Set([qwenEssenceEngine, qwenEngine, betaEngine]);
+const reviewedEngines = new Set([
+  qwenEssenceEngine,
+  qwenPastedEngine,
+  qwenEngine,
+  betaEngine,
+]);
 function inMode(s: StageSummary | undefined, personal: boolean) {
   return !personal || (!!s && reviewedEngines.has(s.engine));
 }
@@ -56,11 +62,11 @@ async function receive(
         return row?.summarySource === id &&
           row.summaryRevision &&
           row.editionCoverage &&
-          displayableSummary(
+          displayableInbox(
             summary,
             row.summaryRevision,
             row.editionCoverage,
-            "essence",
+            !!row.descriptionOnly,
           )
           ? [
               {
@@ -109,7 +115,7 @@ export function useEssenceFilter(
         s?.depth !== "essence" ||
         !inMode(s, personal) ||
         e.key !== depthKey(e.articleId, "essence") ||
-        !displayableSummary(s, s.revision, s.coverage, "essence")
+        !displayableInbox(s, s.revision, s.coverage, !!s.descriptionOnly)
       )
         return [];
       return [{ id: e.articleId, summary: s }];
@@ -230,6 +236,8 @@ export function useEssenceFilter(
       if (
         a?.summarySource &&
         inMode(entry.summary, personal) &&
+        (entry.summary.pasted ||
+          !!a.descriptionOnly === !!entry.summary.descriptionOnly) &&
         a.summaryRevision === entry.summary.revision &&
         a.editionCoverage === entry.summary.coverage
       )
@@ -256,7 +264,15 @@ export function useInboxEssences(
   const page = JSON.stringify(
     rows.flatMap(({ a }) =>
       a.summarySource && a.summaryRevision && a.editionCoverage
-        ? [[a.id, a.summarySource, a.summaryRevision, a.editionCoverage]]
+        ? [
+            [
+              a.id,
+              a.summarySource,
+              a.summaryRevision,
+              a.editionCoverage,
+              a.descriptionOnly ? "feed" : "reading",
+            ],
+          ]
         : [],
     ),
   );
@@ -268,11 +284,11 @@ export function useInboxEssences(
     return new Map(
       entries.flatMap((entry, i) =>
         inMode(entry?.summary, personal) &&
-        displayableSummary(
+        displayableInbox(
           entry?.summary,
           refs[i][2],
           refs[i][3] as Coverage,
-          "essence",
+          refs[i][4] === "feed",
         )
           ? [[refs[i][0], entry.summary] as const]
           : [],

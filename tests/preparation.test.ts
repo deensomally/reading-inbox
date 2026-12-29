@@ -1949,6 +1949,10 @@ it("does not turn bad passage IDs into genuine citations or retry forever", asyn
   await run(w.queue, 4);
   expect(w.calls).toEqual(["essence", "essence"]);
   expect(w.queue.previews(owner, [e.id])).toEqual([]);
+  const report = await inspect();
+  expect(report.status.latest).toEqual({ total: 1, ready: 0, unverified: 0 });
+  expect(report.status.failed).toBe(1);
+  expect(report.status.queued).toBe(0);
   restart();
   const next = work();
   await run(next.queue, 3);

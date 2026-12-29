@@ -43,6 +43,7 @@ export function batchCandidates(view: ReadingView): Candidates {
   return rows.flatMap(({ a }) =>
     matches.has(a.id) &&
     !catalog.status.essence.has(a.id) &&
+    !a.descriptionOnly &&
     a.summarySource &&
     a.summaryRevision &&
     a.editionCoverage

@@ -1,6 +1,7 @@
 import {
   betaEngine,
   qwenEssenceEngine,
+  qwenPastedEngine,
   extractPrefix,
   type Coverage,
   type Depth,
@@ -80,6 +81,8 @@ export function displayableSummary(
 ): s is StageSummary {
   return (
     !!s &&
+    !s.pasted &&
+    s.engine !== qwenPastedEngine &&
     s.revision === revision &&
     s.coverage === coverage &&
     s.depth === depth &&
@@ -109,6 +112,59 @@ export function displayableSummary(
     s.paragraphs.every(
       (p) => typeof p === "string" && !!p.trim() && !describesEdition(p),
     )
+  );
+}
+
+// A feed line is never a reading with reusable passage links. It is
+// displayable only on its own current, explicitly marked inbox entry.
+export function displayableInbox(
+  s: StageSummary | undefined,
+  revision: string,
+  coverage: EditionScope["coverage"],
+  descriptionOnly = false,
+): s is StageSummary {
+  if (s?.pasted || s?.engine === qwenPastedEngine)
+    return (
+      !!s &&
+      s.pasted === true &&
+      s.engine === qwenPastedEngine &&
+      !s.descriptionOnly &&
+      !s.advisory &&
+      !s.sampled &&
+      s.depth === "essence" &&
+      s.revision === revision &&
+      coverage !== "missing" &&
+      s.coverage === coverage &&
+      Array.isArray(s.evidence) &&
+      s.evidence.length === 0 &&
+      Array.isArray(s.paragraphs) &&
+      s.paragraphs.length === 1 &&
+      typeof s.paragraphs[0] === "string" &&
+      !!s.paragraphs[0].trim() &&
+      !s.paragraphs[0].startsWith(extractPrefix) &&
+      !describesEdition(s.paragraphs[0])
+    );
+  if (!descriptionOnly)
+    return (
+      !s?.descriptionOnly &&
+      displayableSummary(s, revision, coverage, "essence")
+    );
+  return (
+    !!s &&
+    s.descriptionOnly === true &&
+    s.engine === qwenEssenceEngine &&
+    s.depth === "essence" &&
+    s.revision === revision &&
+    s.coverage === "excerpt" &&
+    coverage === "excerpt" &&
+    Array.isArray(s.evidence) &&
+    s.evidence.length === 0 &&
+    Array.isArray(s.paragraphs) &&
+    s.paragraphs.length === 1 &&
+    typeof s.paragraphs[0] === "string" &&
+    !!s.paragraphs[0].trim() &&
+    !s.paragraphs[0].startsWith(extractPrefix) &&
+    !describesEdition(s.paragraphs[0])
   );
 }
 

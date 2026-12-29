@@ -50,6 +50,7 @@ export async function ownerPreview(
     tailnet: Tailnet;
     transport: typeof fetch;
     role?: "home" | "laptop";
+    descriptionRequest?: import("../../service/description-inbox.ts").DescriptionScope;
     peerTransport?: import("../../service/replica-link.ts").Send;
   },
 ) {
@@ -120,6 +121,7 @@ export async function ownerPreview(
     service = makeApp(db, {
       readerPort: port,
       tailnet: devices?.role === "laptop" ? undefined : devices?.tailnet,
+      descriptionRequest: devices?.descriptionRequest,
       hybrid: devices?.role
         ? { owner: "local", host: devices.tailnet.host, role: devices.role }
         : undefined,

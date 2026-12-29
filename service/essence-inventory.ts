@@ -202,7 +202,7 @@ export async function essenceInventory(
       } else if (
         !otherRoute(row) &&
         ((row.due === stopped &&
-          (!keepReady || !!failures?.get(owner, id, row.seq))) ||
+          (!keepReady || !!failures?.get(id, row.seq))) ||
           (!options.continuous && row.attempts >= attemptLimit))
       ) {
         reason =

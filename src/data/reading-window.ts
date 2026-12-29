@@ -76,6 +76,7 @@ export function nextWindow(
       !ids.has(a.id) ||
       s.opened ||
       (expanded && !expanded.has(a.publication)) ||
+      a.descriptionOnly ||
       !a.summarySource ||
       !a.summaryRevision ||
       !a.editionCoverage

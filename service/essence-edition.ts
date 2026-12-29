@@ -1,10 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import { displayableSummary, readableEdition } from "../shared/edition.ts";
+import {
+  displayableSummary,
+  displayableInbox,
+  readableEdition,
+} from "../shared/edition.ts";
 import type { Exclusion } from "../shared/preparation.ts";
 import {
   betaEngine,
   qwenEngine,
   qwenEssenceEngine,
+  qwenPastedEngine,
   type StageSummary,
 } from "../shared/summary.ts";
 import type { ReviewEdition } from "./claim-review.ts";
@@ -14,6 +19,7 @@ import { summaryCacheKey } from "./summaries.ts";
 import { retainedEdition } from "./catalog.ts";
 
 type Edition = ReviewEdition & {
+  descriptionOnly?: true;
   permissions: { copy: boolean };
   useLimits?: { copy: boolean; localAI?: boolean };
   reason?: string;
@@ -30,6 +36,24 @@ export function permittedLocally(a: Edition) {
     a.permissions.copy &&
     !a.useLimits?.copy &&
     !a.useLimits?.localAI
+  );
+}
+
+// A manual preview never grants rights to the original or creates passages.
+export function canUsePaste(a: Edition) {
+  return (
+    !a.withdrawn &&
+    !a.subscriberOnly &&
+    !a.useLimits?.localAI &&
+    !a.useLimits?.copy &&
+    a.license !== "prohibited" &&
+    (permittedLocally(a) ||
+      (!!a.descriptionOnly &&
+        a.coverage === "excerpt" &&
+        !a.pagePolicy &&
+        !a.permissions.display &&
+        !a.permissions.retain &&
+        !a.paragraphs.length))
   );
 }
 
@@ -128,6 +152,49 @@ export class EssenceEditions {
     };
   }
   saved(owner: string, a: Edition) {
+    if (canUsePaste(a)) {
+      const key = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        a,
+        "essence",
+        qwenPastedEngine,
+      );
+      const row = this.cache.get(key);
+      if (row) {
+        const saved = JSON.parse(String(row.result)) as StageSummary;
+        if (
+          saved.pasted &&
+          displayableInbox(saved, a.revision, a.coverage, !!a.descriptionOnly)
+        )
+          return saved;
+      }
+    }
+    if (
+      a.descriptionOnly &&
+      !a.withdrawn &&
+      !a.subscriberOnly &&
+      !a.permissions.display &&
+      !a.permissions.retain &&
+      !a.useLimits?.copy &&
+      !a.useLimits?.localAI
+    ) {
+      const key = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        a,
+        "essence",
+        qwenEssenceEngine,
+      );
+      const row = this.cache.get(key);
+      if (!row) return;
+      const saved = JSON.parse(String(row.result));
+      if (displayableInbox(saved, a.revision, a.coverage, true))
+        return saved as StageSummary;
+      return;
+    }
     if (!permittedLocally(a)) return;
     for (const engine of [qwenEssenceEngine, betaEngine, qwenEngine]) {
       const key = summaryCacheKey(

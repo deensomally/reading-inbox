@@ -16,6 +16,7 @@ export const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 
 export interface FeedContent {
+  descriptionOnly?: true;
   provenance?:
     "verified-feed" | "publisher-feed" | "publisher-page" | "verified-page";
   pagePolicy?: string;
@@ -40,6 +41,7 @@ export interface FeedContent {
 }
 
 export interface Entry {
+  descriptionRequest?: { id: string; revision: string };
   sourceId: string | null;
   permissionSource: "entry" | "feed" | null;
   fingerprint: string;

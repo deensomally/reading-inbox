@@ -1,5 +1,6 @@
 import { removePublication } from "./removal.ts";
 import { randomUUID } from "node:crypto";
+import { pasteRoutes } from "./pasted-essence.ts";
 import { essenceIndex } from "./essence-index.ts";
 import { preparationRoutes } from "./preparation-api.ts";
 import { PrivateBeta, type BetaOptions } from "./private-beta.ts";
@@ -39,10 +40,15 @@ const paging = {
 };
 type PageQuery = { limit: number; cursor?: string; bodies: boolean };
 type Id = { id: string };
+import {
+  DescriptionInbox,
+  type DescriptionScope,
+} from "./description-inbox.ts";
 export function feedApp(
   catalog: Catalog,
   options: PollOptions & {
     readerPort?: number;
+    descriptionRequest?: DescriptionScope;
     tailnet?: Tailnet;
     hybrid?: Config;
     peerTransport?: Send;
@@ -77,14 +83,18 @@ export function feedApp(
     ajv: { customOptions: { removeAdditional: false } },
   });
   catalog.applyPublisherTerms(options.terms ?? new Map());
-  const poller = new Poller(catalog, options);
+  const descriptions =
+    hybrid?.role === "home" && options.localQwen && options.descriptionRequest
+      ? new DescriptionInbox(catalog, hybrid.owner, options.descriptionRequest)
+      : undefined;
+  const poller = new Poller(catalog, { ...options, descriptions });
   if (
     options.localQwen &&
     (options.ai || options.privateBeta || options.passagesOnly)
   )
     throw Error("Select one reading mode.");
   const summaries = options.localQwen
-    ? new LocalQwen(catalog, options.localQwen.transport)
+    ? new LocalQwen(catalog, options.localQwen.transport, descriptions)
     : options.privateBeta && !options.passagesOnly
       ? new PrivateBeta(catalog, { now: options.now, ...options.privateBeta })
       : new Summaries(catalog, { now: options.now, ...options.ai });
@@ -196,6 +206,19 @@ export function feedApp(
       );
     req.installation = installation;
   });
+  if (
+    hybrid?.role === "home" &&
+    options.localQwen &&
+    summaries instanceof LocalQwen &&
+    essences?.preparation
+  )
+    pasteRoutes(
+      app,
+      catalog,
+      hybrid.owner,
+      options.localQwen.transport,
+      options.now,
+    );
   if (essences?.preparation)
     preparationRoutes(app, catalog, essences.preparation, replica, options.now);
   if (replica) {
@@ -678,6 +701,7 @@ export function feedApp(
   });
   app.addHook("onClose", async () => {
     await poller.stop();
+    descriptions?.clear();
     catalog.close();
   });
   return { app, poller, replica };

@@ -43,6 +43,7 @@ interface Checkpoint {
   articleFormat?: number;
 }
 export interface Delivery {
+  descriptionOnly?: true;
   id: string;
   feedId: string;
   sourceRef?: string;
@@ -99,6 +100,13 @@ export function adaptDelivery(d: Delivery): Article {
     library: "subscriptions",
     source: "rss",
     sourceKey: d.id,
+    ...(d.descriptionOnly &&
+    !display &&
+    !d.subscriberOnly &&
+    !d.withdrawn &&
+    d.coverage === "excerpt"
+      ? { descriptionOnly: true as const }
+      : {}),
     sourceRef: d.sourceRef,
     portableId: d.portableId,
     withdrawn: d.withdrawn,

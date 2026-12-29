@@ -26,6 +26,10 @@ Offer one chronological feed on home, laptop Local, laptop Remote and Pixel. Eac
 
 The owner can enable continuous local Essence preparation. This removes the background time limit and keeps the newest 100 active, unarchived inbox editions in scope even after the browser closes. Include opened items. Preserve the pause, explicit requests, fresh deliveries and separate scrolling window. In continuous mode the home service keeps generated Essences when Qwen cannot verify a claim or citation. Label them unverified. Retry malformed output with a simpler prompt. For long articles, ask Qwen for a qualified Essence from a bounded selection of passages. Never substitute a source extract. Report how many of the newest 100 are ready and how many are unverified. Keep material with no usable permitted source headline-only.
 
+### Home recovery for missing Essences
+
+For an owner-selected public RSS description or a manually supplied permitted selection, local Qwen can prepare one labelled inbox line without retaining the source. Match the current article and edition. Keep original access rules, distinguish feed descriptions from pasted text, require confirmation before saving pasted results, and never invent passage links. Leave other readings and existing warnings intact. See [home recovery](docs/HOME_ESSENCE_RECOVERY.md).
+
 ## Version 1.0 · Everyday reading
 
 Open a fresh subscription list in Essences. Show only accepted, current readings for permitted editions. Offer All articles and a persistent device default. Keep the existing full-library filters, list position and accessible controls. Allow a deliberate request for up to 5, 10 or 20 eligible unprepared articles in the matching chronology. Respect local activation, verification and the shared daily processing allowance. Automatic delivery and history settings stay unchanged. Home owns a single resumable batch, serving foreground reading first. The laptop can ask home for a batch and continues to use its own model on demand.
