@@ -117,15 +117,14 @@ export function ReadingMenu({
               >
                 <option value="essences">Essences</option>
                 <option value="all">All articles</option>
-                {(atHome || defaultFeed === "single") && (
-                  <option value="single">One feed</option>
-                )}
+                <option value="single">One feed</option>
               </select>
             </label>
             {defaultFeed === "single" && (
               <p>
-                Every headline in one list, with an Essence when available.
-                Change automatic preparation separately in the menu.
+                Every headline in one list, with an Essence when available. This
+                layout applies here only. Automatic preparation runs on the home
+                PC when enabled.
               </p>
             )}
             {local && <WaitPicker waiting={waiting} />}
