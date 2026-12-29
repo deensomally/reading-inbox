@@ -117,9 +117,10 @@ export function gmail(token: string, signal: AbortSignal, transport = fetch) {
         maxResults: "100",
         fields: "messages(id)",
       });
-      const result = await decode<{ messages?: { id: string }[] }>(
-        await get("messages?" + query),
-      );
+      const response = await get("messages?" + query);
+      // A partial response with only messages(id) can be empty for a new label.
+      if (response.status === 204) return [];
+      const result = await decode<{ messages?: { id: string }[] }>(response);
       return (result.messages ?? [])
         .slice(0, 100)
         .filter((m) => /^[a-zA-Z0-9_-]{1,128}$/.test(m.id))
