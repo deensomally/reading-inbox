@@ -29,6 +29,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
   const [status, setStatus] = useState(""),
     [busy, setBusy] = useState(false),
     [needsCode, setNeedsCode] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [feedback, setFeedback] = useState("");
   const sharing = useLiveQuery(
     async () =>
@@ -85,6 +86,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       })
       .finally(() => {
         setBusy(false);
+        setOpened(true);
         active.current = undefined;
       });
     active.current = work;
@@ -108,7 +110,11 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       if (document.visibilityState === "visible") void sync();
     };
     resume();
-    const timer = window.setInterval(resume, 60000);
+    // Browsers may throttle hidden tabs. Keep one low-frequency delivery
+    // check while open and always catch up immediately on return.
+    const timer = window.setInterval(() => {
+      if (!needsCode && (navigator.onLine || onLaptop)) void sync();
+    }, 60000);
     window.addEventListener("online", resume);
     window.addEventListener("focus", resume);
     document.addEventListener("visibilitychange", resume);
@@ -118,7 +124,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
       window.removeEventListener("focus", resume);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [session, sync]);
+  }, [session, sync, needsCode, onLaptop]);
   // A small metadata-only exchange can run between delivery checks.
   useEffect(() => {
     if (!sharing || !session || needsCode) return;
@@ -237,6 +243,7 @@ export function useCollector(library: LiveLibrary, session?: BrowserSession) {
   );
   return {
     depths,
+    opened,
     sharing,
     hybrid,
     onLaptop,

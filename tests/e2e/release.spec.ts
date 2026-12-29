@@ -541,7 +541,14 @@ test("One feed opens headlines before local preparation, fills them in and respe
       .poll(() => model.calls, { timeout: 15000 })
       .toEqual(["essence"]);
     steps[0].resolve();
+    await expect(page.locator(".list-scroll")).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
     steps[1].resolve();
+    await page
+      .getByRole("button", { name: "1 new Essence", exact: true })
+      .click({ timeout: 20000 });
     await expect(rows(page).first().locator(".inbox-essence")).toBeVisible({
       timeout: 20000,
     });

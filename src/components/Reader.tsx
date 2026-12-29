@@ -1,3 +1,4 @@
+import { reviewExplanation } from "../../shared/essence-review";
 import {
   depthEnabled,
   type ReadingPreferences,
@@ -84,6 +85,7 @@ type Result = {
       evidence?: number[][];
       engine?: string;
       advisory?: boolean;
+      reviewIssues?: StageSummary["reviewIssues"];
       sampled?: boolean;
     }
   | { error: string; code?: string; fallback?: StageSummary }
@@ -853,9 +855,11 @@ export function Reader({
                     {summary?.advisory && (
                       <p className="notice">
                         {unverified
-                          ? summary.sampled
-                            ? "Unverified Essence based on selected passages. Check the original for context."
-                            : "Unverified Essence. Qwen could not confirm every claim or citation."
+                          ? "Unverified Essence. " +
+                            (reviewExplanation(summary.reviewIssues) ||
+                              (summary.sampled
+                                ? "Based on selected passages. Check the original for context."
+                                : "Qwen could not confirm every claim or citation."))
                           : "Source review was uncertain. Compare this answer with the supporting passages."}
                       </p>
                     )}

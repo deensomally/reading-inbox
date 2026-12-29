@@ -95,7 +95,7 @@ it("keeps the input transient and exposes a labelled local inbox line only for t
       retain: false,
       summarise: false,
     });
-    expect(fixture.calls).toEqual(["essence", "review"]);
+    expect(fixture.calls).toEqual(["essence", "review", "review"]);
     const s = preview();
     expect(s).toMatchObject({
       descriptionOnly: true,
@@ -114,12 +114,33 @@ it("keeps the input transient and exposes a labelled local inbox line only for t
       ).not.toContain(line);
     await refresh();
     expect(preview()).toEqual(s);
-    expect(fixture.calls).toHaveLength(2);
+    expect(fixture.calls).toHaveLength(3);
     expect(urls).toEqual([example, example, example]);
     spec.robots = "nosnippet";
     await refresh();
     expect(preview()).toBeUndefined();
-    expect(fixture.calls).toHaveLength(2);
+    expect(fixture.calls).toHaveLength(3);
+  } finally {
+    db.close();
+  }
+});
+it("keeps a failed description review reason without retaining the source or asking again", async () => {
+  const { db, fixture, refresh, preview, article } = await setup();
+  try {
+    fixture.data.review = { s1: "uncertain", overall: "supported" };
+    await refresh();
+    const cached = preview();
+    expect(cached).toMatchObject({
+      descriptionOnly: true,
+      evidence: [],
+      advisory: true,
+      reviewIssues: ["claim-uncertain"],
+    });
+    expect(article().paragraphs).toEqual([]);
+    expect(JSON.stringify(cached)).not.toContain(line);
+    await refresh();
+    expect(preview()).toEqual(cached);
+    expect(fixture.calls).toEqual(["essence", "review"]);
   } finally {
     db.close();
   }
@@ -160,7 +181,7 @@ it("does not apply the selection to edited text under the same link", async () =
     spec.text = "An entirely new weather report for the inlet.";
     await refresh();
     expect(preview()).toBeUndefined();
-    expect(fixture.calls).toEqual(["essence", "review"]);
+    expect(fixture.calls).toEqual(["essence", "review", "review"]);
   } finally {
     db.close();
   }
@@ -214,7 +235,11 @@ it.each([
       await refresh();
       if (kind === "success") {
         expect(preview()?.descriptionOnly).toBe(true);
-        expect(fixture.calls.slice(count)).toEqual(["essence", "review"]);
+        expect(fixture.calls.slice(count)).toEqual([
+          "essence",
+          "review",
+          "review",
+        ]);
       } else {
         expect(preview()).toBeUndefined();
         if (kind !== "failed") expect(fixture.calls.length).toBe(count);

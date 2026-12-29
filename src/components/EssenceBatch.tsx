@@ -433,8 +433,7 @@ export function PrepareMore({
         ) : (
           status.automaticPaused && (
             <p>
-              Automatic preparation is paused. Manual batches use the same daily
-              allowance.
+              Automatic preparation is paused. Manual batches remain available.
             </p>
           )
         ))

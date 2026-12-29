@@ -1,3 +1,7 @@
+import { readableEdition } from "../shared/edition.ts";
+import { reviewAspects, type ReviewIssue } from "../shared/essence-review.ts";
+import { bestEvidence, numbers } from "./essence-evidence.ts";
+import type { DepthDecision } from "../shared/depth-evidence.ts";
 import { InvalidSummary } from "./grounded-summary.ts";
 import type { ReviewEdition } from "./claim-review.ts";
 import { localRoot, localTransport } from "./ollama.ts";
@@ -139,8 +143,6 @@ export function resolveEvidence(
       const cited = u.ids.map((id) => input.passages[id - 1].text);
       if (!flagOnly) checkSpeaker(text, cited, byline);
       // Withhold new numeric values before model review.
-      const numbers = (s: string) =>
-        s.match(/[$£€]?\p{N}+(?:[.,:]\p{N}+)*%?/gu) ?? [];
       const sourceNumbers = new Set(cited.flatMap(numbers));
       if (!flagOnly && numbers(text).some((n) => !sourceNumbers.has(n)))
         throw reject();
@@ -280,6 +282,7 @@ async function resolveEssence(
   byline: string,
   session: Session,
   flagOnly: boolean,
+  relink?: (line: string, ids: number[]) => Draft | undefined,
 ) {
   if (
     !shape(proposal, ["a_focus", "b_limit", "point"]) ||
@@ -299,6 +302,18 @@ async function resolveEssence(
   try {
     return check(text);
   } catch (error) {
+    if (
+      error instanceof FeedError &&
+      error.code === "unsupported_claim" &&
+      typeof text === "string" &&
+      Array.isArray(via) &&
+      relink
+    ) {
+      // Invalid IDs, missing prose and altered quotes are never repairable.
+      resolveEvidence(input, { point: { text, ids: via } }, byline, true);
+      const better = relink(text.trim(), via);
+      if (better) return better;
+    }
     // Length is checked last. Never retry a false quotation, bad citation or
     // failed source review. Only a bounded, otherwise valid line may be edited.
     if (
@@ -428,6 +443,7 @@ export async function localReading(
       : keyed(layouts[depth].flat(), unit),
     { essence: 540, brief: 500, understanding: 920 }[depth],
   );
+  let relinked = false;
   const draft = essence
     ? await resolveEssence(
         input,
@@ -435,6 +451,13 @@ export async function localReading(
         source.author,
         session,
         !session.restate && (mode === "narrow" || mode === "sampled"),
+        mode === "advisory"
+          ? (line, ids) => {
+              const better = alternative(input, line, ids, source.author ?? "");
+              relinked = !!better;
+              return better;
+            }
+          : undefined,
       )
     : resolveEvidence(input, proposal, source.author);
   const { paragraphs, evidence, units } = draft;
@@ -471,25 +494,114 @@ export async function localReading(
       )
     )
       throw new InvalidSummary("blank_prose");
-    if (mode === "sampled" || (mode === "narrow" && !session.restate))
-      return { paragraphs, evidence, advisory: true };
+    if (mode === "sampled")
+      return warn(
+        { paragraphs, evidence },
+        "sampled",
+        ...citationProblems(source, units[0]),
+      );
   }
+  const checked = await reviewDraft(
+    input,
+    source,
+    depth,
+    draft,
+    session,
+    advisory,
+    mode === "advisory" && !relinked,
+  );
+  return mode === "narrow" && !session.restate
+    ? warn(checked, "simpler-draft")
+    : checked;
+}
+
+type Draft = ReturnType<typeof resolveEvidence>;
+type Source = ReturnType<typeof proposalFor>["source"];
+function alternative(
+  input: SummaryInput,
+  line: string,
+  ids: number[],
+  byline: string,
+) {
+  const strict = (next: number[]) =>
+    resolveEvidence(input, { point: { text: line, ids: next } }, byline);
+  const best = bestEvidence(
+    input.passages.map((p) => p.text),
+    line,
+    ids,
+    (candidate) => {
+      try {
+        return strict(candidate).paragraphs[0] === line;
+      } catch (e) {
+        if (!(e instanceof FeedError)) throw e;
+        return false;
+      }
+    },
+  );
+  if (
+    !best ||
+    (best.length === ids.length && best.every((n) => ids.includes(n)))
+  )
+    return;
+  return strict(best);
+}
+
+function citationProblems(source: Source, unit: Unit): ReviewIssue[] {
+  const cited = unit.ids.map((id) => source.passages[id - 1].text);
+  const issues: ReviewIssue[] = [];
+  try {
+    checkSpeaker(unit.text, cited, source.author ?? "");
+  } catch (error) {
+    if (!(error instanceof FeedError)) throw error;
+    issues.push("speaker-missing");
+  }
+  const available = new Set(cited.flatMap(numbers));
+  if (numbers(unit.text).some((v) => !available.has(v)))
+    issues.push("number-missing");
+  return issues;
+}
+
+type CheckedDraft = {
+  paragraphs: string[];
+  evidence: number[][];
+  advisory?: true;
+  reviewIssues?: ReviewIssue[];
+};
+function warn(draft: CheckedDraft, ...issues: ReviewIssue[]): CheckedDraft {
+  if (!issues.length) return draft;
+  return {
+    ...draft,
+    advisory: true,
+    reviewIssues: [...new Set([...(draft.reviewIssues ?? []), ...issues])],
+  };
+}
+
+async function assess(
+  source: Source,
+  depth: Depth,
+  draft: Draft,
+  session: Session,
+  advisory: boolean,
+  extra = false,
+): Promise<CheckedDraft> {
+  const { units, paragraphs, evidence } = draft;
+  const timeout = advisory ? AbortSignal.timeout(30000) : undefined;
   const claims = Object.fromEntries(units.map((u, i) => ["s" + (i + 1), u]));
   const keys = Object.entries(claims)
     .flatMap(([key, u]) => [
       ...(u.ids.length > 1 ? u.ids.map((id) => key + "_p" + id) : []),
       key,
     ])
-    .concat("overall");
+    .concat("overall", ...(extra ? reviewAspects : []));
   // A fresh context. Review the exact sentences and citations without asking a
   // second model pass to reproduce or rewrite either side of the comparison.
   // The generation has already passed shape and reference checks. Limit
   // the optional second pass so an unavailable reviewer cannot lose it.
   try {
-    const review = advisory
+    const review = timeout
       ? {
           ...session,
-          signal: AbortSignal.any([session.signal, AbortSignal.timeout(30000)]),
+          signal: AbortSignal.any([session.signal, timeout]),
         }
       : session;
     const verdict = await chat(
@@ -502,6 +614,11 @@ export async function localReading(
         "For each sN_pM field, check passage M ALONE. Is it direct evidence for any substantive part of sentence N? Mark unsupported if unrelated or just sharing a topic, date or name.",
         "For each s-number, check EVERY clause against ONLY the passage numbers in its ids. Reject if wrong speaker, number, unit, timeframe, negation, qualification, invented detail or causal link. Co-occurrence is not causation. An opinion, possibility or fictional event is not fact.",
         "Use supported only for a faithful paraphrase with direct evidence. Use unsupported for an error or missing evidence, uncertain for ambiguity. For overall check the central idea, context, material limits and genre against all passages. A topic alone is inadequate. Do not repair.",
+        ...(extra
+          ? [
+              "Also check EACH material detail of s1 against only its cited evidence. For dates match each event with its own date and duration, never the publication year by default. For figures require the exact magnitude, unit, subject and comparison. For attribution verify who said, did or disputed what, not just a name. For qualifications preserve conditions, uncertainty, scope, negation and exceptions. Use supported for a field with no applicable assertion. If you cannot establish the link, use uncertain or unsupported. Never infer support from a headline.",
+            ]
+          : []),
       ].join(" "),
       { ...source, claims },
       keyed(keys, {
@@ -511,14 +628,32 @@ export async function localReading(
       420,
     );
     session.guard();
-    if (!shape(verdict, keys))
+    if (
+      !shape(verdict, keys) ||
+      !keys.every(
+        (k) =>
+          typeof verdict[k] === "string" &&
+          ["unsupported", "uncertain", "supported"].includes(verdict[k]),
+      )
+    )
       throw new FeedError(
         "invalid_review",
         "Local source review was incomplete. Read Original.",
         422,
       );
-    if (!keys.every((k) => verdict[k] === "supported")) throw reject();
-    return { paragraphs, evidence };
+    const issues: ReviewIssue[] = [];
+    for (const k of keys) {
+      const v = verdict[k];
+      if (v === "supported") continue;
+      if (!advisory) throw reject();
+      const aspect =
+        reviewAspects.find((x) => k === x) ??
+        (k === "overall" ? "context" : k.includes("_p") ? "citation" : "claim");
+      issues.push(
+        `${aspect}-${v === "uncertain" ? "uncertain" : "unsupported"}`,
+      );
+    }
+    return warn({ paragraphs, evidence }, ...issues);
   } catch (error) {
     session.guard();
     if (
@@ -533,8 +668,108 @@ export async function localReading(
       ].includes(error.code)
     )
       throw error;
-    return { paragraphs, evidence, advisory: true };
+    return warn(
+      { paragraphs, evidence },
+      timeout?.aborted
+        ? "review-timeout"
+        : error.code === "provider_unavailable"
+          ? "review-unavailable"
+          : error.code === "source_limit"
+            ? "source-limit"
+            : "invalid-review",
+    );
   }
+}
+
+// An alternate link is a single candidate for the unchanged sentence. Never
+// retry adverse factual findings, incomplete reviews or transport failures.
+async function reviewDraft(
+  input: SummaryInput,
+  source: Source,
+  depth: Depth,
+  draft: Draft,
+  session: Session,
+  advisory: boolean,
+  allowRelink: boolean,
+) {
+  const issues = advisory ? citationProblems(source, draft.units[0]) : [];
+  const initial = await assess(
+    source,
+    depth,
+    draft,
+    session,
+    advisory,
+    !advisory && depth === "essence",
+  );
+  // Keep the original independent veto. Adding fields to one schema changes
+  // Qwen's decisions, even at temperature zero. Continuous preparation must
+  // pass both the original review and the more specific detail review.
+  if (!initial.advisory && advisory) {
+    return warn(
+      await assess(source, depth, draft, session, true, true),
+      ...issues,
+    );
+  }
+  if (
+    allowRelink &&
+    initial.reviewIssues?.length &&
+    initial.reviewIssues.every((r) => r.startsWith("citation-"))
+  ) {
+    const { text, ids } = draft.units[0];
+    const candidate = alternative(input, text, ids, source.author ?? "");
+    if (candidate) {
+      const retry = await assess(source, depth, candidate, session, true);
+      if (!retry.advisory) {
+        const detail = await assess(
+          source,
+          depth,
+          candidate,
+          session,
+          true,
+          true,
+        );
+        if (!detail.advisory) return detail;
+        return warn(initial, ...issues, ...(detail.reviewIssues ?? []));
+      }
+      return warn(initial, ...issues, ...(retry.reviewIssues ?? []));
+    }
+  }
+  return warn(initial, ...issues);
+}
+
+// Review-only entry point. No generation, repair, persistence or authority to
+// fetch content. Callers supply the permission-checked edition and live guard.
+export async function checkEssenceEvidence(
+  a: ReviewEdition & {
+    permissions: { copy: boolean };
+    useLimits?: { copy?: boolean; localAI?: boolean };
+  },
+  text: string,
+  ids: number[],
+  session: Session,
+) {
+  session.guard();
+  if (
+    !readableEdition(a) ||
+    !a.permissions.summarise ||
+    !a.permissions.copy ||
+    a.useLimits?.localAI ||
+    a.useLimits?.copy ||
+    a.descriptionOnly
+  )
+    throw new FeedError(
+      "ineligible",
+      "This edition cannot be rechecked locally.",
+      422,
+    );
+  const { source, input } = proposalFor(a, "essence");
+  const draft = resolveEvidence(
+    input,
+    { point: { text, ids } },
+    source.author,
+    true,
+  );
+  return reviewDraft(input, source, "essence", draft, session, true, false);
 }
 
 // A bounded sample includes the opening, middle and ending. Qwen sees
@@ -572,19 +807,21 @@ function selectPassages(a: ReviewEdition) {
 export async function continuousEssence(
   a: ReviewEdition,
   session: Session,
-  admit: boolean,
+  admission: DepthDecision,
 ) {
+  const applyScope = (draft: CheckedDraft) =>
+    admission.admit ? draft : warn(draft, admission.reason);
   try {
     if (fitsEssence(a)) {
       const draft = await localReading(a, "essence", session, "advisory");
-      return admit ? draft : { ...draft, advisory: true };
+      return applyScope(draft);
     }
   } catch (error) {
     session.guard();
     if (!(error instanceof FeedError)) throw error;
     if (["invalid_summary", "unsupported_claim"].includes(error.code)) {
       try {
-        return await localReading(a, "essence", session, "narrow");
+        return applyScope(await localReading(a, "essence", session, "narrow"));
       } catch (retry) {
         session.guard();
         if (!(retry instanceof FeedError) || retry.code !== "source_limit")
@@ -595,7 +832,7 @@ export async function continuousEssence(
   const { ids, edition } = selectPassages(a);
   const draft = await localReading(edition, "essence", session, "sampled");
   return {
-    ...draft,
+    ...applyScope(draft),
     sampled: true,
     advisory: true,
     evidence: draft.evidence.map((row) => row.map((id) => ids[id - 1])),

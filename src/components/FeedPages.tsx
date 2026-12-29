@@ -237,7 +237,6 @@ function chunks(rows: Row[], group: number) {
 export function FeedPages({
   pane,
   selected,
-  wide,
   library,
   session,
   offline,
@@ -255,7 +254,6 @@ export function FeedPages({
 }: {
   pane: Pane;
   selected?: string;
-  wide: boolean;
   library: Library;
   session?: BrowserSession;
   offline: boolean;
@@ -329,11 +327,11 @@ export function FeedPages({
   const mountedEssences = useInboxEssences(
     library,
     session,
-    publisherPassagesOnly || options.essence ? [] : live,
-    offline || !!options.essence,
+    publisherPassagesOnly || acceptedEssences ? [] : live,
+    offline || !!acceptedEssences,
     personal,
   );
-  const cached = options.essence ? acceptedEssences : mountedEssences;
+  const cached = acceptedEssences ?? mountedEssences;
   useLayoutEffect(() => {
     const el = pane.current;
     if (!el) return;
@@ -447,7 +445,6 @@ export function FeedPages({
               <FeedEntry
                 row={row}
                 selected={row.a.id === selected}
-                wide={wide}
                 brief={brief}
                 key={row.a.id}
                 collection={page.collection}

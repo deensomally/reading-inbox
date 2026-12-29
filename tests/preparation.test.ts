@@ -1742,7 +1742,7 @@ it("maintains the latest 100 across restarts without a browser, beyond the daily
     ready: 100,
     unverified: 0,
   });
-  expect(second.calls).toHaveLength(198);
+  expect(second.calls).toHaveLength(297);
   for (const index of [0, 101])
     expect(
       second.ai.hasSaved(
@@ -1794,6 +1794,10 @@ it("keeps the generated Essence with an advisory when the reviewer rejects the c
   );
   expect(saved.paragraphs).toEqual([w.data.point.text]);
   expect(saved.advisory).toBe(true);
+  expect(saved.reviewIssues).toEqual([
+    "claim-unsupported",
+    "context-unsupported",
+  ]);
   expect((await inspect()).status.latest?.unverified).toBe(1);
   expect(w.queue.previews(owner, [e.id])[0].summary).toEqual(saved);
 });
@@ -1839,7 +1843,7 @@ it("keeps retrying recoverable local outages with backoff and preserves the cap 
   }
   await run(w.queue, 2);
   expect(w.ai.hasSaved(owner, e.id, e.revision, "essence")).toBe(true);
-  expect(fx.calls).toEqual(["essence", "review"]);
+  expect(fx.calls).toEqual(["essence", "review", "review"]);
   w.prep.configure(owner, history);
   expect((await inspect()).status.remainingMs).toBe(1800000);
 });
@@ -1934,8 +1938,9 @@ it("retries a copied sentence with a simpler prompt and never publishes a verbat
   w.enable();
   w.prep.configure(owner, { ...history, continuous: true });
   await w.queue.tick();
-  expect(fx.calls).toEqual(["essence", "essence"]);
+  expect(fx.calls).toEqual(["essence", "essence", "review", "review"]);
   expect(w.queue.previews(owner, [e.id])[0].summary).toMatchObject({
+    reviewIssues: ["simpler-draft"],
     paragraphs: [original],
     advisory: true,
   });

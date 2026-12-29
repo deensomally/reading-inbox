@@ -5,7 +5,15 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
-import { ArrowDownWideNarrow, BookOpen, Menu, Search, X } from "lucide-react";
+import type { FeedUpdates } from "../data/feed-updates";
+import {
+  ArrowUp,
+  ArrowDownWideNarrow,
+  BookOpen,
+  Menu,
+  Search,
+  X,
+} from "lucide-react";
 import {
   type Row,
   type SearchCatalog,
@@ -45,7 +53,8 @@ export function ReadingFeed({
   defaultFeed,
   changeFeed,
   selected,
-  wide,
+  updates,
+  opening,
   preparation,
   blocked,
   pane,
@@ -69,7 +78,8 @@ export function ReadingFeed({
   defaultFeed: DefaultFeed;
   changeFeed: (value: DefaultFeed) => void;
   selected?: string;
-  wide: boolean;
+  updates?: FeedUpdates;
+  opening: boolean;
   preparation: RefObject<PreparationTab>;
   blocked: boolean;
   pane: RefObject<HTMLDivElement | null>;
@@ -211,6 +221,18 @@ export function ReadingFeed({
     resize(size, name);
     return true;
   }
+  const returnToTop = useRef(false);
+  useLayoutEffect(() => {
+    if (!returnToTop.current) return;
+    returnToTop.current = false;
+    reveal();
+    pane.current?.scrollTo({
+      top: 0,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  });
   const initial = useRef(position);
   function restore(ready = false) {
     const el = pane.current,
@@ -419,6 +441,22 @@ export function ReadingFeed({
           </div>
         )}
       </header>
+      <div className="feed-updates" aria-live="polite" aria-atomic="true">
+        {updates && (
+          <button
+            type="button"
+            onClick={() => {
+              initial.current = undefined;
+              returnToTop.current = updates.articles > 0;
+              pane.current?.focus({ preventScroll: true });
+              updates.apply();
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+            {updates.label}
+          </button>
+        )}
+      </div>
       {manual && modes && <div className="feed-tools">{modes}</div>}
       <div
         ref={pane}
@@ -426,7 +464,7 @@ export function ReadingFeed({
         aria-label={collection}
         role="region"
         tabIndex={0}
-        aria-busy={!active}
+        aria-busy={!active || opening}
       >
         <div className="feed-column">
           {!manual && modes}
@@ -454,7 +492,6 @@ export function ReadingFeed({
             ])}
             page={page}
             selected={selected}
-            wide={wide}
             pane={pane}
             library={library}
             action={action}

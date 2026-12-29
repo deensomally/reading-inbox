@@ -26,6 +26,7 @@ export interface StageSummary {
   paragraphs: string[];
   evidence: number[][];
   advisory?: boolean;
+  reviewIssues?: import("./essence-review.ts").ReviewIssue[];
   sampled?: boolean;
 }
 export interface AISettings {
