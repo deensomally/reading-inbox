@@ -4,10 +4,11 @@ import {
 } from "../../shared/reading-preferences";
 import {
   betaEngine,
-  extractPrefix,
+  qwenEssenceEngine,
   summaryDepths,
   type Depth,
   type DepthIntent,
+  type StageSummary,
 } from "../../shared/summary";
 import type { ReaderPath } from "../data/reader-path";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -83,8 +84,9 @@ type Result = {
       evidence?: number[][];
       engine?: string;
       advisory?: boolean;
+      sampled?: boolean;
     }
-  | { error: string; code?: string }
+  | { error: string; code?: string; fallback?: StageSummary }
 );
 export function DepthMark({ n }: { n: number }) {
   return n === 3 ? (
@@ -201,10 +203,15 @@ export function Reader({
   const ready = original || !allowed || publisherMode || !!result;
   const coverageLabel = editionLabel(a);
   const preparing = adaptive && !!stage && !original && !result;
+  const fallback =
+    result && "error" in result && a.permissions.summarise && allowed
+      ? result.fallback
+      : undefined;
   const passage =
     live &&
     allowed &&
     !original &&
+    !fallback &&
     (publisherMode || preparing || (result && "error" in result))
       ? verbatimPassage(a)
       : undefined;
@@ -275,8 +282,7 @@ export function Reader({
   const summary =
     !publisherMode && result && "paragraphs" in result ? result : undefined;
   const paragraphs = summary?.paragraphs;
-  const extract =
-    live && stage === "essence" && paragraphs?.[0]?.startsWith(extractPrefix);
+  const unverified = summary?.engine === qwenEssenceEngine && summary.advisory;
   const sourceNote = !allowed
     ? a.subscriberOnly
       ? undefined
@@ -322,9 +328,29 @@ export function Reader({
             if (!redirected) void db.viewed(a.id, stage, true);
           }
         })
-        .catch((e: unknown) => {
+        .catch(async (e: unknown) => {
+          // A headline often opens Brief first. If that draft failed, keep
+          // a current local Essence in view without starting another job.
+          const cached =
+            active &&
+            live &&
+            liveSummary &&
+            stage === "brief" &&
+            e instanceof ServiceError &&
+            [
+              "invalid_review",
+              "unsupported_claim",
+              "invalid_summary",
+              "source_limit",
+            ].includes(e.code)
+              ? await liveSummary(a, "essence", offline, "cached").catch(
+                  () => undefined,
+                )
+              : undefined;
           if (active)
             setResult({
+              fallback:
+                cached?.engine === qwenEssenceEngine ? cached : undefined,
               revision: a.bodyHash,
               depth: stage,
               coverage: a.coverage,
@@ -748,28 +774,24 @@ export function Reader({
                 {!original && paragraphs && (
                   <div className="reading-credit">
                     <span id="stage-source">
-                      {extract
-                        ? "Publisher text"
-                        : !live
-                          ? "AI summary · Demo"
-                          : summary?.engine?.startsWith("simulation/")
-                            ? "AI summary · Simulated"
-                            : summary?.engine === betaEngine
-                              ? "AI summary · Personal beta"
-                              : "AI summary"}
+                      {!live
+                        ? "AI summary · Demo"
+                        : summary?.engine?.startsWith("simulation/")
+                          ? "AI summary · Simulated"
+                          : summary?.engine === betaEngine
+                            ? "AI summary · Personal beta"
+                            : "AI summary"}
                     </span>
                     <span className="edition-label">
-                      {extract
-                        ? coverageLabel
-                        : a.subscriberOnly
-                          ? "Summary of the public preview. Subscriber-only article."
-                          : a.coverage === "excerpt"
-                            ? "Summary of the available excerpt."
-                            : a.coverage === "unverified"
-                              ? "Source completeness is unverified."
-                              : live
-                                ? coverageLabel
-                                : null}
+                      {a.subscriberOnly
+                        ? "Summary of the public preview. Subscriber-only article."
+                        : a.coverage === "excerpt"
+                          ? "Summary of the available excerpt."
+                          : a.coverage === "unverified"
+                            ? "Source completeness is unverified."
+                            : live
+                              ? coverageLabel
+                              : null}
                     </span>
                   </div>
                 )}
@@ -830,15 +852,18 @@ export function Reader({
                   <div className="summary-text" aria-live="polite">
                     {summary?.advisory && (
                       <p className="notice">
-                        Source review was uncertain. Compare this answer with
-                        the supporting passages.
+                        {unverified
+                          ? summary.sampled
+                            ? "Unverified Essence based on selected passages. Check the original for context."
+                            : "Unverified Essence. Qwen could not confirm every claim or citation."
+                          : "Source review was uncertain. Compare this answer with the supporting passages."}
                       </p>
                     )}
                     {paragraphs.map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}
                     {live &&
-                      !extract &&
+                      !unverified &&
                       summary?.engine?.startsWith("ollama/qwen35-4b/") && (
                         <div className="review-note">
                           Local Qwen checked its own summary.
@@ -848,7 +873,9 @@ export function Reader({
                       <details className="discussion">
                         <summary>
                           <ChevronRight />
-                          Supporting passages
+                          {unverified
+                            ? "Referenced passages"
+                            : "Supporting passages"}
                         </summary>
                         <div>
                           {summary.evidence.map((ids, index) => (
@@ -882,12 +909,32 @@ export function Reader({
                           : "Preparing " + optionName(stage) + "…"}
                       </p>
                     )}
-                    {!publisherMode && result && "error" in result && (
+                    {fallback && (
                       <>
-                        <strong>Summary unavailable</strong>
-                        <p>{result.error}</p>
+                        <strong>
+                          Brief unavailable ·{" "}
+                          {fallback.advisory
+                            ? "Unverified Essence"
+                            : "Saved Essence"}
+                        </strong>
+                        <p>{fallback.paragraphs[0]}</p>
+                        <button
+                          className="text-action"
+                          onClick={() => onStage("essence", "cached")}
+                        >
+                          Open Essence
+                        </button>
                       </>
                     )}
+                    {!publisherMode &&
+                      !fallback &&
+                      result &&
+                      "error" in result && (
+                        <>
+                          <strong>Summary unavailable</strong>
+                          <p>{result.error}</p>
+                        </>
+                      )}
                     {live &&
                       stage === "essence" &&
                       intent === "cached" &&

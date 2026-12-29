@@ -93,7 +93,7 @@ export class ManualBatches {
       r.article.revision === revision &&
       !blocked(r) &&
       !this.editions.saved(owner, r.article) &&
-      !exclusion(r.article)
+      !exclusion(r.article, plan(this.catalog.db, owner).options.continuous)
     )
       return r;
   }

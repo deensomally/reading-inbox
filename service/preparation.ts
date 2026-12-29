@@ -203,6 +203,7 @@ export class Preparation {
     const db = this.catalog.db;
     if (!before.active) return { positions: [] };
     const generation = preferences(db, owner).generation;
+    const { continuous } = plan(db, owner).options;
     const size = input.extend ? before.batch : before.initial;
     const candidates = new EssenceEditions(db);
     const selected: {
@@ -233,7 +234,7 @@ export class Preparation {
       if (
         !cached &&
         ((!reroute && (row.due === stopped || row.attempts >= attemptLimit)) ||
-          exclusion(row.article))
+          exclusion(row.article, continuous))
       )
         continue;
       selected.push({ position, id, seq: row.seq, cached, reroute });

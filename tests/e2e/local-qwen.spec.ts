@@ -120,3 +120,61 @@ test("local Qwen personal AI beta previews only Essence and reopens on-demand re
     await site.close();
   }
 });
+
+test("continuous home keeps a generated unverified Essence when review fails, including when opening Brief", async ({
+  page,
+}) => {
+  const model = localFixture();
+  const site = await ownerPreview(false, "dist", undefined, false, {
+    role: "home",
+    tailnet: { host: "desk.example.ts.net", login: "reader@example.org" },
+    transport: model.transport,
+  });
+  try {
+    site.publisher.routes.set("/journal", { body: fixtureFeed() });
+    site.publisher.routes.set("/inlet", { status: 503 });
+    model.data.review = {
+      s1: "unsupported",
+      s1_p1: "supported",
+      s1_p2: "supported",
+      overall: "unsupported",
+    };
+    const { LocalQwen } = await import("../../service/local-qwen.ts");
+    const { qwenEngine } = await import("../../shared/summary.ts");
+    const { preparationDefaults } = await import("../../shared/preparation.ts");
+    new LocalQwen(site.catalog(), model.transport).configure(
+      "local",
+      true,
+      0,
+      qwenEngine,
+    );
+    site.backend().replica!.preparation!.configure("local", {
+      ...preparationDefaults,
+      continuous: true,
+    });
+    await site.backend().poller.subscribe("local", site.testSource);
+    await expect.poll(() => model.calls).toEqual(["essence", "review"]);
+    await pairPage(page, site, "default");
+    const row = page.locator(".inbox-essence");
+    await expect(row).toContainText("Unverified");
+    await expect(row).toContainText(draft.point.text);
+    await expect(row).not.toContainText("Source extract");
+    await page.locator(".row-link").click();
+    await expect(
+      page.getByText("Brief unavailable · Unverified Essence"),
+    ).toBeVisible();
+    await expect(page.locator(".verbatim")).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Open Essence", exact: true })
+      .click();
+    await expect(page.locator(".summary-text")).toContainText(draft.point.text);
+    await expect(page.locator(".summary-text")).toContainText(
+      "Unverified Essence",
+    );
+    await expect(page.locator(".review-note")).toHaveCount(0);
+    await expect(page.getByText("Referenced passages")).toBeVisible();
+    expect(model.calls).toEqual(["essence", "review", "brief", "review"]);
+  } finally {
+    await site.close();
+  }
+});

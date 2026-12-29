@@ -16,7 +16,12 @@ import { fixture } from "./feeds/publisher.ts";
 import { liveStageSummary } from "../src/data/live-summaries";
 import { depthKey } from "../src/data/inbox-essences";
 import { verbatimPassage } from "../src/data/verbatim";
-import { betaEngine, type StageSummary } from "../shared/summary";
+import {
+  betaEngine,
+  extractPrefix,
+  qwenEssenceEngine,
+  type StageSummary,
+} from "../shared/summary";
 import { engineKey } from "../src/data/summary-cache";
 
 const xml = fixture("debian-election.atom");
@@ -446,6 +451,51 @@ it("a delayed rejection for the previous edition cannot delete a newly delivered
       liveStageSummary(db, session, next, "brief", false),
     ).rejects.toThrow("Stale");
     expect(await db.summaries.count()).toBe(0);
+  } finally {
+    await db.delete();
+  }
+});
+
+it("ignores offline extracts and retains a generated replacement with its advisory flag", async () => {
+  const db = new LiveLibrary(crypto.randomUUID());
+  const a = adaptDelivery(original);
+  const prior: StageSummary = {
+    depth: "essence",
+    revision: a.bodyHash,
+    coverage: "complete",
+    engine: qwenEssenceEngine,
+    paragraphs: [extractPrefix + "“An old source sentence.”"],
+    evidence: [[1]],
+  };
+  const updated = {
+    ...prior,
+    advisory: true,
+    paragraphs: ["The author reports the ballot result."],
+  };
+  const read = {
+    async request<T>() {
+      return updated as T;
+    },
+  };
+  try {
+    await db.articles.put(a);
+    await db.summaryConfig.put({ id: "active", engine: prior.engine });
+    for (const key of [depthKey(a.id, "essence"), engineKey(a.id, prior)])
+      await db.summaries.put({
+        key,
+        articleId: a.id,
+        summary: prior,
+        paragraphs: prior.paragraphs,
+      });
+    await expect(
+      liveStageSummary(db, read, a, "essence", true),
+    ).rejects.toThrow(/not cached/);
+    expect(
+      await liveStageSummary(db, read, a, "essence", false, "cached"),
+    ).toEqual(updated);
+    expect(await liveStageSummary(db, read, a, "essence", true)).toEqual(
+      updated,
+    );
   } finally {
     await db.delete();
   }

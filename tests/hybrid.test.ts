@@ -24,7 +24,12 @@ import {
 import { ReadingSync } from "../service/reading-sync.ts";
 import { EssenceQueue } from "../service/essence-queue.ts";
 import { LocalQwen } from "../service/local-qwen.ts";
-import { qwenEngine } from "../shared/summary.ts";
+import {
+  qwenEngine,
+  extractPrefix,
+  qwenEssenceEngine,
+} from "../shared/summary.ts";
+import { summaryCacheKey } from "../service/summaries.ts";
 import { type Wire } from "../service/replica-link.ts";
 import { localFixture } from "./ai/qwen-fixture.ts";
 import { fixtureFeed, source } from "./ai/terra-fixture.ts";
@@ -1262,5 +1267,54 @@ it.each([true, false])(
     expect(laptop.reads()).toContainEqual(
       expect.objectContaining({ field: "archived", value: false, clock: 4 }),
     );
+  },
+);
+
+it.each(["home", "laptop"])(
+  "replaces an obsolete %s source extract with the peer's generated advisory Essence",
+  async (stale) => {
+    await home.poller.subscribe(owner, example);
+    await pair();
+    await sync();
+    const text = "Wind may explain the higher inlet measurements.";
+    const extract = extractPrefix + "“" + source[0] + "”";
+    for (const [role, m] of Object.entries({ home, laptop })) {
+      const a = m.a();
+      const key = summaryCacheKey(
+        owner,
+        a.id,
+        a.revision,
+        a,
+        "essence",
+        qwenEssenceEngine,
+      );
+      const summary = {
+        depth: "essence",
+        revision: a.revision,
+        coverage: a.coverage,
+        engine: qwenEssenceEngine,
+        paragraphs: [stale === role ? extract : text],
+        evidence: [[1, 2]],
+        ...(stale !== role && { advisory: true }),
+      };
+      m.db.db
+        .prepare("INSERT OR REPLACE INTO ai_cache VALUES(?,?,?,?)")
+        .run(key, a.id, a.revision, JSON.stringify(summary));
+    }
+    packets = [];
+    await sync();
+    await sync();
+    expect(packets.join("")).not.toContain(extractPrefix);
+    for (const m of [home, laptop]) {
+      const response = await m.req("essence", true);
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({
+        paragraphs: [text],
+        advisory: true,
+        evidence: [[1, 2]],
+      });
+      expect(m.rep.status().alternates).toBe(0);
+      expect(m.mock.calls).toEqual([]);
+    }
   },
 );
