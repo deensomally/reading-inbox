@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { ownerPreview } from "./preview.ts";
+import { depthSettings } from "../reading/depths.ts";
 import { pairPage } from "./journey.ts";
 import { localFixture, draft } from "../ai/qwen-fixture.ts";
 import { fixtureFeed } from "../ai/terra-fixture.ts";
@@ -80,6 +81,14 @@ export function edits(site: Site) {
     .items.map((i) => i.edit);
 }
 
+export async function chooseOneFeed(page: Page) {
+  const settings = await depthSettings(page);
+  await page.getByLabel("Default feed").selectOption("single");
+  await settings.close();
+  await expect(page.locator(".feed-modes, .feed-tools")).toHaveCount(0);
+  await expect(page.locator(".row-link")).toHaveCount(1);
+}
+
 // Android uses its usual adb loopback forward for an actual service worker.
 // The independent Serve HTTPS/identity boundary is exercised in devices.spec.
 export async function verifyPixel(
@@ -90,6 +99,7 @@ export async function verifyPixel(
   try {
     forward?.(m.home.port, true);
     await pairPage(page, m.home);
+    await chooseOneFeed(page);
     await page.locator(".row-link").click();
     await expect(page.locator(".summary-text")).toContainText(
       draft.meaning.text,

@@ -18,9 +18,9 @@ Use one synchronised library across two full Windows installations and a paired 
 
 On wide screens keep the subscription inbox beside the opened article. Offer a direct Original link and keep the existing headline reading path. Show the available edition with its access label. Preserve list and article positions independently and retain single-pane reading on phones. Let the Windows shortcut start the local reader in the background, reconnect when dependencies arrive and support an optional measurement of private RAM use at sign-in. [Desktop guide](docs/DESKTOP_READING.md)
 
-## One feed on the home PC
+## One feed on paired readers
 
-Offer one chronological feed in the paired home browser. Show each headline immediately and add an accepted Essence in place when available. Keep the choice local to this browser. Offer a single explicit action to use that layout, load more on scroll and resume local preparation for new or revised articles and nearby older unread articles. Target 100 eligible items, then up to 25 more at a time. Keep the existing allowance and scheduled hours. Reopening the bookmark must respect a later pause. [Setup and checks](docs/DESKTOP_READING.md#one-feed-on-the-home-pc)
+Offer one chronological feed on home, laptop Local, laptop Remote and Pixel. Each browser origin chooses its own layout. Only the local home browser offers the combined preparation preset. Show each headline immediately and add an accepted Essence in place when available. Keep the choice local to this browser. Offer a single explicit action to use that layout, load more on scroll and resume local preparation for new or revised articles and nearby older unread articles. Target 100 eligible items, then up to 25 more at a time. Keep the existing allowance and scheduled hours. Reopening the bookmark must respect a later pause. [Setup and checks](docs/DESKTOP_READING.md#one-feed-on-the-home-pc)
 
 ## Version 1.0 · Everyday reading
 
