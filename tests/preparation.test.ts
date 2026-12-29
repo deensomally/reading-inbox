@@ -1896,9 +1896,13 @@ it("replaces PR 32 extracts, reopens old failures once and preserves generated r
       "INSERT INTO continuous_failures SELECT article_id,change_seq FROM essence_jobs WHERE article_id=?",
     )
     .run(blocked.id);
-  db.db.exec("DELETE FROM settings WHERE name='generated-essence-v1'");
+  db.db.exec("DROP TABLE preparation_migrations");
+  const settings = db.db.prepare("SELECT * FROM settings ORDER BY rowid").all();
   restart();
   const next = work();
+  expect(db.db.prepare("SELECT * FROM settings ORDER BY rowid").all()).toEqual(
+    settings,
+  );
   next.data.review = { overall: "uncertain" };
   expect(next.queue.previews(owner, [old.id])).toEqual([]);
   await run(next.queue, 6);

@@ -14,6 +14,7 @@ import {
 export function installPreparation(db: DatabaseSync) {
   db.exec(`
     CREATE INDEX IF NOT EXISTS inbox_priority ON essence_jobs(owner, priority DESC, article_id);
+    CREATE TABLE IF NOT EXISTS preparation_migrations (name TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS continuous_failures (
       article_id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
       change_seq INTEGER NOT NULL);
@@ -48,7 +49,7 @@ export function installPreparation(db: DatabaseSync) {
   // The original remains available until a generated result replaces it.
   const upgraded = db
     .prepare(
-      "INSERT OR IGNORE INTO settings(name,value) VALUES('generated-essence-v1','1')",
+      "INSERT OR IGNORE INTO preparation_migrations(name) VALUES('generated-essence-v1')",
     )
     .run();
   if (upgraded.changes) {
