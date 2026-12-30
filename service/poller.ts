@@ -1,4 +1,8 @@
-import { restrictedUses, responseDirectives } from "./private-policy.ts";
+import {
+  restrictedUses,
+  responseDirectives,
+  substackHost,
+} from "./private-policy.ts";
 import type { Outline } from "../shared/opml.ts";
 import { Catalog, describeFeed, type Edition, type Feed } from "./catalog.ts";
 import { createDownloader, subscriptionUrl } from "./network.ts";
@@ -52,6 +56,57 @@ export class Poller {
   private tail = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   private ticking = false;
+  private handoff?: (
+    f: Feed,
+    entries: NonNullable<Edition["parsed"]>["entries"],
+  ) => void;
+  onDescriptions(callback: NonNullable<Poller["handoff"]>) {
+    this.handoff = callback;
+  }
+
+  // The same serial downloader, public-address checks, robots cache, limits
+  // and cooldowns as a normal feed. No validators or credentials are forwarded.
+  publisher(url: string, discover = false) {
+    return this.queue("publisher:" + url, async () => {
+      const u = new URL(url);
+      if (
+        u.protocol !== "https:" ||
+        u.search ||
+        this.terms.has(u.origin) ||
+        substackHost(url)
+      )
+        return;
+      const r = await this.download(url, undefined, "publisher");
+      if (r.status !== 200)
+        throw publisherError(r.status, r.headers, this.now());
+      if (
+        storageRestricted(r.headers) ||
+        restrictedUses(responseDirectives(r.headers)) ||
+        new URL(r.url).origin !== u.origin
+      )
+        return;
+      const body = decodeDocument(r.bytes, r.headers.get("content-type"));
+      if (discover) {
+        if (
+          !/text\/html/i.test(r.headers.get("content-type") ?? "") ||
+          /<meta\b[^>]*(?:noai|no-ai|none|noindex|noarchive|nosnippet|nofollow)\b/i.test(
+            body,
+          )
+        )
+          return;
+        const href = discoverAlternate(body, r.url);
+        if (new URL(href).origin === u.origin) return { href };
+        return;
+      }
+      return {
+        parsed: parseFeed(body, r.url, {
+          terms: this.terms,
+          headerDirectives: responseDirectives(r.headers),
+          proofs: this.proofs,
+        }),
+      };
+    });
+  }
   constructor(catalog: Catalog, options: PollOptions = {}) {
     this.catalog = catalog;
     this.descriptions = options.descriptions;
@@ -125,6 +180,8 @@ export class Poller {
           : undefined;
       parsed = parseFeed(input, response.url, {
         description,
+        temporaryDescription:
+          !!this.handoff && (!f || response.url === f.validator_url),
         responseNoStore: /\bno-store\b/i.test(
           response.headers.get("cache-control") ?? "",
         ),
@@ -217,6 +274,8 @@ export class Poller {
           this.jitter(),
           outline,
         );
+        if (edition.parsed && accepted.added)
+          this.handoff?.(accepted, edition.parsed.entries);
         return {
           status: "subscribed",
           subscription: describeFeed(accepted),
@@ -251,6 +310,7 @@ export class Poller {
       if (applied && edition.parsed) {
         try {
           description?.commit();
+          this.handoff?.(f, edition.parsed.entries);
         } catch {
           this.descriptions?.clear();
         }

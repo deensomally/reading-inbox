@@ -138,6 +138,8 @@ export function buildCatalog(
   return { rows, publications, topics, status, inboxUnread, needsIndex };
 }
 export type SearchCatalog = ReturnType<typeof buildCatalog> & {
+  liveRanks?: ReadonlyMap<string, number>;
+  newEssences?: ReadonlyMap<string, string>;
   essenceReady?: boolean;
   acceptedEssences?: Map<string, import("../../shared/summary").StageSummary>;
 };
@@ -232,7 +234,7 @@ export function resultPage(
   const groups: PublicationPage[] = [];
   // Sparse queries visit only matching postings. Common queries reuse the
   // warm sort order and ungrouped queries stop when the page is full.
-  const sparse = ids.size <= c.rows.size / 4;
+  const sparse = !c.liveRanks && ids.size <= c.rows.size / 4;
   let source = ordered;
   if (sparse) {
     source = [];

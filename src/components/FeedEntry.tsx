@@ -28,6 +28,7 @@ export const FeedEntry = memo(function FeedEntry({
   selected,
   brief,
   essence,
+  fresh,
   collection,
   showLength,
   returnHeight,
@@ -37,6 +38,7 @@ export const FeedEntry = memo(function FeedEntry({
   selected?: boolean;
   brief: boolean;
   essence?: StageSummary;
+  fresh?: boolean;
   collection: Collection;
   showLength: boolean;
   returnHeight?: number;
@@ -106,11 +108,15 @@ export const FeedEntry = memo(function FeedEntry({
   }
   const showScope =
     essence &&
-    (essence.pasted || essence.newsletter || essence.coverage !== "complete");
+    (essence.recovered ||
+      essence.pasted ||
+      essence.newsletter ||
+      essence.coverage !== "complete");
   return (
     <article
       className={"article-row feed-entry" + (s.opened ? " seen" : "")}
       data-article-id={a.id}
+      data-new-essence={fresh && essence ? "true" : undefined}
       style={returnHeight ? { minHeight: returnHeight } : undefined}
       onPointerDown={begin}
       onPointerMove={move}
@@ -149,6 +155,7 @@ export const FeedEntry = memo(function FeedEntry({
           <h2>{a.title}</h2>
           {essence && (
             <p className="inbox-essence">
+              {fresh && <small className="fresh-line">New Essence</small>}
               {essence.engine.startsWith("simulation/") && (
                 <small>Simulated · </small>
               )}
@@ -156,7 +163,9 @@ export const FeedEntry = memo(function FeedEntry({
                 <small
                   title={reviewExplanation(essence.reviewIssues) || undefined}
                 >
-                  {essence.newsletter || essence.engine === qwenEssenceEngine
+                  {essence.recovered ||
+                  essence.newsletter ||
+                  essence.engine === qwenEssenceEngine
                     ? "Unverified"
                     : "Uncertain source review"}{" "}
                   ·{" "}
@@ -164,21 +173,25 @@ export const FeedEntry = memo(function FeedEntry({
               )}
               {showScope && (
                 <small>
-                  {essence.newsletter
-                    ? "From email"
-                    : essence.pasted
-                      ? "From pasted text"
-                      : essence.descriptionOnly
-                        ? "From feed description"
-                        : essence.coverage === "excerpt" && !a.subscriberOnly
-                          ? "Excerpt summary"
-                          : readableLabel(
-                              {
-                                coverage: essence.coverage,
-                                subscriberOnly: a.subscriberOnly,
-                              },
-                              true,
-                            )}{" "}
+                  {essence.recovered
+                    ? essence.recovered === "publisher"
+                      ? "From publisher feed"
+                      : "From feed description"
+                    : essence.newsletter
+                      ? "From email"
+                      : essence.pasted
+                        ? "From pasted text"
+                        : essence.descriptionOnly
+                          ? "From feed description"
+                          : essence.coverage === "excerpt" && !a.subscriberOnly
+                            ? "Excerpt summary"
+                            : readableLabel(
+                                {
+                                  coverage: essence.coverage,
+                                  subscriberOnly: a.subscriberOnly,
+                                },
+                                true,
+                              )}{" "}
                   ·{" "}
                 </small>
               )}

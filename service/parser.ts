@@ -509,6 +509,7 @@ export function parseFeed(
   {
     storeText = true,
     responseNoStore = false,
+    temporaryDescription = false,
     description = undefined as
       | ((
           source: string,
@@ -738,11 +739,12 @@ export function parseFeed(
         );
       });
     let descriptionRequest: Entry["descriptionRequest"];
+    let fallbackDescription: string[] | undefined;
     // No-store still yields metadata only. A specifically selected public RSS
     // description may be read once by local Qwen during this delivery.
     if (
       !storeText &&
-      description &&
+      (description || (temporaryDescription && newsletterMatch)) &&
       !atom &&
       !full &&
       summary &&
@@ -771,9 +773,18 @@ export function parseFeed(
         !restrictedUses(text) &&
         permission.copy &&
         permission.summarise
-      )
-        descriptionRequest =
-          description(sourceId, url, paragraphs(text)) || undefined;
+      ) {
+        const lines = paragraphs(text);
+        descriptionRequest = description?.(sourceId, url, lines) || undefined;
+        if (
+          !descriptionRequest &&
+          temporaryDescription &&
+          newsletterMatch &&
+          new URL(url).origin === new URL(feedUrl).origin &&
+          url.startsWith("https://")
+        )
+          fallbackDescription = lines;
+      }
     }
     const permissionSource = reviewed
       ? "entry"
@@ -809,6 +820,7 @@ export function parseFeed(
       ),
       content,
       ...(newsletterMatch ? { newsletterMatch: true as const } : {}),
+      ...(fallbackDescription ? { fallbackDescription } : {}),
       ...(descriptionRequest ? { descriptionRequest } : {}),
     };
   });

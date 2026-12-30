@@ -45,6 +45,7 @@ import {
   type DescriptionScope,
 } from "./description-inbox.ts";
 import { grantStore } from "./gmail-grant.ts";
+import { PublisherRecovery } from "./publisher-recovery.ts";
 import { GmailWorker } from "./gmail-worker.ts";
 export function feedApp(
   catalog: Catalog,
@@ -121,8 +122,15 @@ export function feedApp(
       ? grantStore(options.gmailDirectory, installation(catalog)!.id)
       : undefined;
   const newsletters =
-    store && hybrid && summaries instanceof LocalQwen
-      ? new GmailWorker(catalog, hybrid.owner, summaries, store)
+    hybrid?.role === "home" && summaries instanceof LocalQwen
+      ? new GmailWorker(
+          catalog,
+          hybrid.owner,
+          summaries,
+          store,
+          fetch,
+          new PublisherRecovery(catalog, hybrid.owner, poller, options.now),
+        )
       : undefined;
   app.addHook("onListen", async () => {
     newsletters?.start();

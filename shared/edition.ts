@@ -2,6 +2,7 @@ import {
   betaEngine,
   qwenEssenceEngine,
   qwenMailEngine,
+  qwenFeedEngine,
   qwenPastedEngine,
   extractPrefix,
   type Coverage,
@@ -82,6 +83,8 @@ export function displayableSummary(
 ): s is StageSummary {
   return (
     !!s &&
+    !s.recovered &&
+    s.engine !== qwenFeedEngine &&
     !s.newsletter &&
     s.engine !== qwenMailEngine &&
     !s.pasted &&
@@ -127,6 +130,8 @@ export function displayableInbox(
   descriptionOnly = false,
 ): s is StageSummary {
   if (
+    s?.recovered ||
+    s?.engine === qwenFeedEngine ||
     s?.pasted ||
     s?.newsletter ||
     s?.engine === qwenPastedEngine ||
@@ -134,14 +139,20 @@ export function displayableInbox(
   )
     return (
       !!s &&
-      (s.newsletter === true
-        ? s.engine === qwenMailEngine &&
+      (s.recovered !== undefined
+        ? (s.recovered === "publisher" || s.recovered === "description") &&
+          s.engine === qwenFeedEngine &&
+          !s.newsletter &&
           !s.pasted &&
           (!s.sampled || !!s.advisory)
-        : s.pasted === true &&
-          s.engine === qwenPastedEngine &&
-          !s.advisory &&
-          !s.sampled) &&
+        : s.newsletter === true
+          ? s.engine === qwenMailEngine &&
+            !s.pasted &&
+            (!s.sampled || !!s.advisory)
+          : s.pasted === true &&
+            s.engine === qwenPastedEngine &&
+            !s.advisory &&
+            !s.sampled) &&
       !s.descriptionOnly &&
       s.depth === "essence" &&
       s.revision === revision &&

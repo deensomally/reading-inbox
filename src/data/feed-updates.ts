@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ListPosition } from "../navigation";
 import type { SearchCatalog } from "./search";
 import type { StageSummary } from "../../shared/summary";
 
@@ -20,26 +21,28 @@ type Snapshot = ReturnType<typeof feedSnapshot>;
 export function pendingFeed(c: SearchCatalog, shown: Snapshot) {
   const unarchived = new Set(c.status.unarchived);
   const acceptedEssences = new Map(c.acceptedEssences);
-  let articles = 0,
-    essences = 0;
+  const newRows = new Set<string>(),
+    newLines = new Set<string>();
   for (const id of c.status.unarchived) {
     if (!shown.ids.has(id)) {
-      articles++;
+      newRows.add(id);
       unarchived.delete(id);
       acceptedEssences.delete(id);
     } else {
       const s = acceptedEssences.get(id);
       if (s && shown.lines.get(id) !== key(s)) {
-        essences++;
+        newLines.add(id);
         acceptedEssences.delete(id);
       }
     }
   }
   return {
-    articles,
-    essences,
+    articles: newRows.size,
+    essences: newLines.size,
+    newRows,
+    newLines,
     catalog:
-      articles || essences
+      newRows.size || newLines.size
         ? { ...c, acceptedEssences, status: { ...c.status, unarchived } }
         : c,
   };
@@ -55,7 +58,8 @@ export function updateLabel(articles: number, essences: number) {
 export type FeedUpdates = {
   label: string;
   articles: number;
-  apply: () => void;
+  count: number;
+  apply: (position?: ListPosition) => void;
 };
 
 export function useFeedUpdates(
@@ -65,6 +69,12 @@ export function useFeedUpdates(
   ready: boolean,
 ) {
   const [shown, setShown] = useState<Snapshot>();
+  const [spotlight, setSpotlight] = useState<{
+    ranks: Map<string, number>;
+    badges: Map<string, string>;
+    back?: ListPosition;
+  }>();
+  if (!enabled && spotlight) setSpotlight(undefined);
   if (!enabled && shown) setShown(undefined);
   // A collection is delivered in pages. Even if the user scrolls the first
   // page, wait for collection and the initial summary index before counting.
@@ -79,13 +89,42 @@ export function useFeedUpdates(
       return { catalog, opening: enabled && !shown };
     const pending = pendingFeed(catalog, shown);
     const label = updateLabel(pending.articles, pending.essences);
+    // The click closes over exactly the rendered batch. Later IndexedDB
+    // emissions are compared against that snapshot on the next render.
     const updates = label
       ? {
           label,
           articles: pending.articles,
-          apply: () => setShown(feedSnapshot(catalog)),
+          count: pending.articles + pending.essences,
+          apply: (back?: ListPosition) => {
+            const ranks = new Map<string, number>(),
+              badges = new Map<string, string>();
+            for (const id of pending.newRows) ranks.set(id, 0);
+            for (const id of pending.newLines) {
+              ranks.set(id, 1);
+              badges.set(id, catalog.acceptedEssences!.get(id)!.revision);
+            }
+            setSpotlight({
+              ranks,
+              badges,
+              back: back && back.top > 1 ? back : spotlight?.back,
+            });
+            setShown(feedSnapshot(catalog));
+          },
         }
       : undefined;
-    return { catalog: pending.catalog, updates, opening: false };
-  }, [catalog, enabled, shown, inbox]);
+    return {
+      catalog: spotlight
+        ? {
+            ...pending.catalog,
+            liveRanks: spotlight.ranks,
+            newEssences: spotlight.badges,
+          }
+        : pending.catalog,
+      updates,
+      opening: false,
+      returnPlace: spotlight?.back,
+      resume: () => setSpotlight(undefined),
+    };
+  }, [catalog, enabled, shown, inbox, spotlight]);
 }

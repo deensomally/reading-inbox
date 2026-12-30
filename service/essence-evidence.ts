@@ -15,6 +15,22 @@ export function bestEvidence(
   original: number[],
   valid: (ids: number[]) => boolean,
 ): number[] | undefined {
+  const names = new Set(
+    (text.match(/\b\p{Lu}[\p{L}-]{2,}/gu) ?? []).map((w) => w.toLowerCase()),
+  );
+  const limits = new Set([
+    "unless",
+    "only",
+    "may",
+    "might",
+    "could",
+    "without",
+    "never",
+    "not",
+    "unlikely",
+    "perhaps",
+    "except",
+  ]);
   const terms = [...words(text)],
     sets = passages.map(words);
   if (!terms.length || !sets.length) return;
@@ -24,7 +40,15 @@ export function bestEvidence(
         Math.log(
           (sets.length + 1) / (1 + sets.filter((s) => s.has(w)).length),
         )) *
-      (/\p{N}/u.test(w) ? 2 : 1),
+      (/\p{N}/u.test(w)
+        ? 3
+        : names.has(w) || limits.has(w)
+          ? 1.8
+          : /^(the|and|that|for|from|with|are|has|was|says|this|into|one|but)$/.test(
+                w,
+              )
+            ? 0.1
+            : 1),
   );
   const rows = sets.map((s, i) => ({
     id: i + 1,

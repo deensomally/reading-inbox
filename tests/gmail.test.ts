@@ -4,6 +4,7 @@ import { feedApp } from "../service/app.ts";
 import { LocalQwen } from "../service/local-qwen.ts";
 import { qwenEngine, qwenMailEngine } from "../shared/summary.ts";
 import { preparationDefaults } from "../shared/preparation.ts";
+import { PublisherRecovery } from "../service/publisher-recovery.ts";
 import { GmailWorker } from "../service/gmail-worker.ts";
 import {
   gmail,
@@ -24,7 +25,11 @@ const host = "desk.example.ts.net",
 export const emptyFeed = rss(
   "<item><guid>inlet</guid><title>Inlet report</title><link>/inlet</link></item>",
 );
-async function setup(body = emptyFeed, header = "") {
+async function setup(
+  body = emptyFeed,
+  header = "",
+  alternate?: (url: string) => string,
+) {
   const db = new Catalog(":memory:"),
     model = localFixture(),
     mail = mailFixture();
@@ -32,25 +37,33 @@ async function setup(body = emptyFeed, header = "") {
     hybrid: { owner, host, role: "home" },
     tailnet: { host, login: "reader@example.org" },
     localQwen: { transport: model.transport },
-    download: async (url) => ({
+    download: async (url, _, purpose) => ({
       url,
       aliases: [url],
       status: 200,
       headers: new Headers({
-        "content-type": "application/xml",
-        "cache-control": header,
+        "content-type":
+          url.endsWith("/") && purpose === "publisher"
+            ? "text/html"
+            : "application/xml",
+        "cache-control": purpose === "publisher" ? "" : header,
       }),
-      bytes: new TextEncoder().encode(body),
+      bytes: new TextEncoder().encode(
+        purpose === "publisher" && alternate ? alternate(url) : body,
+      ),
     }),
   });
   const ai = new LocalQwen(db, model.transport);
   ai.configure(owner, true, 0, qwenEngine);
   const prep = service.replica!.preparation!;
   prep.configure(owner, { ...preparationDefaults, continuous: true });
+  const recovery = alternate
+    ? new PublisherRecovery(db, owner, service.poller)
+    : undefined;
   await service.poller.subscribe(owner, example);
   const row = db.db.prepare("SELECT id,revision FROM articles").get()!;
   const worker = () =>
-    new GmailWorker(db, owner, ai, mail.store, mail.transport);
+    new GmailWorker(db, owner, ai, mail.store, mail.transport, recovery);
   return {
     db,
     model,
@@ -436,3 +449,131 @@ it("a missing label response or rejected list is still an error", async () => {
     gmail("test-access", signal, rejected).selected(mail.label.id),
   ).rejects.toThrow();
 });
+
+const discovery =
+  '<head><link rel="alternate" type="application/rss+xml" href="/direct.xml"></head>';
+it.each(["publisher", "description"] as const)(
+  "prepares %s ahead of mail, without changing the article or needing a browser",
+  async (kind) => {
+    const calls: string[] = [];
+    const { db, worker, mail, model, service, prep, row } = await setup(
+      fixtureFeed(),
+      "no-store",
+      (url) => {
+        calls.push(url);
+        return url.endsWith("/")
+          ? discovery
+          : kind === "publisher"
+            ? fixtureFeed()
+            : fixtureFeed("Another story");
+      },
+    );
+    const runner = worker();
+    try {
+      await prep.work();
+      await runner.scan();
+      expect(calls).toEqual([
+        "https://publisher.example.org/",
+        "https://publisher.example.org/direct.xml",
+      ]);
+      expect(mail.calls).toEqual([]);
+      const headers = { authorization: "Bearer " + db.credential(owner) };
+      const response = await service.app.inject({
+        url: "/api/essence-index",
+        headers,
+      });
+      const saved = response.json().items[0]?.summary;
+      expect(saved).toMatchObject({
+        revision: row.revision,
+        paragraphs: [model.data.point.text],
+        recovered: kind,
+        evidence: [],
+      });
+      expect(
+        displayableInbox(saved, row.revision as string, saved.coverage),
+      ).toBe(true);
+      expect(
+        displayableInbox(
+          { ...saved, newsletter: true },
+          saved.revision,
+          saved.coverage,
+        ),
+      ).toBe(false);
+      expect(
+        displayableSummary(saved, saved.revision, saved.coverage, "essence"),
+      ).toBe(false);
+      expect(db.db.prepare("SELECT id,revision FROM articles").all()).toEqual([
+        row,
+      ]);
+      expect(
+        db.db.prepare("SELECT body_bytes FROM articles").get()?.body_bytes,
+      ).toBe(0);
+      await runner.scan();
+      await worker().scan();
+      expect(model.calls.filter((x) => x === "essence")).toHaveLength(1);
+      expect(calls).toHaveLength(2);
+    } finally {
+      await runner.stop();
+      await service.app.close();
+    }
+  },
+);
+it.each(["wrong", "foreign", "withdrawal", "ambiguous", "restricted"] as const)(
+  "does not trust a %s secondary source or repeat discovery after a restart",
+  async (kind) => {
+    const calls: string[] = [];
+    const { db, mail, model, service, prep, worker } = await setup(
+      emptyFeed,
+      "no-store",
+      (url) => {
+        calls.push(url);
+        if (url.endsWith("/"))
+          return kind === "foreign"
+            ? discovery.replace(
+                "/direct",
+                "https://unrelated.example.org/direct",
+              )
+            : discovery;
+        if (kind === "ambiguous")
+          return fixtureFeed().replace(
+            "</channel>",
+            "<item><guid>duplicate</guid><link>/inlet</link><title>Inlet report</title></item></channel>",
+          );
+        if (kind === "restricted")
+          return fixtureFeed().replace(
+            "<channel>",
+            "<channel><copyright>noai</copyright>",
+          );
+        if (kind === "withdrawal")
+          return fixtureFeed().replace(
+            "<item>",
+            '<deleted-entry xmlns="http://purl.org/atompub/tombstones/1.0" ref="inlet"/><item>',
+          );
+        return fixtureFeed("Other title");
+      },
+    );
+    try {
+      await prep.work();
+      mail.store.current = () => "";
+      await worker().scan();
+      const initial = calls.length;
+      expect(initial).toBeGreaterThan(0);
+      expect(
+        calls.every((u) => new URL(u).origin === new URL(example).origin),
+      ).toBe(true);
+      await worker().scan();
+      expect(calls).toHaveLength(initial);
+      for (let i = 0; i < 4; i++) {
+        db.db.exec("UPDATE publisher_attempts SET due=0");
+        await worker().scan();
+      }
+      expect(
+        db.db.prepare("SELECT attempts FROM publisher_attempts").get()
+          ?.attempts,
+      ).toBe(3);
+      expect(model.calls).toEqual([]);
+    } finally {
+      await service.app.close();
+    }
+  },
+);

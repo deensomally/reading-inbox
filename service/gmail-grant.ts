@@ -1,11 +1,15 @@
 import { spawn } from "node:child_process";
 import {
   mkdirSync,
+  copyFileSync,
+  constants,
+  renameSync,
   existsSync,
   readFileSync,
   writeFileSync,
   unlinkSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { digest } from "./types.ts";
 import type { Grant } from "./gmail-api.ts";
@@ -72,7 +76,7 @@ export function grantStore(directory: string, installation: string) {
         throw Error();
       await run("Start-Process -FilePath $v", url);
     },
-    async save(grant: Grant) {
+    async save(grant: Grant, replace?: string) {
       const json = Buffer.from(JSON.stringify(grant));
       const blob = await protect("Protect", json);
       if (
@@ -82,7 +86,22 @@ export function grantStore(directory: string, installation: string) {
       )
         throw Error();
       mkdirSync(folder, { recursive: true, mode: 0o700 });
-      writeFileSync(file, blob, { mode: 0o600, flag: "wx" });
+      if (!replace)
+        return writeFileSync(file, blob, { mode: 0o600, flag: "wx" });
+      // Replacing an existing connection must not orphan the old grant if
+      // verification, disk writes or the Windows atomic replacement fails.
+      const candidate = file + "." + randomUUID() + ".staged";
+      const previous = file + "." + randomUUID() + ".previous";
+      if (current() !== replace) throw Error();
+      writeFileSync(candidate, blob, { mode: 0o600, flag: "wx" });
+      if (readFileSync(candidate, "utf8") !== blob) throw Error();
+      copyFileSync(file, previous, constants.COPYFILE_EXCL);
+      if (
+        digest(readFileSync(previous, "utf8")) !== replace ||
+        current() !== replace
+      )
+        throw Error();
+      renameSync(candidate, file);
     },
     async load() {
       const blob = readFileSync(file, "utf8");

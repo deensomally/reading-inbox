@@ -1,3 +1,4 @@
+import type { PublisherRecovery } from "./publisher-recovery.ts";
 import type { Catalog } from "./catalog.ts";
 import type { LocalQwen } from "./local-qwen.ts";
 import {
@@ -8,7 +9,11 @@ import {
 import { summaryCacheKey } from "./summaries.ts";
 import { digest, FeedError } from "./types.ts";
 import { displayableInbox } from "../shared/edition.ts";
-import { qwenMailEngine, type StageSummary } from "../shared/summary.ts";
+import {
+  qwenFeedEngine,
+  qwenMailEngine,
+  type StageSummary,
+} from "../shared/summary.ts";
 import { continuousEssence } from "./qwen.ts";
 import { depthEvidence } from "./depth-evidence.ts";
 import { latestInbox, plan, stopped } from "./preparation-store.ts";
@@ -32,7 +37,8 @@ export class GmailWorker {
   private readonly catalog: Catalog;
   private readonly owner: string;
   private readonly ai: LocalQwen;
-  private readonly store: Store;
+  private readonly store?: Store;
+  private readonly recovery?: PublisherRecovery;
   private readonly transport: typeof fetch;
   private readonly shutdown = new AbortController();
   private timer?: ReturnType<typeof setTimeout>;
@@ -43,13 +49,15 @@ export class GmailWorker {
     catalog: Catalog,
     owner: string,
     ai: LocalQwen,
-    store: Store,
+    store: Store | undefined,
     transport = fetch,
+    recovery?: PublisherRecovery,
   ) {
     this.catalog = catalog;
     this.owner = owner;
     this.ai = ai;
     this.store = store;
+    this.recovery = recovery;
     this.transport = transport;
   }
 
@@ -78,7 +86,7 @@ export class GmailWorker {
       FROM latest i JOIN essence_jobs j ON i.article_id=j.article_id
       JOIN articles a ON a.id=j.article_id JOIN feeds f ON f.id=a.feed_id
       JOIN continuous_failures x ON x.article_id=j.article_id AND x.change_seq=j.change_seq
-      WHERE j.due=? AND f.paused=0 AND j.lease IS NULL AND j.preview IS NULL
+      WHERE j.due=? AND f.active=1 AND f.paused=0 AND j.lease IS NULL AND j.preview IS NULL
       AND NOT EXISTS(SELECT 1 FROM ai_cache c WHERE c.article_id=j.article_id AND c.revision=coalesce(
         (SELECT json_extract(metadata,'$.revision') FROM page_editions WHERE article_id=a.id),a.revision)
         AND json_extract(c.result,'$.depth')='essence')
@@ -107,7 +115,9 @@ export class GmailWorker {
     { target: t, paragraphs }: Delivery,
     valid: () => boolean,
     selected: () => Promise<boolean>,
+    kind?: StageSummary["recovered"],
   ) {
+    const engine = kind ? qwenFeedEngine : qwenMailEngine;
     const { catalog, owner } = this,
       db = catalog.db;
     const editions = new EssenceEditions(db);
@@ -132,6 +142,7 @@ export class GmailWorker {
           revision: t.revision,
           coverage: "excerpt" as const,
           paragraphs,
+          ...(kind === "description" ? { descriptionOnly: true as const } : {}),
           title: "",
           publication: "",
           author: null,
@@ -147,7 +158,7 @@ export class GmailWorker {
         };
         const draft = await continuousEssence(
           input,
-          { transport, signal, guard },
+          { transport, signal, guard, correct: true },
           depthEvidence(input, "essence"),
         );
         guard();
@@ -163,8 +174,8 @@ export class GmailWorker {
           const article = editions.get(owner, t.id)!.article;
           const summary: StageSummary = {
             ...draft,
-            engine: qwenMailEngine,
-            newsletter: true,
+            engine,
+            ...(kind ? { recovered: kind } : { newsletter: true as const }),
             coverage: newsletterCoverage(article),
             depth: "essence",
             revision: t.revision,
@@ -181,7 +192,7 @@ export class GmailWorker {
             t.revision,
             article,
             "essence",
-            qwenMailEngine,
+            engine,
           );
           const value = JSON.stringify(summary);
           db.prepare("INSERT INTO ai_cache VALUES(?,?,?,?)").run(
@@ -197,7 +208,7 @@ export class GmailWorker {
             .run(value, owner, t.id, t.seq);
           if (
             updated.changes !== 1 ||
-            editions.saved(owner, article)?.engine !== qwenMailEngine
+            editions.saved(owner, article)?.engine !== engine
           )
             throw stale();
           return summary;
@@ -209,14 +220,40 @@ export class GmailWorker {
     const generation = this.generation(),
       signal = this.shutdown.signal;
     if (!generation || !this.ai.availableForBackground) return;
-    const key = this.store.current();
-    if (!key) return;
-    const valid = () =>
-      this.generation() === generation && this.store.current() === key;
-    const targets = this.candidates();
+    const active = () => this.generation() === generation;
+    let targets = this.candidates();
     if (!targets.length) return;
+    if (this.recovery) {
+      const found = await this.recovery.next(targets, active);
+      if (!active()) return;
+      if (found) {
+        try {
+          await this.prepare(found, active, async () => active(), found.kind);
+          return;
+        } catch (error) {
+          if (
+            !(error instanceof FeedError) ||
+            ![
+              "invalid_summary",
+              "unsupported_claim",
+              "source_limit",
+              "invalid_review",
+            ].includes(error.code)
+          )
+            throw error;
+        }
+      }
+      const recovery = this.recovery;
+      targets = this.candidates().filter((t) => recovery.mailReady(t));
+    }
+    const store = this.store;
+    const key = store?.current();
+    if (!store || !key || !targets.length || !this.ai.availableForBackground)
+      return;
+    const valid = () =>
+      this.generation() === generation && store.current() === key;
     const signature = digest(JSON.stringify(targets.map((t) => t.seq)));
-    const grant = await this.store.load();
+    const grant = await store.load();
     if (!valid()) return;
     const token = await exchange(
       grant,
@@ -296,5 +333,6 @@ export class GmailWorker {
     this.shutdown.abort();
     clearTimeout(this.timer);
     await this.active;
+    this.recovery?.clear();
   }
 }
