@@ -71,6 +71,33 @@ it("retries only an unrelated citation and keeps every original word", async () 
   expect(r.paragraphs).toEqual([fx.data.point.text]);
   expect(fx.calls).toEqual(["essence", "review", "review", "review"]);
 });
+it("retains the warning without repeating a rejected citation review", async () => {
+  const fx = local((_, n): Record<string, string> | undefined =>
+    n === 1
+      ? { s1_p1: "unsupported" }
+      : n === 2
+        ? { s1_p3: "unsupported" }
+        : undefined,
+  );
+  fx.data.point = { text: claim, via: [1, 2] };
+  const r = await continuousEssence(
+    {
+      ...inlet,
+      author: "Vale",
+      paragraphs: [
+        "Vale attended the town meeting.",
+        inlet.paragraphs[1],
+        "Vale says tides may explain why the level rose near the inlet.",
+      ],
+    },
+    { ...fx.session, correct: true },
+    { admit: true },
+  );
+  expect(r.advisory).toBe(true);
+  expect(r.reviewIssues).toContain("citation-unsupported");
+  expect(r.evidence).toEqual([[1, 2]]);
+  expect(fx.calls).toEqual(["essence", "review", "review", "essence"]);
+});
 it.each(["dates", "figures", "names", "attribution", "qualifications"])(
   "a dissent on %s keeps the exact draft and a specific reason",
   async (key) => {

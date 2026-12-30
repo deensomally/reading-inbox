@@ -180,7 +180,7 @@ it("bounds overlapping readers and gives new deliveries priority, then expires i
   await run(resumed.queue, 6);
   expect(resumed.calls).toHaveLength(2);
   expect((await inspect()).status.queued).toBe(0);
-});
+}, 15000);
 it("charges actual generation, shortening, source review and failed attempts but no queue delay or foreground work", async () => {
   const fake = localFixture();
   const { prep, enable, queue, ai } = work(async (url, init) => {

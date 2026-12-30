@@ -817,6 +817,7 @@ async function improve(
   a: ReviewEdition,
   original: CheckedDraft,
   session: Session,
+  origin: "saved" | "fresh",
 ): Promise<CheckedDraft> {
   const issues = original.reviewIssues ?? [];
   if (
@@ -841,9 +842,10 @@ async function improve(
   const budget = AbortSignal.timeout(60000);
   session = { ...session, signal: AbortSignal.any([session.signal, budget]) };
   try {
-    // A purely mechanical failure may be repaired without changing the prose.
-    // Do not resubmit a known adverse claim under alternative citations.
+    // Fresh drafts already had a chance to relink in localReading. Never
+    // give the same rejected candidate another vote in the correction pass.
     if (
+      origin === "saved" &&
       issues.length &&
       issues.every(
         (r) =>
@@ -931,7 +933,7 @@ export async function correctSavedEssence(
     source.author,
     true,
   );
-  return improve(a, previous, session);
+  return improve(a, previous, session, "saved");
 }
 
 // A bounded sample includes the opening, middle and ending. Qwen sees
@@ -1045,7 +1047,7 @@ export async function continuousEssence(
     if (fitsEssence(a)) {
       const draft = await localReading(a, "essence", session, "advisory");
       if (admission.admit && draft.advisory && session.correct) {
-        return improve(a, draft, session);
+        return improve(a, draft, session, "fresh");
       }
       return applyScope(draft);
     }
