@@ -153,7 +153,11 @@ test("continuous home keeps a generated unverified Essence when review fails, in
       continuous: true,
     });
     await site.backend().poller.subscribe("local", site.testSource);
-    await expect.poll(() => model.calls).toEqual(["essence", "review"]);
+    // The one bounded correction repeats the rejected text. Keep the first
+    // draft and its warning without seeking a second vote on that wording.
+    await expect
+      .poll(() => model.calls)
+      .toEqual(["essence", "review", "essence"]);
     await pairPage(page, site, "default");
     const row = page.locator(".inbox-essence");
     await expect(row).toContainText("Unverified");
@@ -173,7 +177,13 @@ test("continuous home keeps a generated unverified Essence when review fails, in
     );
     await expect(page.locator(".review-note")).toHaveCount(0);
     await expect(page.getByText("Referenced passages")).toBeVisible();
-    expect(model.calls).toEqual(["essence", "review", "brief", "review"]);
+    expect(model.calls).toEqual([
+      "essence",
+      "review",
+      "essence",
+      "brief",
+      "review",
+    ]);
   } finally {
     await site.close();
   }
