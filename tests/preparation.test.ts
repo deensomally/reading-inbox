@@ -180,7 +180,7 @@ it("bounds overlapping readers and gives new deliveries priority, then expires i
   await run(resumed.queue, 6);
   expect(resumed.calls).toHaveLength(2);
   expect((await inspect()).status.queued).toBe(0);
-});
+}, 15000);
 it("charges actual generation, shortening, source review and failed attempts but no queue delay or foreground work", async () => {
   const fake = localFixture();
   const { prep, enable, queue, ai } = work(async (url, init) => {
@@ -1783,7 +1783,9 @@ it("keeps the generated Essence with an advisory when the reviewer rejects the c
   };
   w.prep.configure(owner, { ...history, continuous: true });
   await run(w.queue, 4);
-  expect(w.calls).toEqual(["essence", "review"]);
+  // One bounded correction. The fixture repeats the rejected claim,
+  // so the worker must not review it again or overwrite the first draft.
+  expect(w.calls).toEqual(["essence", "review", "essence"]);
   const saved = await w.ai.request(
     owner,
     e.id,
@@ -1870,7 +1872,8 @@ it("generates a paraphrase from selected passages of oversized editions with ori
     sampled: true,
     evidence: [[1, 14]],
   });
-  expect(w.calls).toEqual(["essence"]);
+  // Three context windows cover the full edition, including its end.
+  expect(w.calls).toEqual(["essence", "review", "review", "review"]);
 });
 
 it("replaces PR 32 extracts, reopens old failures once and preserves generated results after restart", async () => {

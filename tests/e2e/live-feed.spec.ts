@@ -67,7 +67,7 @@ test("One feed stages live arrivals at mid-scroll and applies a combined update 
     const pill = page.locator(".feed-updates button");
     const idFor = (num: number) =>
       db
-        .articles("local", 100)
+        .articles("local", 500)
         .items.find((a) => a.title === "Field bulletin " + num)!;
     const prepare = async (num: number) => {
       const a = idFor(num);
@@ -104,7 +104,18 @@ test("One feed stages live arrivals at mid-scroll and applies a combined update 
     await expect(pill).toBeInViewport();
     await stay();
     await expect(page.locator(".inbox-essence")).toHaveCount(0);
+    const date = await rows.first().locator("time").getAttribute("datetime");
     await pill.click();
+    const back = page.getByRole("button", { name: "Back to reading" });
+    const atTop = () =>
+      expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBe(0);
+    await atTop();
+    await expect(rows.first().locator(".fresh-line")).toHaveText("New Essence");
+    await expect(rows.first().locator("time")).toHaveAttribute(
+      "datetime",
+      date!,
+    );
+    await back.click();
     await stay();
     await expect(rows.first()).toContainText(draft.point.text);
     await expect(pill).toHaveCount(0);
@@ -130,7 +141,11 @@ test("One feed stages live arrivals at mid-scroll and applies a combined update 
     await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBe(0);
     await expect(rows.first()).toContainText("Field bulletin 102");
     await expect(rows.nth(1)).toContainText(draft.point.text);
-    await expect(rows.nth(4)).toContainText(draft.point.text);
+    await expect(rows.nth(3)).toContainText("Field bulletin 84");
+    await expect(rows.nth(3)).toContainText(draft.point.text);
+    await expect(rows.nth(3)).toHaveAttribute("data-new-essence", "true");
+    await expect(page.locator(".fresh-line")).toHaveCount(1);
+    await expect(rows.nth(4)).toContainText("Field bulletin 85");
     await expect(pill).toHaveCount(0);
     await pane.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(rows.nth(41)).toBeAttached();
@@ -141,6 +156,69 @@ test("One feed stages live arrivals at mid-scroll and applies a combined update 
     await page.reload();
     await expect(rows.first()).toContainText("Field bulletin 102");
     await expect(rows.nth(1)).toContainText(draft.point.text);
+    await expect(pill).toHaveCount(0);
+    await expect(rows.nth(3)).toContainText("Field bulletin 85");
+    await expect(page.locator(".fresh-line")).toHaveCount(0);
+    await pane.evaluate((el) => el.scrollTo(0, 0));
+    await atTop();
+    await deliver(103, 80);
+    await deliver(183, 80);
+    await page.reload();
+    await expect(pane).toHaveAttribute("aria-busy", "false", {
+      timeout: 20000,
+    });
+    await pane.evaluate((el) => el.scrollTo(0, 0));
+    await expect(rows.first()).toContainText("Field bulletin 262", {
+      timeout: 20000,
+    });
+    const deep = page.getByRole("heading", {
+      name: "Field bulletin 23",
+      exact: true,
+    });
+    await expect
+      .poll(
+        async () => {
+          if (await deep.count()) return true;
+          await pane.evaluate((el) => (el.scrollTop = el.scrollHeight));
+          return false;
+        },
+        { timeout: 15000 },
+      )
+      .toBe(true);
+    await deep.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await expect(deep).toBeInViewport();
+    const y = await deep.evaluate((el) => el.getBoundingClientRect().top);
+    await prepare(32);
+    await prepare(41);
+    await expect(pill).toHaveText("2 new Essences", { timeout: 14000 });
+    const unchanged = () =>
+      expect
+        .poll(() =>
+          deep.evaluate(
+            (el, h) => Math.abs(el.getBoundingClientRect().top - h),
+            y,
+          ),
+        )
+        .toBeLessThan(2);
+    await unchanged();
+    await pill.click();
+    await atTop();
+    for (const [i, n] of [41, 32].entries()) {
+      await expect(rows.nth(i)).toContainText("Field bulletin " + n);
+      await expect(rows.nth(i).locator(".inbox-essence")).toContainText(
+        draft.point.text,
+      );
+      await expect(rows.nth(i).locator(".fresh-line")).toBeInViewport();
+    }
+    await expect(pill).toHaveCount(0);
+    await prepare(33);
+    await expect(pill).toHaveText("1 new Essence", { timeout: 14000 });
+    await back.click();
+    await unchanged();
+    await expect(pill).toBeInViewport();
+    await pill.click();
+    await atTop();
+    await expect(rows.first()).toContainText("Field bulletin 33");
     await expect(pill).toHaveCount(0);
   } finally {
     await site.close();

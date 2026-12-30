@@ -65,7 +65,9 @@ export function localFixture() {
     const essence = keys.includes("point");
     const edit = keys.includes("focus") && keys.includes("text");
     const tokens = review
-      ? 420
+      ? keys.length === 1
+        ? 90
+        : 420
       : edit
         ? 180
         : essence

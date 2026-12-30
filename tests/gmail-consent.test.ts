@@ -64,6 +64,14 @@ it.runIf(process.platform === "win32")(
       expect(await store.load()).toEqual(grant);
       expect(grantStore(join(dir, "copy"), "test")!.current()).toBe("");
       expect(grantStore(join(dir, "feeds"), "other")!.current()).toBe("");
+      const before = store.current();
+      const next = { ...grant, client_id: "another-client" };
+      await expect(store.save(next, "not-current")).rejects.toThrow();
+      expect(await store.load()).toEqual(grant);
+      await store.save(next, before);
+      expect(await store.load()).toEqual(next);
+      await expect(store.save(grant, before)).rejects.toThrow();
+      expect(await store.load()).toEqual(next);
       store.disconnect();
       expect(store.current()).toBe("");
     } finally {

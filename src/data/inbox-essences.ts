@@ -8,6 +8,7 @@ import {
   qwenEngine,
   qwenEssenceEngine,
   qwenMailEngine,
+  qwenFeedEngine,
   qwenPastedEngine,
   type StageSummary,
 } from "../../shared/summary";
@@ -30,6 +31,7 @@ type Received = Delivered & { snapshot: Snapshot };
 const reviewedEngines = new Set([
   qwenEssenceEngine,
   qwenMailEngine,
+  qwenFeedEngine,
   qwenPastedEngine,
   qwenEngine,
   betaEngine,
@@ -268,6 +270,7 @@ export function useEssenceFilter(
         a?.summarySource &&
         inMode(entry.summary, personal) &&
         (entry.summary.pasted ||
+          entry.summary.recovered ||
           entry.summary.newsletter ||
           !!a.descriptionOnly === !!entry.summary.descriptionOnly) &&
         a.summaryRevision === entry.summary.revision &&

@@ -71,7 +71,34 @@ it("retries only an unrelated citation and keeps every original word", async () 
   expect(r.paragraphs).toEqual([fx.data.point.text]);
   expect(fx.calls).toEqual(["essence", "review", "review", "review"]);
 });
-it.each(["dates", "figures", "attribution", "qualifications"])(
+it("retains the warning without repeating a rejected citation review", async () => {
+  const fx = local((_, n): Record<string, string> | undefined =>
+    n === 1
+      ? { s1_p1: "unsupported" }
+      : n === 2
+        ? { s1_p3: "unsupported" }
+        : undefined,
+  );
+  fx.data.point = { text: claim, via: [1, 2] };
+  const r = await continuousEssence(
+    {
+      ...inlet,
+      author: "Vale",
+      paragraphs: [
+        "Vale attended the town meeting.",
+        inlet.paragraphs[1],
+        "Vale says tides may explain why the level rose near the inlet.",
+      ],
+    },
+    { ...fx.session, correct: true },
+    { admit: true },
+  );
+  expect(r.advisory).toBe(true);
+  expect(r.reviewIssues).toContain("citation-unsupported");
+  expect(r.evidence).toEqual([[1, 2]]);
+  expect(fx.calls).toEqual(["essence", "review", "review", "essence"]);
+});
+it.each(["dates", "figures", "names", "attribution", "qualifications"])(
   "a dissent on %s keeps the exact draft and a specific reason",
   async (key) => {
     const fx = local((keys) =>
@@ -151,4 +178,92 @@ it("stops review before a local request on revoked rights", async () => {
     ),
   ).rejects.toMatchObject({ code: "ineligible" });
   expect(fx.calls).toHaveLength(0);
+});
+
+it("replaces a rejected draft only after a fresh paraphrase passes full and isolated evidence checks", async () => {
+  for (const reject of [true, false]) {
+    const fx = local((_, n): Record<string, string> | undefined =>
+      n === 1
+        ? { s1: "unsupported" }
+        : reject && n === 4
+          ? { names: "unsupported" }
+          : undefined,
+    );
+    fx.data.point = {
+      text: "The cause of the flooding was clearly the tide.",
+      via: [2],
+    };
+    const original = fx.data.point.text,
+      run = fx.session.transport;
+    fx.session.transport = async (...args) => {
+      const r = await run(...args);
+      if (fx.calls.length === 2) fx.data.point = { text: claim, via: [2, 3] };
+      return r;
+    };
+    const next = await continuousEssence(
+      inlet,
+      { ...fx.session, correct: true },
+      { admit: true },
+    );
+    expect(next.paragraphs).toEqual([reject ? original : claim]);
+    expect(!!next.advisory).toBe(reject);
+    expect(fx.calls).toEqual([
+      "essence",
+      "review",
+      "essence",
+      "review",
+      "review",
+      "review",
+    ]);
+    expect(
+      (fx.packets.at(-1) as { passages: unknown[] }).passages,
+    ).toHaveLength(2);
+  }
+});
+it("does not risk the first draft when the correction is copied text", async () => {
+  const fx = local((_, n) => (n === 1 ? { s1: "unsupported" } : undefined));
+  const run = fx.session.transport;
+  fx.data.point.via = [2, 3];
+  fx.session.transport = async (...args) => {
+    const out = await run(...args);
+    if (fx.calls.length === 2)
+      fx.data.point = { text: inlet.paragraphs[1], via: [2] };
+    return out;
+  };
+  const next = await continuousEssence(
+    inlet,
+    { ...fx.session, correct: true },
+    { admit: true },
+  );
+  expect(next.advisory).toBe(true);
+  expect(next.paragraphs).toEqual([claim]);
+});
+
+it("checks the end of a long edition for conflicts and preserves the sample warning", async () => {
+  const fx = local((_, n) =>
+    n === 2 ? { overall: "unsupported" } : undefined,
+  );
+  fx.data.point = {
+    text: "The harbour survey points to an uncertain change in water levels.",
+    via: [1],
+  };
+  const r = await continuousEssence(
+    {
+      ...inlet,
+      paragraphs: [
+        inlet.paragraphs[1],
+        ...Array<string>(1200).fill(inlet.paragraphs[0]),
+        "A final correction.",
+      ],
+    },
+    { ...fx.session, correct: true },
+    { admit: true },
+  );
+  expect(r.reviewIssues).toEqual(
+    expect.arrayContaining(["sampled", "context-unsupported"]),
+  );
+  expect(r.advisory).toBe(true);
+  expect((fx.packets.at(-1) as { passage: string }).passage).toContain(
+    "A final correction.",
+  );
 });

@@ -39,7 +39,7 @@ import {
 import { ReadingMenu, type Feeds } from "./ReadingMenu";
 import { InboxControls, SortOrder } from "./InboxControls";
 import { useArticleActions } from "./ArticleActions";
-import { FeedPages, moveTo } from "./FeedPages";
+import { FeedPages, moveTo, captureList } from "./FeedPages";
 
 function automaticPages() {
   try {
@@ -54,6 +54,8 @@ export function ReadingFeed({
   changeFeed,
   selected,
   updates,
+  returnPlace,
+  resume,
   opening,
   preparation,
   blocked,
@@ -79,6 +81,8 @@ export function ReadingFeed({
   changeFeed: (value: DefaultFeed) => void;
   selected?: string;
   updates?: FeedUpdates;
+  returnPlace?: ListPosition;
+  resume?: () => void;
   opening: boolean;
   preparation: RefObject<PreparationTab>;
   blocked: boolean;
@@ -228,15 +232,19 @@ export function ReadingFeed({
     reveal();
     pane.current?.scrollTo({
       top: 0,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "instant"
-        : "smooth",
+      // Virtual block measurements can interrupt a long native animation.
+      behavior:
+        page.rows.length > pageSize * 2 ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "instant"
+          : "smooth",
     });
   });
   const initial = useRef(position);
+  const [jump, setJump] = useState<ListPosition>();
   function restore(ready = false) {
     const el = pane.current,
-      saved = position && initial.current;
+      saved = initial.current;
     if (!active || !el || !saved) return;
     el.parentElement!.toggleAttribute("data-away", saved.hidden);
     let restored = false;
@@ -277,7 +285,10 @@ export function ReadingFeed({
     }
     if (!selected)
       (target ?? menuButton.current)?.focus({ preventScroll: true });
-    if (ready) initial.current = undefined;
+    if (ready) {
+      initial.current = undefined;
+      if (jump) setJump(undefined);
+    }
   }
   useLayoutEffect(() => restore());
   useLayoutEffect(() => {
@@ -447,9 +458,14 @@ export function ReadingFeed({
             type="button"
             onClick={() => {
               initial.current = undefined;
-              returnToTop.current = updates.articles > 0;
+              returnToTop.current = true;
+              const saved = pane.current
+                ? captureList(pane.current)
+                : undefined;
+              if (updates.count > page.rows.length)
+                resize(pageSize * Math.ceil(updates.count / pageSize));
               pane.current?.focus({ preventScroll: true });
-              updates.apply();
+              updates.apply(saved);
             }}
           >
             <ArrowUp aria-hidden="true" />
@@ -457,6 +473,20 @@ export function ReadingFeed({
           </button>
         )}
       </div>
+      {returnPlace && resume && (
+        <button
+          className="return-place"
+          type="button"
+          onClick={() => {
+            initial.current = returnPlace;
+            setJump(returnPlace);
+            pane.current?.focus({ preventScroll: true });
+            resume();
+          }}
+        >
+          Back to reading
+        </button>
+      )}
       {manual && modes && <div className="feed-tools">{modes}</div>}
       <div
         ref={pane}
@@ -495,7 +525,9 @@ export function ReadingFeed({
             pane={pane}
             library={library}
             action={action}
-            position={position}
+            position={jump ?? position}
+            newEssences={catalog.newEssences}
+            promoted={!!catalog.liveRanks}
             restore={() => restore(true)}
             session={collector.session}
             personal={feeds.personalBeta}

@@ -37,7 +37,13 @@ async function main() {
     console.log("Connected. The original Reading Box label is available.");
     return;
   }
-  if (action !== "connect" || !path || store.current()) return help();
+  const before = store.current();
+  if (
+    !path ||
+    !(action === "connect" ? !before : action === "replace" && !!before)
+  )
+    return help();
+  const original = before ? await store.load() : undefined;
   const config = JSON.parse(readFileSync(path, "utf8")).installed;
   if (
     !/^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(config.client_id) ||
@@ -49,6 +55,7 @@ async function main() {
     client_id: config.client_id,
     client_secret: config.client_secret,
   };
+  if (original?.client_id === client.client_id) throw Error();
   console.log(
     "Choose the Google account with the Reading Box label. The read-only grant covers your mailbox. Reading Box requests only selected newsletters. Paired home readers can see their Essences.",
   );
@@ -56,8 +63,16 @@ async function main() {
   const label = await gmail(
     token.access_token,
     AbortSignal.timeout(30000),
-  ).label();
-  await store.save({ ...client, refresh_token: token.refresh_token!, label });
+  ).label(original?.label);
+  const replacement = { ...client, refresh_token: token.refresh_token!, label };
+  const signal = AbortSignal.timeout(45000);
+  const refreshed = await exchange(
+    replacement,
+    { refresh_token: replacement.refresh_token },
+    signal,
+  );
+  await gmail(refreshed.access_token, signal).label(label);
+  await store.save(replacement, before);
   console.log(
     "Connected. Keep the downloaded client file private. The running home service checks for new connections automatically.",
   );
@@ -65,7 +80,7 @@ async function main() {
 function help() {
   process.exitCode = 1;
   console.error(
-    "Use npm run gmail -- connect <desktop-client.json>, status or disconnect. Disconnect before changing accounts.",
+    "Use npm run gmail -- connect <desktop-client.json>, replace <desktop-client.json>, status or disconnect.",
   );
 }
 main().catch((e) => {

@@ -364,6 +364,8 @@ export class LocalQwen {
         if (delivered) return delivered;
       }
       const session = {
+        // A one-use description was authorised for one processing pass.
+        correct: !description,
         restate: description?.restate,
         guard,
         transport: this.transport,

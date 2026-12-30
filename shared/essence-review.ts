@@ -3,6 +3,7 @@
 export const reviewAspects = [
   "dates",
   "figures",
+  "names",
   "attribution",
   "qualifications",
 ] as const;
@@ -30,6 +31,7 @@ const subjects: Record<Aspect, string> = {
   context: "The overall interpretation",
   dates: "A date or timeframe",
   figures: "A figure or unit",
+  names: "A person, organisation or place",
   attribution: "The speaker or attribution",
   qualifications: "A condition or qualification",
 };

@@ -10,6 +10,7 @@ import {
   qwenEngine,
   qwenEssenceEngine,
   qwenMailEngine,
+  qwenFeedEngine,
   qwenPastedEngine,
   type StageSummary,
 } from "../shared/summary.ts";
@@ -196,6 +197,17 @@ export class EssenceEditions {
   }
   saved(owner: string, a: Edition) {
     if (canUseNewsletter(a)) {
+      const recovered = this.cache.get(
+        summaryCacheKey(owner, a.id, a.revision, a, "essence", qwenFeedEngine),
+      );
+      if (recovered && !a.pagePolicy) {
+        const line = JSON.parse(String(recovered.result)) as StageSummary;
+        if (
+          line.recovered &&
+          displayableInbox(line, a.revision, newsletterCoverage(a))
+        )
+          return line;
+      }
       const row = this.cache.get(
         summaryCacheKey(owner, a.id, a.revision, a, "essence", qwenMailEngine),
       );

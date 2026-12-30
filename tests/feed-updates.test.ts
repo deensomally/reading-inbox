@@ -66,3 +66,16 @@ it("counts the new edition once without reviving withdrawn readings", () => {
   expect(next.catalog.acceptedEssences!.size).toBe(0);
   expect(updateLabel(2, 3)).toBe("2 new articles · 3 new Essences");
 });
+
+it("carries arrivals during reveal over to the next batch without counting the accompanying line twice", () => {
+  const shown = feedSnapshot(catalog(["a", "b"], []));
+  const tapped = catalog(["a", "b", "c"], ["a", "c"]);
+  const first = pendingFeed(tapped, shown);
+  const during = catalog(["a", "b", "c", "d"], ["a", "b", "c", "d"]);
+  expect([...first.newRows]).toEqual(["c"]);
+  expect([...first.newLines]).toEqual(["a"]);
+  const next = pendingFeed(during, feedSnapshot(tapped));
+  expect([...next.newRows]).toEqual(["d"]);
+  expect([...next.newLines]).toEqual(["b"]);
+  expect([...next.catalog.acceptedEssences!.keys()]).toEqual(["a", "c"]);
+});

@@ -13,12 +13,14 @@ export const qwenEngine = "ollama/qwen35-4b/4310275f6cc7/local-review-1";
 // Identifies retired PR 32 quotations in existing caches and peer messages.
 export const extractPrefix = "Source extract · ";
 export const qwenEssenceEngine = qwenEngine + "/essence-2";
+export const qwenFeedEngine = qwenEngine + "/alternate-feed-1";
 export const qwenMailEngine = qwenEngine + "/newsletter-1";
 export const qwenPastedEngine = qwenEngine + "/pasted-essence-1";
 export const betaPolicy = "personal-beta-1";
 export const betaEngine = "openai/" + betaModel + "/medium/" + betaPolicy;
 export interface StageSummary {
   newsletter?: true;
+  recovered?: "publisher" | "description";
   pasted?: true;
   descriptionOnly?: true;
   depth: Depth;

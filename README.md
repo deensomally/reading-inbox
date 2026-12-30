@@ -1,5 +1,9 @@
 # Reading Box
 
+### Home recovery and live updates
+
+With continuous preparation enabled, the home service can recover a missing preview from an exact publisher feed match, an authorised page or a permitted feed description before checking email. [Recovery rules and limits](docs/HOME_ESSENCE_RECOVERY.md). In One feed, use the update button to see new articles followed by newly completed Essences. **Back to reading** restores your place. Opening a fresh session restores chronological order.
+
 ### Use a labelled Gmail newsletter
 
 The Windows home reader can fill a missing Essence from a matching newsletter in the existing Gmail **Reading Box** label. [Connect or disconnect Gmail](docs/GMAIL.md). Off by default. Review the mailbox-wide read permission before connecting.

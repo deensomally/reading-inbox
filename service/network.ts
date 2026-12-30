@@ -211,7 +211,7 @@ export function createDownloader(
   async function checkRobots(
     url: URL,
     signal: AbortSignal,
-    purpose?: "page" | "image",
+    purpose?: "page" | "image" | "publisher",
   ) {
     let cached = robots.get(url.origin);
     if (!cached || cached.until <= now()) {
@@ -257,7 +257,7 @@ export function createDownloader(
     signal: AbortSignal,
     validators?: Validators,
     readingRobots = false,
-    purpose?: "page" | "image",
+    purpose?: "page" | "image" | "publisher",
   ) {
     let url = publicUrl(start);
     const aliases = [url.href];
@@ -318,7 +318,11 @@ export function createDownloader(
       const location = result.headers.get("location");
       if (!location) break;
       const next = publicUrl(location, url.href);
-      if (purpose === "image" && next.origin !== url.origin) throw badUrl();
+      if (
+        (purpose === "image" || purpose === "publisher") &&
+        next.origin !== url.origin
+      )
+        throw badUrl();
       if (purpose === "page" && substackHost(next.href))
         throw new FeedError(
           "terms_denied",

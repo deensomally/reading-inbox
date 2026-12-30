@@ -41,6 +41,8 @@ export interface FeedContent {
 }
 
 export interface Entry {
+  // Transient, never part of article metadata.
+  fallbackDescription?: string[];
   newsletterMatch?: true;
   descriptionRequest?: { id: string; revision: string };
   sourceId: string | null;
@@ -81,7 +83,7 @@ export interface Validators {
 export type Download = (
   url: string,
   validators?: Validators,
-  purpose?: "page" | "image",
+  purpose?: "page" | "image" | "publisher",
 ) => Promise<DocumentResponse>;
 
 export function retryAfter(value: string | null, now: number) {

@@ -320,7 +320,7 @@ function Workspace({
     !!feeds?.personalBeta,
     single ? indexReady : undefined,
   );
-  const { catalog, updates, opening } = useFeedUpdates(
+  const { catalog, updates, opening, returnPlace, resume } = useFeedUpdates(
     received,
     single,
     mainInbox,
@@ -341,9 +341,19 @@ function Workspace({
       loaded ? { text, terms: await library.matchingTerms(text) } : undefined,
     [loaded, library, text],
   );
-  const ordered = useMemo(
+  const chronological = useMemo(
     () => rawCatalog && orderedRows(rawCatalog, filters.sort, filters.grouped),
     [rawCatalog, filters.sort, filters.grouped],
+  );
+  const ranks = catalog?.liveRanks;
+  const ordered = useMemo(
+    () =>
+      ranks && chronological
+        ? [...chronological].sort(
+            (a, b) => (ranks.get(a.a.id) ?? 2) - (ranks.get(b.a.id) ?? 2),
+          )
+        : chronological,
+    [ranks, chronological],
   );
   const page = useMemo(
     () =>
@@ -773,6 +783,8 @@ function Workspace({
                 key={collection}
                 selected={id}
                 updates={updates}
+                returnPlace={returnPlace}
+                resume={resume}
                 opening={opening}
                 feeds={feeds}
                 defaultFeed={defaultFeed}

@@ -73,6 +73,33 @@
   padding: clamp(1.4rem, 5cqi, 3.5rem);
   max-width: 51rem;
 }
+.feed-entry[data-new-essence] {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.inbox-essence .fresh-line {
+  display: inline-block;
+  color: var(--accent);
+  font:
+    600 0.78rem/1.4 "DM Sans",
+    sans-serif;
+  margin-right: 0.55rem;
+}
+.return-place {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom) + 0.8rem);
+  z-index: 2;
+  right: 1rem;
+  min-height: 2.75rem;
+  padding: 0.52rem 0.92rem;
+  border-radius: 2rem;
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: 0 0.2rem 0.7rem #0002;
+  font:
+    600 0.86rem/1.4 "DM Sans",
+    sans-serif;
+}
 .feed-updates {
   position: absolute;
   top: calc(var(--feed-inset, 3.45rem) + 0.5rem);

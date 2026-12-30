@@ -120,6 +120,7 @@ type Place = {
   focus?: { id: string; button: boolean };
 };
 type PlaceProps = {
+  batch?: ReadonlyMap<string, string>;
   pane: Pane;
   selected?: string;
   query?: string;
@@ -134,6 +135,7 @@ class KeepPlace extends Component<PlaceProps> {
   getSnapshotBeforeUpdate(previous: PlaceProps) {
     // A different search starts at the top. While results are pending
     // or being replaced, don't follow an old story into a later page.
+    if (previous.batch !== this.props.batch) return null;
     if (this.props.query === undefined || previous.query !== this.props.query)
       return null;
     const pane = this.props.pane.current;
@@ -242,6 +244,8 @@ export function FeedPages({
   offline,
   personal,
   acceptedEssences,
+  newEssences,
+  promoted,
   brief,
   page,
   options,
@@ -258,6 +262,8 @@ export function FeedPages({
   session?: BrowserSession;
   offline: boolean;
   personal: boolean;
+  newEssences?: ReadonlyMap<string, string>;
+  promoted?: boolean;
   acceptedEssences?: import("../data/search").SearchCatalog["acceptedEssences"];
   brief: boolean;
   page: Page;
@@ -309,6 +315,8 @@ export function FeedPages({
     const keep = new Set(mounted),
       last = blocks.at(-1)?.key;
     if (last) keep.add(last);
+    // Never scroll into an estimated spacer when revealing a distant row.
+    if (promoted && blocks.length) keep.add(blocks[0].key);
     // New arrivals can move a saved place past the loaded edge *while*
     // the reader is open. Re-identify its blocks on the expanded page.
     if (position)
@@ -316,7 +324,7 @@ export function FeedPages({
         if (b.rows.some(({ a }) => places.has(a.id))) keep.add(b.key);
       }
     return keep;
-  }, [blocks, mounted, position, places]);
+  }, [blocks, mounted, position, places, promoted]);
   const live = useMemo(
     () =>
       virtual
@@ -445,6 +453,7 @@ export function FeedPages({
               <FeedEntry
                 row={row}
                 selected={row.a.id === selected}
+                fresh={!!s && newEssences?.get(row.a.id) === s.revision}
                 brief={brief}
                 key={row.a.id}
                 collection={page.collection}
@@ -478,6 +487,7 @@ export function FeedPages({
   }
   return (
     <KeepPlace
+      batch={newEssences}
       pane={pane}
       selected={selected}
       query={page.text === options.text ? page.text : undefined}
