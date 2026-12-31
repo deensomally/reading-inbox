@@ -105,6 +105,56 @@ export function gmail(token: string, signal: AbortSignal, transport = fetch) {
   }
   return {
     label,
+    // Separate opt-in. This search cannot produce handles for message bodies.
+    async *substackIds(start: number) {
+      let pageToken = "";
+      for (let page = 0; page < 5; page++) {
+        const params = new URLSearchParams({
+          q: "from:(@substack.com) after:" + (Math.floor(start / 1000) - 1),
+          includeSpamTrash: "false",
+          maxResults: "100",
+          fields: "messages(id),nextPageToken",
+        });
+        if (pageToken) params.set("pageToken", pageToken);
+        const response = await get("messages?" + params);
+        if (response.status === 204) return;
+        const data = await decode<{
+          messages?: { id: string }[];
+          nextPageToken?: string;
+        }>(response);
+        for (const m of (data.messages ?? []).slice(0, 100))
+          if (/^[a-zA-Z0-9_-]{1,128}$/.test(m.id)) yield m.id;
+        if (!data.nextPageToken) return;
+        pageToken = data.nextPageToken;
+      }
+    },
+    async substackHeaders(id: string) {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return;
+      const params = new URLSearchParams({
+        format: "metadata",
+        fields: "id,labelIds,internalDate,payload(headers)",
+      });
+      for (const name of [
+        "From",
+        "List-Id",
+        "List-Unsubscribe",
+        "Authentication-Results",
+        "References",
+        "In-Reply-To",
+      ])
+        params.append("metadataHeaders", name);
+      const response = await get("messages/" + id + "?" + params);
+      if (response.status === 404) return;
+      const msg = await decode<Message>(response, 65536);
+      if (
+        msg.id === id &&
+        msg.labelIds &&
+        !msg.labelIds.some((x) =>
+          ["SPAM", "TRASH", "DRAFT", "SENT", "CHAT"].includes(x),
+        )
+      )
+        return msg;
+    },
     // No method for reading an arbitrary message. Only return handles
     // for the results of this particular label-scoped request.
     async selected(expected: string) {

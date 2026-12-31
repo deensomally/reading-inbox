@@ -24,7 +24,14 @@ async function main() {
     );
     return;
   }
-  if (action === "status") {
+  if (action === "substack-off") {
+    store.setSubstack(false);
+    return console.log(
+      "Automatic Substack discovery off. Existing feeds kept.",
+    );
+  }
+  if (action === "status" || action === "substack-on") {
+    if (action === "substack-on" && !store.current()) throw Error();
     if (!store.current()) return console.log("Gmail is disconnected.");
     const grant = await store.load(),
       signal = AbortSignal.timeout(45000);
@@ -34,6 +41,12 @@ async function main() {
       signal,
     );
     await gmail(token.access_token, signal).label(grant.label);
+    if (action === "substack-on") store.setSubstack(true);
+    console.log(
+      store.substackSince()
+        ? "Automatic Substack discovery on. Checks new Substack headers outside the label."
+        : "Automatic Substack discovery off.",
+    );
     console.log("Connected. The original Reading Box label is available.");
     return;
   }
@@ -80,7 +93,7 @@ async function main() {
 function help() {
   process.exitCode = 1;
   console.error(
-    "Use npm run gmail -- connect <desktop-client.json>, replace <desktop-client.json>, status or disconnect.",
+    "Use npm run gmail -- connect <desktop-client.json>, replace <desktop-client.json>, status, substack-on, substack-off or disconnect.",
   );
 }
 main().catch((e) => {

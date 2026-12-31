@@ -46,6 +46,7 @@ import {
 } from "./description-inbox.ts";
 import { grantStore } from "./gmail-grant.ts";
 import { PublisherRecovery } from "./publisher-recovery.ts";
+import { SubstackDiscovery } from "./substack.ts";
 import { GmailWorker } from "./gmail-worker.ts";
 export function feedApp(
   catalog: Catalog,
@@ -132,7 +133,12 @@ export function feedApp(
           new PublisherRecovery(catalog, hybrid.owner, poller, options.now),
         )
       : undefined;
+  const substack =
+    store && hybrid?.role === "home" && newsletters
+      ? new SubstackDiscovery(store, poller, hybrid.owner)
+      : undefined;
   app.addHook("onListen", async () => {
+    substack?.start();
     newsletters?.start();
     if (!replica?.laptop) essences?.start();
     replica?.start();
@@ -716,6 +722,7 @@ export function feedApp(
     },
   );
   app.addHook("preClose", async () => {
+    await substack?.stop();
     await newsletters?.stop();
     await replica?.stop();
     await essences?.stop();

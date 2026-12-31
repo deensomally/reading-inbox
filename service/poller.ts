@@ -245,6 +245,26 @@ export class Poller {
       },
     );
   }
+  // Unlike a deliberate Add, discovery must never reactivate a removed feed.
+  discoverSubscription(owner: string, url: string, valid: () => boolean) {
+    return this.queue(JSON.stringify(["discover", owner, url]), async () => {
+      if (!valid() || this.catalog.find(owner, url)) return;
+      const edition = await this.edition(url);
+      if (
+        !valid() ||
+        edition.aliases.some((alias) => this.catalog.find(owner, alias))
+      )
+        return;
+      const accepted = this.catalog.subscribe(
+        owner,
+        edition,
+        this.now(),
+        this.jitter(),
+      );
+      if (edition.parsed && accepted.added)
+        this.handoff?.(accepted, edition.parsed.entries);
+    });
+  }
   subscribe(owner: string, input: string, outline?: Outline) {
     const url = subscriptionUrl(input);
     return this.queue(

@@ -69,8 +69,30 @@ export function grantStore(directory: string, installation: string) {
     );
   const current = () =>
     existsSync(file) ? digest(readFileSync(file, "utf8")) : "";
+  const preference = file + ".substack";
+  function substackSince() {
+    if (!existsSync(preference)) return 0;
+    const [grant, time] = readFileSync(preference, "utf8").split(" ");
+    return grant &&
+      grant === current() &&
+      Number.isSafeInteger(Number(time)) &&
+      Number(time) > 0
+      ? Number(time)
+      : 0;
+  }
   return {
     current,
+    substackSince,
+    setSubstack(enabled: boolean) {
+      if (!enabled) {
+        if (existsSync(preference)) unlinkSync(preference);
+        return;
+      }
+      const grant = current();
+      if (!grant) throw Error();
+      if (!substackSince())
+        writeFileSync(preference, grant + " " + Date.now(), { mode: 0o600 });
+    },
     async open(url: string) {
       if (!url.startsWith("https://accounts.google.com/o/oauth2/v2/auth?"))
         throw Error();
@@ -119,6 +141,7 @@ export function grantStore(directory: string, installation: string) {
       return grant;
     },
     disconnect() {
+      if (existsSync(preference)) unlinkSync(preference);
       if (existsSync(file)) unlinkSync(file);
     },
   };

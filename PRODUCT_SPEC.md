@@ -141,6 +141,7 @@ Prefer automatic tracking of depth reached and a deliberate Archive action. Offe
 - Must respect authorised access. Do not bypass paywalls or access controls.
 - For missing home readings try the registered feed first, a verified direct publisher feed, an authorised original, a permitted feed description, then a matching newsletter. Keep the manual tool available. Apply per-edition retry limits and recheck rights and identity before saving. Automatic recovery must never replace a subscription or create another article.
 - The optional [Gmail fallback](docs/GMAIL.md) uses only owner-labelled, permitted newsletters to fill a missing Essence on an existing article in the latest 100. Keep consent on the home PC, use local Qwen, preserve publisher restrictions, retain no email bodies and distinguish the result in the feed. No general email import.
+- Separately opt in on home to discover Substack subscriptions from authenticated incoming mailing-list headers outside the label. Add public feeds only. Never remove or reactivate subscriptions automatically.
 - Paid Substack integration is not required for initial public-feed MVP; document gaps and options.
 
 ### 3.3 Comments and API reliability
